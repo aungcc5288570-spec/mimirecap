@@ -1,0 +1,160 @@
+package com.example.model
+
+import android.net.Uri
+import androidx.annotation.FontRes
+import com.example.R
+import kotlin.math.roundToLong
+
+enum class BurmeseSubtitleFont(
+    val displayName: String,
+    @FontRes val fontResId: Int,
+) {
+    NOTO_SANS_MYANMAR("NotoSansMyanmar", R.font.noto_sans_myanmar),
+    MYANMAR_SANS_PRO("MyanmarSansPro", R.font.padauk),
+    NOTO_SERIF_MYANMAR("NotoSerifMyanmar", R.font.noto_serif_myanmar),
+}
+
+enum class CanvasAspectRatio(
+    val label: String,
+    val ratio: Float,
+    val description: String,
+) {
+    RATIO_16_9("16:9", 16f / 9f, "YouTube / Landscape"),
+    RATIO_9_16("9:16", 9f / 16f, "Shorts / Reels / TikTok"),
+    RATIO_1_1("1:1", 1f, "Square"),
+    RATIO_4_5("4:5", 4f / 5f, "Portrait Feed"),
+}
+
+enum class TimelineToolPanel {
+    CLIPS,
+    SUBTITLE_STYLE,
+    CANVAS,
+    CROP,
+    WATERMARK,
+    MASK,
+}
+
+enum class HardsubMaskMode(
+    val label: String,
+    val badge: String,
+) {
+    BLUR_MASK("Blur Box", "Soft Blur"),
+    MOSAIC_PIXEL("Mosaic", "Pixelate"),
+    FEATHERED_BAR("Feather", "Gradient"),
+    SOLID_BAR("Cover Bar", "Matte"),
+}
+
+data class HardsubMaskConfig(
+    val enabled: Boolean = false,
+    val mode: HardsubMaskMode = HardsubMaskMode.BLUR_MASK,
+    val centerXFraction: Float = 0.50f,
+    val centerYFraction: Float = 0.85f,
+    val widthFraction: Float = 0.88f,
+    val heightFraction: Float = 0.14f,
+    val intensity: Float = 0.85f,
+    val cornerRadiusDp: Float = 10f,
+    val tintColorArgb: Long = 0xE6090711L,
+)
+
+enum class CaptionAnimationStyle(
+    val label: String,
+    val badge: String,
+) {
+    STATIC("Classic", "Static"),
+    KARAOKE_GLOW("Karaoke", "Glow"),
+    WORD_BOX("Word Box", "Reels"),
+    POP_BOUNCE("Pop Bounce", "TikTok"),
+}
+
+enum class WatermarkPosition(
+    val label: String,
+    val ndcX: Float,
+    val ndcY: Float,
+) {
+    TOP_LEFT("Top-L", -0.90f, 0.88f),
+    TOP_RIGHT("Top-R", 0.90f, 0.88f),
+    BOTTOM_LEFT("Bot-L", -0.90f, -0.84f),
+    BOTTOM_RIGHT("Bot-R", 0.90f, -0.84f),
+}
+
+data class WatermarkConfig(
+    val enabled: Boolean = false,
+    val text: String = "@MiniRecap",
+    val logoUriString: String? = null,
+    val position: WatermarkPosition = WatermarkPosition.TOP_RIGHT,
+    val opacity: Float = 0.82f,
+    val scale: Float = 1.0f,
+)
+
+data class TimelineClip(
+    val id: String,
+    val label: String,
+    val sourceUri: Uri?,
+    val sourceStartMs: Long,
+    val sourceEndMs: Long,
+    val speed: Float = 1.0f,
+) {
+    val rawDurationMs: Long
+        get() = (sourceEndMs - sourceStartMs).coerceAtLeast(250L)
+
+    val effectiveDurationMs: Long
+        get() = (rawDurationMs / speed.coerceIn(0.25f, 4.0f)).roundToLong().coerceAtLeast(250L)
+}
+
+data class TimelineClipRange(
+    val clip: TimelineClip,
+    val timelineStartMs: Long,
+    val timelineEndMs: Long,
+)
+
+data class SubtitleStyleConfig(
+    val font: BurmeseSubtitleFont = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+    val fontSizeSp: Float = 16f,
+    val textColorArgb: Long = 0xFFFFFFFF,
+    val backgroundColorArgb: Long = 0xCC090711,
+    val backgroundCornerRadiusDp: Float = 8f,
+    val verticalPositionFraction: Float = 0.85f,
+    val captionAnimation: CaptionAnimationStyle = CaptionAnimationStyle.STATIC,
+    val highlightColorArgb: Long = 0xFFF5C451L,
+)
+
+data class CropSpec(
+    val presetLabel: String = "Original",
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+    val zoomScale: Float = 1.0f,
+    val canvasBackgroundArgb: Long = 0xFF090711,
+) {
+    val widthFraction: Float
+        get() = (right - left).coerceIn(0.2f, 1f)
+
+    val heightFraction: Float
+        get() = (bottom - top).coerceIn(0.2f, 1f)
+}
+
+data class TimelineEditorState(
+    val isOpen: Boolean = false,
+    val sourceTitle: String = "",
+    val clips: List<TimelineClip> = emptyList(),
+    val selectedClipId: String? = null,
+    val playheadMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val activeToolPanel: TimelineToolPanel = TimelineToolPanel.CLIPS,
+    val subtitleCues: List<SrtCue> = emptyList(),
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
+    val canvasRatio: CanvasAspectRatio = CanvasAspectRatio.RATIO_16_9,
+    val cropSpec: CropSpec = CropSpec(),
+    val watermarkConfig: WatermarkConfig = WatermarkConfig(),
+    val hardsubMask: HardsubMaskConfig = HardsubMaskConfig(),
+    val isExporting: Boolean = false,
+    val exportProgress: Float = 0f,
+    val exportedFilePath: String? = null,
+    val exportError: String? = null,
+    val disclaimerConfig: AutoDisclaimerConfig = AutoDisclaimerConfig(),
+    val saveState: DeviceSaveState = DeviceSaveState.Idle,
+) {
+    val totalDurationMs: Long
+        get() = clips.sumOf { it.effectiveDurationMs }
+}

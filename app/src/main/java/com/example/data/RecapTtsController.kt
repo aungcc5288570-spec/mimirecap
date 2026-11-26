@@ -1,0 +1,480 @@
+package com.example.data
+
+import android.content.Context
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.util.Log
+import com.example.R
+import com.example.model.BurmeseVoiceProfile
+import com.example.model.TtsPlaybackState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+private const val TAG = "RecapTtsController"
+
+data class VoiceDescriptor(
+    val name: String,
+    val language: String,
+    val isNetworkConnectionRequired: Boolean,
+    val quality: Int,
+    val features: Set<String>,
+)
+
+data class SelectedVoiceTuning(
+    val voiceName: String?,
+    val pitch: Float,
+    val speechRate: Float,
+    val hasBurmeseVoice: Boolean,
+)
+
+object TtsVoiceSelector {
+    private val maleTokenRegex = Regex("""(^|[^a-z])(male|man|thiha|masculine|m|sbh)([^a-z]|$)""")
+    private val femaleTokenRegex = Regex("""(^|[^a-z])(female|woman|nila|feminine|f|sba)([^a-z]|$)""")
+
+    fun selectTuning(
+        voices: List<VoiceDescriptor>,
+        profile: BurmeseVoiceProfile,
+    ): SelectedVoiceTuning {
+        val burmeseVoices = voices
+            .filter { it.language.equals("my", ignoreCase = true) || it.language.equals("mya", ignoreCase = true) }
+            .sortedWith(
+                compareBy<VoiceDescriptor> { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
+
+        if (burmeseVoices.isEmpty()) {
+            val fallbackGenderVoice = findGenderMatch(voices, profile)
+            return SelectedVoiceTuning(
+                voiceName = fallbackGenderVoice?.name,
+                pitch = profile.defaultPitch,
+                speechRate = profile.defaultSpeechRate,
+                hasBurmeseVoice = false,
+            )
+        }
+
+        val genderMatch = findGenderMatch(burmeseVoices, profile)
+        if (genderMatch != null) {
+            // Subtle pitch refinement even when a gendered voice exists
+            val refinedPitch = when (profile) {
+                BurmeseVoiceProfile.THIHA -> 0.94f
+                BurmeseVoiceProfile.NILA -> 1.06f
+            }
+            return SelectedVoiceTuning(
+                voiceName = genderMatch.name,
+                pitch = refinedPitch,
+                speechRate = profile.defaultSpeechRate,
+                hasBurmeseVoice = true,
+            )
+        }
+
+        // If multiple Burmese voices exist without explicit gender labels, pick distinct entries
+        val chosen = if (burmeseVoices.size >= 2) {
+            when (profile) {
+                BurmeseVoiceProfile.THIHA -> burmeseVoices[0]
+                BurmeseVoiceProfile.NILA -> burmeseVoices[1]
+            }
+        } else {
+            burmeseVoices.first()
+        }
+
+        return SelectedVoiceTuning(
+            voiceName = chosen.name,
+            pitch = profile.defaultPitch,
+            speechRate = profile.defaultSpeechRate,
+            hasBurmeseVoice = true,
+        )
+    }
+
+    private fun findGenderMatch(
+        candidates: List<VoiceDescriptor>,
+        profile: BurmeseVoiceProfile,
+    ): VoiceDescriptor? {
+        val targetRegex = when (profile) {
+            BurmeseVoiceProfile.THIHA -> maleTokenRegex
+            BurmeseVoiceProfile.NILA -> femaleTokenRegex
+        }
+        val oppositeRegex = when (profile) {
+            BurmeseVoiceProfile.THIHA -> femaleTokenRegex
+            BurmeseVoiceProfile.NILA -> maleTokenRegex
+        }
+
+        return candidates.firstOrNull { voice ->
+            val searchable = (voice.name + " " + voice.features.joinToString(" ")).lowercase(Locale.US)
+            targetRegex.containsMatchIn(searchable) && !oppositeRegex.containsMatchIn(searchable)
+        }
+    }
+}
+
+interface TtsSpeaker {
+    val state: StateFlow<TtsPlaybackState>
+    fun speakParagraphs(paragraphs: List<String>, profile: BurmeseVoiceProfile)
+    fun speakParagraphsTuned(
+        paragraphs: List<String>,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float = 1.0f,
+        pitchMultiplier: Float = 1.0f,
+    ) {
+        speakParagraphs(paragraphs, profile)
+    }
+    fun speakCueAligned(
+        text: String,
+        utteranceId: String,
+        profile: BurmeseVoiceProfile,
+        speechRateOverride: Float? = null,
+    ) {}
+    suspend fun synthesizeCueToWav(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+    ): File? = null
+    suspend fun synthesizeCueToWavTuned(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float = 1.0f,
+        pitchMultiplier: Float = 1.0f,
+    ): File? = synthesizeCueToWav(text, utteranceId, outFile, profile)
+    fun stop()
+    fun shutdown()
+}
+
+class RecapTtsController(context: Context) : TtsSpeaker {
+    private val appContext = context.applicationContext
+    private val _state = MutableStateFlow(TtsPlaybackState())
+    override val state: StateFlow<TtsPlaybackState> = _state.asStateFlow()
+
+    private var tts: TextToSpeech? = null
+    private var totalParagraphsCount = 0
+    private val pendingSyntheses = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    init {
+        initializeEngine()
+    }
+
+    private fun initializeEngine() {
+        try {
+            tts = TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val engine = tts ?: return@TextToSpeech
+                    val myanmarLocale = Locale.Builder().setLanguage("my").setRegion("MM").build()
+                    val langResult = runCatching { engine.setLanguage(myanmarLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                    val availableBurmese = langResult >= TextToSpeech.LANG_AVAILABLE ||
+                        hasAnyBurmeseVoice(engine)
+
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            if (utteranceId != null && utteranceId.startsWith("synth_")) return
+                            val idx = parseParagraphIndex(utteranceId)
+                            _state.update {
+                                it.copy(
+                                    isSpeaking = true,
+                                    activeParagraphIndex = idx,
+                                    totalParagraphs = totalParagraphsCount,
+                                )
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId != null) {
+                                pendingSyntheses.remove(utteranceId)?.complete(true)
+                                if (utteranceId.startsWith("synth_")) return
+                            }
+                            val idx = parseParagraphIndex(utteranceId)
+                            if (idx != null && idx >= totalParagraphsCount - 1) {
+                                _state.update {
+                                    it.copy(
+                                        isSpeaking = false,
+                                        activeParagraphIndex = null,
+                                    )
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (utteranceId != null) {
+                                pendingSyntheses.remove(utteranceId)?.complete(false)
+                                if (utteranceId.startsWith("synth_")) return
+                            }
+                            _state.update {
+                                it.copy(
+                                    isSpeaking = false,
+                                    activeParagraphIndex = null,
+                                    statusNotice = appContext.getString(R.string.tts_unavailable),
+                                )
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            if (utteranceId != null) {
+                                pendingSyntheses.remove(utteranceId)?.complete(false)
+                                if (utteranceId.startsWith("synth_")) return
+                            }
+                            _state.update {
+                                it.copy(
+                                    isSpeaking = false,
+                                    activeParagraphIndex = null,
+                                    statusNotice = appContext.getString(R.string.tts_unavailable),
+                                )
+                            }
+                        }
+                    })
+
+                    _state.update {
+                        it.copy(
+                            isReady = true,
+                            isUnavailable = false,
+                            hasBurmeseVoice = availableBurmese,
+                            statusNotice = if (!availableBurmese) {
+                                appContext.getString(R.string.tts_no_myanmar_pack)
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                } else {
+                    Log.w(TAG, "TextToSpeech init failed with status=$status")
+                    _state.update {
+                        it.copy(
+                            isReady = false,
+                            isUnavailable = true,
+                            statusNotice = appContext.getString(R.string.tts_unavailable),
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize TextToSpeech", e)
+            _state.update {
+                it.copy(
+                    isReady = false,
+                    isUnavailable = true,
+                    statusNotice = appContext.getString(R.string.tts_unavailable),
+                )
+            }
+        }
+    }
+
+    override fun speakParagraphs(paragraphs: List<String>, profile: BurmeseVoiceProfile) {
+        speakParagraphsTuned(paragraphs, profile, speechRateMultiplier = 1.0f, pitchMultiplier = 1.0f)
+    }
+
+    override fun speakParagraphsTuned(
+        paragraphs: List<String>,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ) {
+        val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+
+        val engine = tts
+        if (engine == null || _state.value.isUnavailable) {
+            _state.update {
+                it.copy(statusNotice = appContext.getString(R.string.tts_unavailable))
+            }
+            return
+        }
+        if (!_state.value.isReady) {
+            _state.update {
+                it.copy(statusNotice = appContext.getString(R.string.tts_not_ready))
+            }
+            return
+        }
+
+        val engineVoices: Set<Voice> = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+        val descriptors = engineVoices.map { voice ->
+            VoiceDescriptor(
+                name = voice.name,
+                language = voice.locale?.language.orEmpty(),
+                isNetworkConnectionRequired = voice.isNetworkConnectionRequired,
+                quality = voice.quality,
+                features = voice.features.orEmpty(),
+            )
+        }
+        val tuning = TtsVoiceSelector.selectTuning(descriptors, profile)
+
+        if (tuning.voiceName != null) {
+            val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
+            if (matchedVoice != null) {
+                runCatching { engine.voice = matchedVoice }
+            }
+        } else {
+            runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
+        }
+
+        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.6f, 1.6f))
+        engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
+
+        totalParagraphsCount = cleaned.size
+        _state.update {
+            it.copy(
+                isSpeaking = true,
+                activeParagraphIndex = 0,
+                totalParagraphs = cleaned.size,
+                hasBurmeseVoice = tuning.hasBurmeseVoice,
+                statusNotice = if (!tuning.hasBurmeseVoice) {
+                    appContext.getString(R.string.tts_no_myanmar_pack)
+                } else {
+                    null
+                },
+            )
+        }
+
+        engine.stop()
+        cleaned.forEachIndexed { index, paragraph ->
+            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val params = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "para_$index")
+            }
+            engine.speak(paragraph, queueMode, params, "para_$index")
+        }
+    }
+
+    override fun speakCueAligned(
+        text: String,
+        utteranceId: String,
+        profile: BurmeseVoiceProfile,
+        speechRateOverride: Float?,
+    ) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        val engine = tts ?: return
+        if (!_state.value.isReady || _state.value.isUnavailable) return
+
+        val tuning = applyVoiceProfile(engine, profile)
+        val rate = (speechRateOverride ?: tuning.speechRate).coerceIn(0.65f, 1.55f)
+        engine.setPitch(tuning.pitch)
+        engine.setSpeechRate(rate)
+
+        val params = Bundle().apply {
+            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+        }
+        engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+    }
+
+    override suspend fun synthesizeCueToWav(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+    ): File? = synthesizeCueToWavTuned(
+        text = text,
+        utteranceId = utteranceId,
+        outFile = outFile,
+        profile = profile,
+        speechRateMultiplier = 1.0f,
+        pitchMultiplier = 1.0f,
+    )
+
+    override suspend fun synthesizeCueToWavTuned(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ): File? {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return null
+        val engine = tts ?: return null
+        if (!_state.value.isReady || _state.value.isUnavailable) return null
+
+        val tuning = applyVoiceProfile(engine, profile)
+        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.6f, 1.6f))
+        engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
+
+        outFile.parentFile?.mkdirs()
+        if (outFile.exists()) outFile.delete()
+
+        val deferred = CompletableDeferred<Boolean>()
+        pendingSyntheses[utteranceId] = deferred
+
+        val params = Bundle()
+        val enqueueStatus = runCatching {
+            engine.synthesizeToFile(cleaned, params, outFile, utteranceId)
+        }.getOrDefault(TextToSpeech.ERROR)
+
+        if (enqueueStatus != TextToSpeech.SUCCESS) {
+            pendingSyntheses.remove(utteranceId)
+            return null
+        }
+
+        val completed = withTimeoutOrNull(15_000L) { deferred.await() } ?: false
+        pendingSyntheses.remove(utteranceId)
+        return if (completed && outFile.exists() && outFile.length() > 44L) outFile else null
+    }
+
+    private fun applyVoiceProfile(
+        engine: TextToSpeech,
+        profile: BurmeseVoiceProfile,
+    ): SelectedVoiceTuning {
+        val engineVoices: Set<Voice> = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+        val descriptors = engineVoices.map { voice ->
+            VoiceDescriptor(
+                name = voice.name,
+                language = voice.locale?.language.orEmpty(),
+                isNetworkConnectionRequired = voice.isNetworkConnectionRequired,
+                quality = voice.quality,
+                features = voice.features.orEmpty(),
+            )
+        }
+        val tuning = TtsVoiceSelector.selectTuning(descriptors, profile)
+        if (tuning.voiceName != null) {
+            val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
+            if (matchedVoice != null) {
+                runCatching { engine.voice = matchedVoice }
+            }
+        } else {
+            runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
+        }
+        return tuning
+    }
+
+    override fun stop() {
+        runCatching { tts?.stop() }
+        pendingSyntheses.values.forEach { it.complete(false) }
+        pendingSyntheses.clear()
+        _state.update {
+            it.copy(
+                isSpeaking = false,
+                activeParagraphIndex = null,
+            )
+        }
+    }
+
+    override fun shutdown() {
+        pendingSyntheses.values.forEach { it.complete(false) }
+        pendingSyntheses.clear()
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
+    }
+
+    private fun hasAnyBurmeseVoice(engine: TextToSpeech): Boolean {
+        val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+        return voices.any {
+            val lang = it.locale?.language.orEmpty()
+            lang.equals("my", ignoreCase = true) || lang.equals("mya", ignoreCase = true)
+        }
+    }
+
+    private fun parseParagraphIndex(utteranceId: String?): Int? {
+        if (utteranceId == null || !utteranceId.startsWith("para_")) return null
+        return utteranceId.removePrefix("para_").toIntOrNull()
+    }
+}

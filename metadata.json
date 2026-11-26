@@ -1,0 +1,8 @@
+{
+  "name": "Remix Mini Recap",
+  "description": "Single-page Burmese video recap script and SRT subtitle generator powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

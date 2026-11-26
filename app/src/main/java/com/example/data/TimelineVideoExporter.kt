@@ -1,0 +1,741 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.annotation.OptIn
+import androidx.core.content.res.ResourcesCompat
+import androidx.media3.common.C
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import com.example.model.BurmeseSubtitleFont
+import com.example.model.CaptionAnimationStyle
+import com.example.model.HardsubMaskConfig
+import com.example.model.HardsubMaskMode
+import com.example.model.SrtCue
+import com.example.model.SubtitleStyleConfig
+import com.example.model.TimelineEditorState
+import com.example.model.WatermarkConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+class TimelineVideoExporter(
+    private val context: Context,
+) {
+    suspend fun exportTimelineVideo(
+        state: TimelineEditorState,
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.Main) {
+        val validClips = state.clips.filter { it.sourceUri != null }
+        require(validClips.isNotEmpty()) {
+            "No local video source available for timeline export"
+        }
+
+        val exportDir = File(context.cacheDir, "timeline_exports").apply { mkdirs() }
+        val outputFile = File(exportDir, "mini_recap_edited_${System.currentTimeMillis()}.mp4")
+        if (outputFile.exists()) outputFile.delete()
+
+        val watermarkLogoBitmap: Bitmap? = withContext(Dispatchers.IO) {
+            val wm = state.watermarkConfig
+            if (wm.enabled && !wm.logoUriString.isNullOrBlank()) {
+                SharedPreferencesWatermarkStore.decodeSampledBitmap(
+                    context = context,
+                    uri = Uri.parse(wm.logoUriString),
+                    maxDimPx = 128,
+                )
+            } else {
+                null
+            }
+        }
+
+        val crop = state.cropSpec
+        val videoEffectsPerClip = buildList<Effect> {
+            val hasCrop = crop.left > 0.005f || crop.top > 0.005f || crop.right < 0.995f || crop.bottom < 0.995f
+            if (hasCrop) {
+                val ndcLeft = (crop.left * 2f - 1f).coerceIn(-1f, 0.8f)
+                val ndcRight = (crop.right * 2f - 1f).coerceIn(ndcLeft + 0.1f, 1f)
+                val ndcBottom = (1f - crop.bottom * 2f).coerceIn(-1f, 0.8f)
+                val ndcTop = (1f - crop.top * 2f).coerceIn(ndcBottom + 0.1f, 1f)
+                add(Crop(ndcLeft, ndcRight, ndcBottom, ndcTop))
+            }
+            if (abs(crop.zoomScale - 1.0f) > 0.01f) {
+                add(
+                    ScaleAndRotateTransformation.Builder()
+                        .setScale(crop.zoomScale, crop.zoomScale)
+                        .build()
+                )
+            }
+        }
+
+        val editedItems = validClips.map { clip ->
+            val mediaItem = MediaItem.Builder()
+                .setUri(clip.sourceUri!!)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.sourceStartMs.coerceAtLeast(0L))
+                        .setEndPositionMs(clip.sourceEndMs.coerceAtLeast(clip.sourceStartMs + 250L))
+                        .build()
+                )
+                .build()
+
+            val audioProcessors = mutableListOf<AudioProcessor>()
+            val clipVideoEffects = videoEffectsPerClip.toMutableList()
+
+            if (abs(clip.speed - 1.0f) > 0.01f) {
+                val speed = clip.speed.coerceIn(0.5f, 2.0f)
+                val speedPair = Effects.createExperimentalSpeedChangingEffect(
+                    object : SpeedProvider {
+                        override fun getSpeed(presentationTimeUs: Long): Float = speed
+                        override fun getNextSpeedChangeTimeUs(presentationTimeUs: Long): Long = C.TIME_UNSET
+                    }
+                )
+                audioProcessors.add(speedPair.first)
+                clipVideoEffects.add(speedPair.second)
+            }
+
+            EditedMediaItem.Builder(mediaItem)
+                .setEffects(Effects(audioProcessors, clipVideoEffects))
+                .build()
+        }
+
+        val compositionVideoEffects = mutableListOf<Effect>(
+            Presentation.createForAspectRatio(
+                state.canvasRatio.ratio,
+                Presentation.LAYOUT_SCALE_TO_FIT,
+            )
+        )
+
+        val mask = state.hardsubMask
+        if (mask.enabled && (mask.mode == HardsubMaskMode.BLUR_MASK || mask.mode == HardsubMaskMode.MOSAIC_PIXEL)) {
+            compositionVideoEffects.add(HardsubBlurGlEffect(mask))
+        }
+
+        val effectiveCues = AutoDisclaimerFormatter.appendToCues(
+            cues = state.subtitleCues,
+            totalDurationMs = state.totalDurationMs,
+            config = state.disclaimerConfig,
+        )
+
+        val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        if (mask.enabled && (mask.mode == HardsubMaskMode.SOLID_BAR || mask.mode == HardsubMaskMode.FEATHERED_BAR)) {
+            overlays.add(HardsubCoverBitmapOverlay(mask))
+        }
+        if (effectiveCues.isNotEmpty()) {
+            overlays.add(
+                BurmeseSubtitleBitmapOverlay(
+                    context = context,
+                    cues = effectiveCues,
+                    subtitleStyle = state.subtitleStyle,
+                )
+            )
+        }
+        val wm = state.watermarkConfig
+        if (wm.enabled && (wm.text.isNotBlank() || watermarkLogoBitmap != null)) {
+            overlays.add(
+                ChannelWatermarkBitmapOverlay(
+                    context = context,
+                    config = wm,
+                    logoBitmap = watermarkLogoBitmap,
+                    font = state.subtitleStyle.font,
+                )
+            )
+        }
+        if (state.disclaimerConfig.enabled && state.disclaimerConfig.text.isNotBlank()) {
+            overlays.add(
+                DisclaimerBannerBitmapOverlay(
+                    context = context,
+                    text = state.disclaimerConfig.text,
+                    font = state.subtitleStyle.font,
+                )
+            )
+        }
+        if (overlays.isNotEmpty()) {
+            compositionVideoEffects.add(OverlayEffect(overlays))
+        }
+
+        val sequence = EditedMediaItemSequence.Builder(editedItems).build()
+        val composition = Composition.Builder(listOf(sequence))
+            .setEffects(Effects(emptyList(), compositionVideoEffects))
+            .build()
+
+        runTransformer(composition, outputFile, onProgress)
+        outputFile
+    }
+
+    private suspend fun runTransformer(
+        composition: Composition,
+        outputFile: File,
+        onProgress: (Float) -> Unit,
+    ) = suspendCancellableCoroutine<Unit> { continuation ->
+        var progressJob: Job? = null
+        val transformer = Transformer.Builder(context)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    progressJob?.cancel()
+                    onProgress(1f)
+                    if (continuation.isActive) {
+                        continuation.resume(Unit)
+                    }
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException,
+                ) {
+                    progressJob?.cancel()
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(exportException)
+                    }
+                }
+            })
+            .build()
+
+        transformer.start(composition, outputFile.absolutePath)
+
+        val holder = ProgressHolder()
+        progressJob = CoroutineScope(Dispatchers.Main).launch {
+            while (isActive && continuation.isActive) {
+                val state = transformer.getProgress(holder)
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress((holder.progress / 100f).coerceIn(0f, 0.99f))
+                }
+                delay(250L)
+            }
+        }
+
+        continuation.invokeOnCancellation {
+            progressJob.cancel()
+            transformer.cancel()
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class BurmeseSubtitleBitmapOverlay(
+    context: Context,
+    private val cues: List<SrtCue>,
+    private val subtitleStyle: SubtitleStyleConfig,
+) : BitmapOverlay() {
+
+    private val typeface: Typeface = runCatching {
+        ResourcesCompat.getFont(context, subtitleStyle.font.fontResId)
+    }.getOrNull() ?: Typeface.DEFAULT_BOLD
+
+    private val transparentBitmap: Bitmap by lazy {
+        Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+    }
+
+    private var cachedKey: String? = null
+    private var cachedBitmap: Bitmap? = null
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val timeMs = presentationTimeUs / 1000L
+        val activeCue = cues.firstOrNull { timeMs in it.startMs..it.endMs }
+            ?: return transparentBitmap
+
+        val style = subtitleStyle.captionAnimation
+        if (style == CaptionAnimationStyle.STATIC) {
+            val staticKey = "STATIC:${activeCue.index}"
+            if (cachedKey == staticKey && cachedBitmap != null) {
+                return cachedBitmap!!
+            }
+            val rendered = renderStaticCueBitmap(activeCue.text)
+            cachedKey = staticKey
+            cachedBitmap = rendered
+            return rendered
+        }
+
+        val frame = AnimatedCaptionEngine.computeCueFrame(activeCue, timeMs, style)
+        val key = AnimatedCaptionEngine.computeExportCacheKey(activeCue.index, frame, style)
+        if (cachedKey == key && cachedBitmap != null) {
+            return cachedBitmap!!
+        }
+
+        val rendered = renderAnimatedCueBitmap(frame, style)
+        cachedKey = key
+        cachedBitmap = rendered
+        return rendered
+    }
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val yNdc = (1f - 2f * subtitleStyle.verticalPositionFraction.coerceIn(0.12f, 0.90f))
+        return StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(0f, 0f)
+            .setBackgroundFrameAnchor(0f, yNdc)
+            .build()
+    }
+
+    private fun renderStaticCueBitmap(text: String): Bitmap {
+        val maxTextWidth = 860
+        val textSizePx = (subtitleStyle.fontSizeSp * 2.4f).coerceIn(28f, 72f)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = subtitleStyle.textColorArgb.toInt()
+            textSize = textSizePx
+            typeface = this@BurmeseSubtitleBitmapOverlay.typeface
+        }
+
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, textPaint, maxTextWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(true)
+            .build()
+
+        val padH = 34f
+        val padV = 20f
+        val contentWidth = (0 until layout.lineCount)
+            .maxOfOrNull { layout.getLineWidth(it) }
+            ?.coerceAtLeast(160f)
+            ?.coerceAtMost(maxTextWidth.toFloat())
+            ?: 200f
+
+        val bmpWidth = (contentWidth + padH * 2f).toInt().coerceAtLeast(16)
+        val bmpHeight = (layout.height + padV * 2f).toInt().coerceAtLeast(16)
+        val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val bgArgb = subtitleStyle.backgroundColorArgb.toInt()
+        if (Color.alpha(bgArgb) > 0) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = bgArgb
+                style = Paint.Style.FILL
+            }
+            val radius = subtitleStyle.backgroundCornerRadiusDp * 2.2f
+            canvas.drawRoundRect(
+                RectF(0f, 0f, bmpWidth.toFloat(), bmpHeight.toFloat()),
+                radius,
+                radius,
+                bgPaint,
+            )
+        }
+
+        canvas.save()
+        canvas.translate((bmpWidth - maxTextWidth) / 2f, padV)
+        layout.draw(canvas)
+        canvas.restore()
+
+        return bitmap
+    }
+
+    private data class WordLineToken(
+        val globalIndex: Int,
+        val word: String,
+        val width: Float,
+    )
+
+    private fun renderAnimatedCueBitmap(
+        frame: AnimatedCueFrame,
+        animationStyle: CaptionAnimationStyle,
+    ): Bitmap {
+        val maxTextWidth = 840f
+        val textSizePx = (subtitleStyle.fontSizeSp * 2.4f).coerceIn(28f, 72f)
+        val basePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = textSizePx
+            typeface = this@BurmeseSubtitleBitmapOverlay.typeface
+        }
+        val tokenSpacing = textSizePx * 0.28f
+
+        val lines = mutableListOf<MutableList<WordLineToken>>()
+        var currentLine = mutableListOf<WordLineToken>()
+        var currentLineWidth = 0f
+
+        frame.words.forEachIndexed { idx, word ->
+            val w = basePaint.measureText(word).coerceAtLeast(12f)
+            val needed = if (currentLine.isEmpty()) w else w + tokenSpacing
+            if (currentLine.isNotEmpty() && currentLineWidth + needed > maxTextWidth) {
+                lines.add(currentLine)
+                currentLine = mutableListOf(WordLineToken(idx, word, w))
+                currentLineWidth = w
+            } else {
+                currentLine.add(WordLineToken(idx, word, w))
+                currentLineWidth += needed
+            }
+        }
+        if (currentLine.isNotEmpty()) {
+            lines.add(currentLine)
+        }
+
+        val fm = basePaint.fontMetrics
+        val lineHeight = (fm.descent - fm.ascent) + 18f
+        val padH = 42f
+        val padV = 26f
+        val maxContentW = lines.maxOfOrNull { line ->
+            line.sumOf { it.width.toDouble() }.toFloat() + (line.size - 1).coerceAtLeast(0) * tokenSpacing
+        }?.coerceAtLeast(180f) ?: 220f
+
+        val bmpWidth = (maxContentW + padH * 2f).roundToInt().coerceAtLeast(24)
+        val bmpHeight = (lines.size * lineHeight + padV * 2f).roundToInt().coerceAtLeast(24)
+        val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val bgArgb = subtitleStyle.backgroundColorArgb.toInt()
+        if (Color.alpha(bgArgb) > 0) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = bgArgb
+                style = Paint.Style.FILL
+            }
+            val radius = subtitleStyle.backgroundCornerRadiusDp * 2.2f
+            canvas.drawRoundRect(
+                RectF(0f, 0f, bmpWidth.toFloat(), bmpHeight.toFloat()),
+                radius,
+                radius,
+                bgPaint,
+            )
+        }
+
+        val baseColor = subtitleStyle.textColorArgb.toInt()
+        val highlightColor = subtitleStyle.highlightColorArgb.toInt()
+        val boxPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = highlightColor
+            style = Paint.Style.FILL
+        }
+
+        lines.forEachIndexed { lineIdx, lineTokens ->
+            val totalLineW = lineTokens.sumOf { it.width.toDouble() }.toFloat() +
+                (lineTokens.size - 1).coerceAtLeast(0) * tokenSpacing
+            var cursorX = (bmpWidth - totalLineW) / 2f
+            val lineTop = padV + lineIdx * lineHeight
+            val baselineY = lineTop - fm.ascent + 6f
+
+            lineTokens.forEach { token ->
+                val isActive = token.globalIndex == frame.activeWordIndex
+                val isSpoken = token.globalIndex < frame.activeWordIndex
+
+                when (animationStyle) {
+                    CaptionAnimationStyle.WORD_BOX -> {
+                        if (isActive) {
+                            val pillRect = RectF(
+                                cursorX - 10f,
+                                lineTop + 2f,
+                                cursorX + token.width + 10f,
+                                lineTop + lineHeight - 6f,
+                            )
+                            canvas.drawRoundRect(pillRect, 14f, 14f, boxPillPaint)
+                            basePaint.clearShadowLayer()
+                            basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
+                                subtitleStyle.highlightColorArgb
+                            ).toInt()
+                        } else {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+                            basePaint.color = baseColor
+                        }
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                    }
+
+                    CaptionAnimationStyle.KARAOKE_GLOW -> {
+                        if (isActive) {
+                            basePaint.color = highlightColor
+                            basePaint.setShadowLayer(14f, 0f, 0f, highlightColor)
+                        } else if (isSpoken) {
+                            basePaint.color = highlightColor
+                            basePaint.clearShadowLayer()
+                        } else {
+                            val muted = Color.argb(
+                                (Color.alpha(baseColor) * 0.78f).roundToInt(),
+                                Color.red(baseColor),
+                                Color.green(baseColor),
+                                Color.blue(baseColor),
+                            )
+                            basePaint.color = muted
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        }
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                    }
+
+                    CaptionAnimationStyle.POP_BOUNCE -> {
+                        if (isActive) {
+                            val cx = cursorX + token.width / 2f
+                            val cy = lineTop + lineHeight / 2f
+                            canvas.save()
+                            canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                            basePaint.color = highlightColor
+                            basePaint.setShadowLayer(8f, 0f, 3f, 0xDD000000.toInt())
+                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                            canvas.restore()
+                        } else {
+                            basePaint.color = baseColor
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                        }
+                    }
+
+                    CaptionAnimationStyle.STATIC -> Unit
+                }
+                cursorX += token.width + tokenSpacing
+            }
+        }
+
+        return bitmap
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ChannelWatermarkBitmapOverlay(
+    context: Context,
+    private val config: WatermarkConfig,
+    private val logoBitmap: Bitmap?,
+    font: BurmeseSubtitleFont,
+) : BitmapOverlay() {
+
+    private val renderedBitmap: Bitmap by lazy {
+        val typeface = runCatching {
+            ResourcesCompat.getFont(context, font.fontResId)
+        }.getOrNull() ?: Typeface.DEFAULT_BOLD
+
+        val scale = config.scale.coerceIn(0.6f, 1.6f)
+        val alphaMultiplier = config.opacity.coerceIn(0.2f, 1.0f)
+        val labelText = config.text.trim()
+
+        val logoSize = if (logoBitmap != null) 46f * scale else 0f
+        val textGap = if (logoBitmap != null && labelText.isNotEmpty()) 14f * scale else 0f
+        val padH = 22f * scale
+        val padV = 12f * scale
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((255 * alphaMultiplier).roundToInt(), 255, 255, 255)
+            textSize = 26f * scale
+            this.typeface = typeface
+        }
+        val textW = if (labelText.isNotEmpty()) textPaint.measureText(labelText) else 0f
+        val fm = textPaint.fontMetrics
+        val textH = if (labelText.isNotEmpty()) (fm.descent - fm.ascent) else 0f
+
+        val contentW = logoSize + textGap + textW
+        val contentH = maxOf(logoSize, textH).coerceAtLeast(32f)
+        val bmpW = (contentW + padH * 2f).roundToInt().coerceAtLeast(24)
+        val bmpH = (contentH + padV * 2f).roundToInt().coerceAtLeast(24)
+
+        Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888).also { bmp ->
+            val canvas = Canvas(bmp)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((175 * alphaMultiplier).roundToInt(), 11, 8, 20)
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((170 * alphaMultiplier).roundToInt(), 245, 196, 81)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f * scale
+            }
+            val pillRect = RectF(2f, 2f, bmpW - 2f, bmpH - 2f)
+            val cornerR = bmpH / 2f
+            canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
+            canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
+
+            var cursorX = padH
+            if (logoBitmap != null && logoSize > 0f) {
+                val scaledLogo = Bitmap.createScaledBitmap(
+                    logoBitmap,
+                    logoSize.roundToInt().coerceAtLeast(16),
+                    logoSize.roundToInt().coerceAtLeast(16),
+                    true,
+                )
+                val topY = (bmpH - logoSize) / 2f
+                val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    alpha = (255 * alphaMultiplier).roundToInt()
+                    shader = BitmapShader(scaledLogo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                canvas.save()
+                canvas.translate(cursorX, topY)
+                val r = logoSize / 2f
+                canvas.drawCircle(r, r, r, shaderPaint)
+                canvas.restore()
+                cursorX += logoSize + textGap
+            }
+
+            if (labelText.isNotEmpty()) {
+                val baseline = (bmpH / 2f) - ((fm.ascent + fm.descent) / 2f)
+                canvas.drawText(labelText, cursorX, baseline, textPaint)
+            }
+        }
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = renderedBitmap
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val anchor = AnimatedCaptionEngine.computeWatermarkAnchor(config.position)
+        return StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(anchor.overlayAnchorX, anchor.overlayAnchorY)
+            .setBackgroundFrameAnchor(anchor.backgroundAnchorX, anchor.backgroundAnchorY)
+            .build()
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class DisclaimerBannerBitmapOverlay(
+    context: Context,
+    private val text: String,
+    font: BurmeseSubtitleFont,
+) : BitmapOverlay() {
+
+    private val renderedBitmap: Bitmap by lazy {
+        val typeface = runCatching {
+            ResourcesCompat.getFont(context, font.fontResId)
+        }.getOrNull() ?: Typeface.DEFAULT
+
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE6F5C451.toInt()
+            textSize = 24f
+            this.typeface = typeface
+        }
+        val maxW = 760
+        val snippet = text.trim().take(120)
+        val layout = StaticLayout.Builder
+            .obtain(snippet, 0, snippet.length, paint, maxW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setMaxLines(2)
+            .build()
+
+        val padH = 22f
+        val padV = 10f
+        val contentW = (0 until layout.lineCount)
+            .maxOfOrNull { layout.getLineWidth(it) }
+            ?.coerceAtLeast(180f)
+            ?.coerceAtMost(maxW.toFloat())
+            ?: 220f
+
+        val w = (contentW + padH * 2f).toInt().coerceAtLeast(16)
+        val h = (layout.height + padV * 2f).toInt().coerceAtLeast(16)
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+            val canvas = Canvas(bmp)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xAA090711.toInt()
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 14f, 14f, bgPaint)
+            canvas.save()
+            canvas.translate((w - maxW) / 2f, padV)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = renderedBitmap
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        return StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(0f, 0f)
+            .setBackgroundFrameAnchor(0f, 0.86f)
+            .build()
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class HardsubCoverBitmapOverlay(
+    private val config: HardsubMaskConfig,
+) : BitmapOverlay() {
+
+    private var videoWidth: Int = 1280
+    private var videoHeight: Int = 720
+    private var cachedKey: String? = null
+    private var cachedBitmap: Bitmap? = null
+
+    override fun configure(videoSize: androidx.media3.common.util.Size) {
+        super.configure(videoSize)
+        videoWidth = videoSize.width.coerceAtLeast(64)
+        videoHeight = videoSize.height.coerceAtLeast(64)
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val key = "${videoWidth}x${videoHeight}:${config.mode.name}"
+        if (cachedKey == key && cachedBitmap != null) {
+            return cachedBitmap!!
+        }
+
+        val rect = HardsubMaskEngine.computeNormalizedRect(config)
+        val bmpW = (videoWidth * rect.width).roundToInt().coerceIn(32, videoWidth)
+        val bmpH = (videoHeight * rect.height).roundToInt().coerceIn(24, videoHeight)
+
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val baseTint = config.tintColorArgb.toInt()
+        val strength = config.intensity.coerceIn(0.3f, 1.0f)
+        val alphaInt = (255 * strength).roundToInt().coerceIn(40, 255)
+        val fullColor = Color.argb(
+            alphaInt,
+            Color.red(baseTint),
+            Color.green(baseTint),
+            Color.blue(baseTint),
+        )
+        val cornerPx = config.cornerRadiusDp * (videoHeight / 360f).coerceAtLeast(1f)
+        val drawRect = RectF(0f, 0f, bmpW.toFloat(), bmpH.toFloat())
+
+        if (config.mode == HardsubMaskMode.FEATHERED_BAR) {
+            val transparent = Color.argb(
+                0,
+                Color.red(baseTint),
+                Color.green(baseTint),
+                Color.blue(baseTint),
+            )
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    bmpH.toFloat(),
+                    intArrayOf(transparent, fullColor, fullColor, transparent),
+                    floatArrayOf(0f, 0.24f, 0.76f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(drawRect, cornerPx, cornerPx, paint)
+        } else {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = fullColor
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(drawRect, cornerPx, cornerPx, paint)
+        }
+
+        cachedKey = key
+        cachedBitmap = bmp
+        return bmp
+    }
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val (ndcX, ndcY) = HardsubMaskEngine.computeNdcCenter(config)
+        return StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(0f, 0f)
+            .setBackgroundFrameAnchor(ndcX, ndcY)
+            .build()
+    }
+}

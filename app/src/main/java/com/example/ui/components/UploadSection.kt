@@ -1,0 +1,1127 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.SrtFormatter
+import com.example.model.ExtractedUrlMetadata
+import com.example.model.ImportedSrtDocument
+import com.example.model.InputMode
+import com.example.model.RecapTargetLanguage
+import com.example.model.SelectedVideoInfo
+import com.example.model.UrlInspectionState
+import com.example.ui.theme.CrimsonErrorDark
+import com.example.ui.theme.CrimsonTintDark
+import com.example.ui.theme.EmeraldSuccessDark
+import com.example.ui.theme.EmeraldTintDark
+import com.example.ui.theme.Gold300
+import com.example.ui.theme.Gold400
+import com.example.ui.theme.Gold500
+import com.example.ui.theme.GoldTintDark
+import com.example.ui.theme.Obsidian900
+import com.example.ui.theme.Obsidian950
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.PurpleAccent300
+import com.example.ui.theme.PurpleAccent400
+import com.example.ui.theme.PurpleBorder
+import com.example.ui.theme.PurpleCardElevated
+import com.example.ui.theme.PurpleTintDark
+import com.example.ui.theme.Slate200
+import com.example.ui.theme.Slate400
+
+@Composable
+fun UploadSection(
+    inputMode: InputMode,
+    selectedVideo: SelectedVideoInfo?,
+    videoUrl: String,
+    textInput: String,
+    isInspectingVideo: Boolean,
+    isProcessing: Boolean,
+    errorMessage: String?,
+    onModeChange: (InputMode) -> Unit,
+    onPickVideoClick: () -> Unit,
+    onClearVideoClick: () -> Unit,
+    onUrlChange: (String) -> Unit,
+    onTextChange: (String) -> Unit,
+    onSubmitRecap: () -> Unit,
+    targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
+    chunkWindowMinutes: Int = 10,
+    onSelectTargetLanguage: (RecapTargetLanguage) -> Unit = {},
+    onSelectChunkWindowMinutes: (Int) -> Unit = {},
+    urlInspectionState: UrlInspectionState = UrlInspectionState.Idle,
+    onInspectUrlClick: () -> Unit = {},
+    onUseExtractedCaptionsAsText: () -> Unit = {},
+    importedSrt: ImportedSrtDocument? = null,
+    onPickSrtFileClick: () -> Unit = {},
+    onOpenImportedSrtInStudio: () -> Unit = {},
+    onTranslateImportedSrt: () -> Unit = {},
+    onClearImportedSrt: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SectionTitleHeader(
+                stepLabel = stringResource(R.string.section_upload_step),
+                title = stringResource(R.string.section_upload_title),
+                subtitle = stringResource(R.string.section_upload_subtitle),
+            )
+
+            // Segmented Input Mode Switcher
+            InputModeTabs(
+                selectedMode = inputMode,
+                enabled = !isProcessing,
+                onModeSelected = onModeChange,
+            )
+
+            when (inputMode) {
+                InputMode.FILE -> {
+                    FilePickerArea(
+                        selectedVideo = selectedVideo,
+                        isInspecting = isInspectingVideo,
+                        isProcessing = isProcessing,
+                        onPickClick = onPickVideoClick,
+                        onClearClick = onClearVideoClick,
+                    )
+                }
+                InputMode.URL -> {
+                    UrlInputArea(
+                        url = videoUrl,
+                        enabled = !isProcessing,
+                        inspectionState = urlInspectionState,
+                        onUrlChange = onUrlChange,
+                        onInspectUrl = onInspectUrlClick,
+                        onUseCaptionsAsText = onUseExtractedCaptionsAsText,
+                        onSubmit = onSubmitRecap,
+                    )
+                }
+                InputMode.TEXT -> {
+                    TextScriptInputArea(
+                        text = textInput,
+                        enabled = !isProcessing,
+                        onTextChange = onTextChange,
+                    )
+                }
+            }
+
+            ExternalSrtImportBar(
+                importedSrt = importedSrt,
+                enabled = !isProcessing,
+                onPickSrtFile = onPickSrtFileClick,
+                onOpenInStudio = onOpenImportedSrtInStudio,
+                onTranslateSrt = onTranslateImportedSrt,
+                onClearSrt = onClearImportedSrt,
+            )
+
+            LongFormTranslationConfigBar(
+                targetLanguage = targetLanguage,
+                chunkWindowMinutes = chunkWindowMinutes,
+                enabled = !isProcessing,
+                onSelectTargetLanguage = onSelectTargetLanguage,
+                onSelectChunkWindowMinutes = onSelectChunkWindowMinutes,
+            )
+
+            AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("error_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+
+            // Primary Gold Action CTA
+            Button(
+                onClick = onSubmitRecap,
+                enabled = !isProcessing && !isInspectingVideo,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Gold400,
+                    contentColor = Obsidian950,
+                    disabledContainerColor = Gold400.copy(alpha = 0.45f),
+                    disabledContentColor = Obsidian950.copy(alpha = 0.65f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("recap_submit_button"),
+            ) {
+                if (isProcessing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.5.dp,
+                        color = Obsidian950,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.action_recap_busy),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_recap),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InputModeTabs(
+    selectedMode: InputMode,
+    enabled: Boolean,
+    onModeSelected: (InputMode) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ModeTabButton(
+                label = stringResource(R.string.tab_file_short),
+                icon = Icons.Rounded.VideoLibrary,
+                selected = selectedMode == InputMode.FILE,
+                enabled = enabled,
+                onClick = { onModeSelected(InputMode.FILE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_file_mode"),
+            )
+            ModeTabButton(
+                label = stringResource(R.string.tab_url_short),
+                icon = Icons.Rounded.Link,
+                selected = selectedMode == InputMode.URL,
+                enabled = enabled,
+                onClick = { onModeSelected(InputMode.URL) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_url_mode"),
+            )
+            ModeTabButton(
+                label = stringResource(R.string.tab_text_short),
+                icon = Icons.Rounded.EditNote,
+                selected = selectedMode == InputMode.TEXT,
+                enabled = enabled,
+                onClick = { onModeSelected(InputMode.TEXT) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_text_mode"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeTabButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = if (selected) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .minimumInteractiveComponentSize()
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) Gold500 else contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilePickerArea(
+    selectedVideo: SelectedVideoInfo?,
+    isInspecting: Boolean,
+    isProcessing: Boolean,
+    onPickClick: () -> Unit,
+    onClearClick: () -> Unit,
+) {
+    if (selectedVideo == null) {
+        val dashColor = Gold500.copy(alpha = 0.55f)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                .drawBehind {
+                    drawRoundRect(
+                        color = dashColor,
+                        style = Stroke(
+                            width = 1.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(14f, 10f),
+                                0f,
+                            ),
+                        ),
+                        cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx()),
+                    )
+                }
+                .clickable(enabled = !isProcessing && !isInspecting, onClick = onPickClick)
+                .padding(horizontal = 18.dp, vertical = 22.dp)
+                .testTag("pick_video_card"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (isInspecting) {
+                    CircularProgressIndicator(
+                        color = Gold500,
+                        modifier = Modifier.size(34.dp),
+                        strokeWidth = 3.dp,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Gold400.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.pick_video_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.pick_video_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                OutlinedButton(
+                    onClick = onPickClick,
+                    enabled = !isProcessing && !isInspecting,
+                    border = BorderStroke(1.dp, Gold500),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pick_video_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.pick_video_button),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, Gold500.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("selected_video_card"),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val thumb = selectedVideo.thumbnail
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb.asImageBitmap(),
+                            contentDescription = stringResource(R.string.video_thumbnail_cd),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(76.dp, 58.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(10.dp),
+                                ),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp, 58.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Obsidian950),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = Gold400,
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = selectedVideo.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = "${SrtFormatter.formatDurationReadable(selectedVideo.durationMs)} / 60:00",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            selectedVideo.fileSizeBytes?.let { bytes ->
+                                Text(
+                                    text = formatFileSize(bytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onClearClick,
+                        enabled = !isProcessing,
+                        modifier = Modifier.testTag("clear_video_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.clear_video_cd),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.on_device_privacy_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onPickClick,
+                        enabled = !isProcessing,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.change_video_button),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UrlInputArea(
+    url: String,
+    enabled: Boolean,
+    inspectionState: UrlInspectionState,
+    onUrlChange: (String) -> Unit,
+    onInspectUrl: () -> Unit,
+    onUseCaptionsAsText: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val isInspecting = inspectionState is UrlInspectionState.Loading
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = url,
+            onValueChange = onUrlChange,
+            enabled = enabled,
+            singleLine = true,
+            label = {
+                Text(
+                    text = stringResource(R.string.url_input_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.url_input_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Link,
+                    contentDescription = null,
+                    tint = Gold500,
+                )
+            },
+            trailingIcon = {
+                if (url.isNotEmpty() && enabled) {
+                    IconButton(
+                        onClick = { onUrlChange("") },
+                        modifier = Modifier.testTag("clear_url_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.clear_url_cd),
+                        )
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+            shape = MaterialTheme.shapes.medium,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Gold500,
+                focusedLabelColor = Gold500,
+                cursorColor = Gold500,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("video_url_input"),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.url_input_helper),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onInspectUrl,
+                enabled = enabled && !isInspecting && url.isNotBlank(),
+                border = BorderStroke(1.dp, PurpleAccent400),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("inspect_url_button"),
+            ) {
+                if (isInspecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = Gold400,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.TravelExplore,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = stringResource(R.string.url_inspect_button),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = inspectionState is UrlInspectionState.Error) {
+            val errMsg = (inspectionState as? UrlInspectionState.Error)?.message.orEmpty()
+            Surface(
+                color = CrimsonTintDark,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("url_inspection_error"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = CrimsonErrorDark,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = errMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PureWhite,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = inspectionState is UrlInspectionState.Ready) {
+            val meta = (inspectionState as? UrlInspectionState.Ready)?.metadata
+            if (meta != null) {
+                ExtractedUrlMetadataCard(
+                    metadata = meta,
+                    enabled = enabled,
+                    onSendToText = onUseCaptionsAsText,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExtractedUrlMetadataCard(
+    metadata: ExtractedUrlMetadata,
+    enabled: Boolean,
+    onSendToText: () -> Unit,
+) {
+    val hasCaptions = metadata.captionCues.isNotEmpty() || !metadata.captionText.isNullOrBlank()
+    Surface(
+        color = PurpleCardElevated,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("url_metadata_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    color = PurpleTintDark,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PurpleBorder),
+                ) {
+                    Text(
+                        text = metadata.sourceKind.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                metadata.durationMs?.takeIf { it > 0L }?.let { dur ->
+                    Surface(
+                        color = Obsidian950,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.4f)),
+                    ) {
+                        Text(
+                            text = "${SrtFormatter.formatDurationReadable(dur)} / 60:00",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold400,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Surface(
+                    color = if (hasCaptions) EmeraldTintDark else GoldTintDark,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasCaptions) EmeraldSuccessDark.copy(alpha = 0.6f) else Gold500.copy(alpha = 0.5f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = if (hasCaptions) EmeraldSuccessDark else Gold300,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (hasCaptions) {
+                                stringResource(
+                                    R.string.url_captions_found,
+                                    metadata.activeCaptionLanguage ?: "Auto",
+                                    metadata.captionCues.size,
+                                )
+                            } else {
+                                stringResource(R.string.url_captions_missing)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasCaptions) EmeraldSuccessDark else Gold300,
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = metadata.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = PureWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            metadata.authorOrSite?.takeIf { it.isNotBlank() }?.let { author ->
+                Text(
+                    text = author,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PurpleAccent300,
+                )
+            }
+
+            val previewText = metadata.captionText?.takeIf { it.isNotBlank() }
+                ?: metadata.description?.takeIf { it.isNotBlank() }
+            if (!previewText.isNullOrBlank()) {
+                Surface(
+                    color = Obsidian900,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = previewText.take(280) + if (previewText.length > 280) "…" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate200,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+
+                TextButton(
+                    onClick = onSendToText,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .minimumInteractiveComponentSize()
+                        .testTag("url_send_to_text_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.url_use_captions_as_text),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextScriptInputArea(
+    text: String,
+    enabled: Boolean,
+    onTextChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            enabled = enabled,
+            minLines = 4,
+            maxLines = 8,
+            label = {
+                Text(
+                    text = stringResource(R.string.text_input_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.text_input_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                )
+            },
+            shape = MaterialTheme.shapes.medium,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Gold400,
+                focusedLabelColor = Gold400,
+                cursorColor = Gold400,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("text_script_input"),
+        )
+        Text(
+            text = stringResource(R.string.long_form_long_text_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LongFormTranslationConfigBar(
+    targetLanguage: RecapTargetLanguage,
+    chunkWindowMinutes: Int,
+    enabled: Boolean,
+    onSelectTargetLanguage: (RecapTargetLanguage) -> Unit,
+    onSelectChunkWindowMinutes: (Int) -> Unit,
+) {
+    Surface(
+        color = Obsidian950,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("long_form_translation_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.long_form_target_lang_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
+                Surface(
+                    color = GoldTintDark,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.long_form_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RecapTargetLanguage.entries.forEach { lang ->
+                    val selected = lang == targetLanguage
+                    Surface(
+                        color = if (selected) GoldTintDark else PurpleCardElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = enabled) { onSelectTargetLanguage(lang) }
+                            .testTag("target_language_chip_${lang.name}"),
+                    ) {
+                        Text(
+                            text = lang.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else Slate200,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.long_form_chunk_window_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        5 to stringResource(R.string.long_form_chunk_5m),
+                        10 to stringResource(R.string.long_form_chunk_10m),
+                    ).forEach { (mins, label) ->
+                        val active = chunkWindowMinutes == mins
+                        Surface(
+                            color = if (active) PurpleTintDark else PurpleCardElevated,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, if (active) PurpleAccent400 else PurpleBorder),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .minimumInteractiveComponentSize()
+                                .clickable(enabled = enabled) { onSelectChunkWindowMinutes(mins) }
+                                .testTag("chunk_window_chip_$mins"),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) PureWhite else Slate400,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionTitleHeader(
+    stepLabel: String,
+    title: String,
+    subtitle: String? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Obsidian950)
+                .border(1.5.dp, Gold400, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stepLabel,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Gold400,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(java.util.Locale.US, "%.1f MB", mb)
+    } else {
+        val kb = (bytes / 1024L).coerceAtLeast(1L)
+        "$kb KB"
+    }
+}

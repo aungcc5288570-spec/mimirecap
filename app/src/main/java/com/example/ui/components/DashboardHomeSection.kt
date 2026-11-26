@@ -1,0 +1,452 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.VideoSettings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.AiProvider
+import com.example.data.ApiKeyConfigState
+import com.example.model.AppLanguage
+import com.example.model.DashboardTool
+import com.example.model.ProjectDraft
+import com.example.ui.theme.EmeraldSuccessDark
+import com.example.ui.theme.EmeraldTintDark
+import com.example.ui.theme.Gold300
+import com.example.ui.theme.Gold400
+import com.example.ui.theme.Gold500
+import com.example.ui.theme.GoldTintDark
+import com.example.ui.theme.Obsidian950
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.PurpleAccent300
+import com.example.ui.theme.PurpleAccent400
+import com.example.ui.theme.PurpleBorder
+import com.example.ui.theme.PurpleCardElevated
+import com.example.ui.theme.PurpleCardSurface
+import com.example.ui.theme.PurpleTintDark
+import com.example.ui.theme.Slate400
+
+@Composable
+fun DashboardHomeSection(
+    appLanguage: AppLanguage,
+    onToolSelected: (DashboardTool) -> Unit,
+    apiKeyState: ApiKeyConfigState = ApiKeyConfigState(),
+    onOpenApiKeySettings: () -> Unit = {},
+    onOpenTimelineEditor: () -> Unit = {},
+    savedDrafts: List<ProjectDraft> = emptyList(),
+    onResumeDraft: (ProjectDraft) -> Unit = {},
+    onOpenProjectsTab: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val gridTools = listOf(
+        DashboardTool.RECAP,
+        DashboardTool.RECAP_TO_RECAP,
+        DashboardTool.DUBBING,
+        DashboardTool.SUBTITLES,
+        DashboardTool.SRT,
+        DashboardTool.DOWNLOAD,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("dashboard_home_section"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Section Heading: ဖန်တီးဖို့အဆင်သင့် / Ready to Create
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = if (appLanguage == AppLanguage.MM) {
+                        stringResource(R.string.dashboard_ready_title_mm)
+                    } else {
+                        stringResource(R.string.dashboard_ready_title_en)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    modifier = Modifier.testTag("ready_to_create_title"),
+                )
+                Text(
+                    text = if (appLanguage == AppLanguage.MM) {
+                        stringResource(R.string.dashboard_ready_subtitle_mm)
+                    } else {
+                        stringResource(R.string.dashboard_ready_subtitle_en)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate400,
+                )
+            }
+
+            val isKeyReady = apiKeyState.activeProviderConfigured
+            val providerShort = if (apiKeyState.selectedProvider == AiProvider.GROQ) "Groq" else "Gemini"
+            val badgeLabel = if (isKeyReady) "$providerShort • Ready" else "$providerShort • Set Key"
+            Surface(
+                color = if (isKeyReady) EmeraldTintDark else GoldTintDark,
+                shape = CircleShape,
+                border = BorderStroke(
+                    1.dp,
+                    if (isKeyReady) EmeraldSuccessDark.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.55f),
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onOpenApiKeySettings)
+                    .testTag("home_api_key_shortcut_chip"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isKeyReady) Icons.Rounded.AutoAwesome else Icons.Rounded.Key,
+                        contentDescription = stringResource(R.string.ai_provider_title),
+                        tint = if (isKeyReady) EmeraldSuccessDark else Gold400,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isKeyReady) EmeraldSuccessDark else Gold300,
+                    )
+                }
+            }
+        }
+
+        val latestDraft = savedDrafts.firstOrNull()
+        if (latestDraft != null) {
+            HomeResumeDraftCard(
+                latestDraft = latestDraft,
+                totalDraftCount = savedDrafts.size,
+                onResumeDraft = onResumeDraft,
+                onOpenProjectsTab = onOpenProjectsTab,
+            )
+        }
+
+        // 2-Column Grid of 6 Core Tools
+        gridTools.chunked(2).forEach { rowTools ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowTools.forEach { tool ->
+                    DashboardToolCard(
+                        tool = tool,
+                        appLanguage = appLanguage,
+                        onClick = { onToolSelected(tool) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Full-Width Featured Card: သတင်း ဗီဒီယို
+        NewsVideoFeaturedCard(
+            appLanguage = appLanguage,
+            onClick = { onToolSelected(DashboardTool.NEWS_VIDEO) },
+        )
+
+        // Direct Studio Launcher: Video Timeline Editor
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenTimelineEditor)
+                .testTag("open_timeline_editor_home_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PurpleTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VideoSettings,
+                        contentDescription = stringResource(R.string.timeline_editor_title),
+                        tint = Gold400,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_editor_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.timeline_editor_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardToolCard(
+    tool: DashboardTool,
+    appLanguage: AppLanguage,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isGoldAccent = tool == DashboardTool.RECAP || tool == DashboardTool.DUBBING || tool == DashboardTool.SRT
+    val accentColor = if (isGoldAccent) Gold400 else PurpleAccent300
+    val iconContainerColor = if (isGoldAccent) GoldTintDark else PurpleTintDark
+    val borderColor = if (isGoldAccent) Gold400.copy(alpha = 0.35f) else PurpleBorder
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(PurpleCardElevated, PurpleCardSurface)
+                )
+            )
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag("tool_card_${tool.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(iconContainerColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = toolIcon(tool),
+                        contentDescription = tool.title,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Slate400.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = tool.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (appLanguage == AppLanguage.MM) tool.subtitleMm else tool.subtitleEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate400,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsVideoFeaturedCard(
+    appLanguage: AppLanguage,
+    onClick: () -> Unit,
+) {
+    val tool = DashboardTool.NEWS_VIDEO
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.horizontalGradient(
+                colors = listOf(Gold400.copy(alpha = 0.75f), PurpleAccent400.copy(alpha = 0.75f))
+            ),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        PurpleTintDark,
+                        PurpleCardElevated,
+                        GoldTintDark.copy(alpha = 0.85f),
+                    )
+                )
+            )
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag("tool_card_${tool.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(colors = listOf(Gold300, Gold500))
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Newspaper,
+                    contentDescription = tool.title,
+                    tint = Obsidian950,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = tool.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Surface(
+                        color = Gold400.copy(alpha = 0.20f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dashboard_featured_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold300,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = if (appLanguage == AppLanguage.MM) tool.subtitleMm else tool.subtitleEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Gold300.copy(alpha = 0.9f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Obsidian950.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+fun toolIcon(tool: DashboardTool): ImageVector = when (tool) {
+    DashboardTool.RECAP -> Icons.Rounded.AutoAwesome
+    DashboardTool.RECAP_TO_RECAP -> Icons.Rounded.Autorenew
+    DashboardTool.DUBBING -> Icons.Rounded.RecordVoiceOver
+    DashboardTool.SUBTITLES -> Icons.Rounded.Subtitles
+    DashboardTool.SRT -> Icons.Rounded.Description
+    DashboardTool.DOWNLOAD -> Icons.Rounded.Download
+    DashboardTool.NEWS_VIDEO -> Icons.Rounded.Newspaper
+}
