@@ -11,6 +11,7 @@ import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.AutoDisclaimerFormatter
 import com.example.data.AutoSocialKitGenerator
+import com.example.data.BgmStore
 import com.example.data.DeviceMediaSaver
 import com.example.data.DisclaimerStore
 import com.example.data.ExternalSrtImporter
@@ -25,6 +26,7 @@ import com.example.data.HardsubMaskPreset
 import com.example.data.HardsubMaskStore
 import com.example.data.InlineScriptSrtEditorEngine
 import com.example.data.LocalApiKeyStore
+import com.example.data.LongFormRecapEngine
 import com.example.data.MiniRecapDatabase
 import com.example.data.PcmWavUtils
 import com.example.data.PlaceholderRecapAiRepository
@@ -33,11 +35,13 @@ import com.example.data.RecapAiRepository
 import com.example.data.RecapTtsController
 import com.example.data.RoomWatchlistRepository
 import com.example.data.SharedPreferencesApiKeyStore
+import com.example.data.SharedPreferencesBgmStore
 import com.example.data.SharedPreferencesDisclaimerStore
 import com.example.data.SharedPreferencesHardsubMaskStore
 import com.example.data.SharedPreferencesWatermarkStore
 import com.example.data.SrtFormatter
 import com.example.data.SyncTimelinePlanner
+import com.example.data.ThumbnailCoverEngine
 import com.example.data.TimelineEditorEngine
 import com.example.data.TimelineVideoExporter
 import com.example.data.TtsSpeaker
@@ -45,6 +49,7 @@ import com.example.data.UrlMetadataAndCaptionExtractor
 import com.example.data.VideoAudioMuxer
 import com.example.data.VideoInspectionResult
 import com.example.data.VideoMetadataReader
+import com.example.data.VideoPartSplitterEngine
 import com.example.data.WatchlistNoteEntity
 import com.example.data.WatchlistRepository
 import com.example.data.WatermarkStore
@@ -52,12 +57,14 @@ import com.example.model.AppLanguage
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
+import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CanvasAspectRatio
 import com.example.model.ContentSegment
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
 import com.example.model.DeviceSaveState
+import com.example.model.EpisodeSplitterState
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
 import com.example.model.ImportedSrtDocument
@@ -69,6 +76,7 @@ import com.example.model.ProjectDraft
 import com.example.model.RecapRequest
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
+import com.example.model.RecapTimeWindow
 import com.example.model.RecapUiState
 import com.example.model.SelectedVideoInfo
 import com.example.model.SocialKitUiState
@@ -76,6 +84,9 @@ import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.SyncTimelineReport
+import com.example.model.ThumbnailAspectRatio
+import com.example.model.ThumbnailBackgroundSource
+import com.example.model.ThumbnailMakerState
 import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
 import com.example.model.TimelineToolPanel
@@ -118,6 +129,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val draftRepository: ProjectDraftRepository = FileProjectDraftStore(application),
     private val watermarkStore: WatermarkStore = SharedPreferencesWatermarkStore(application),
     private val hardsubMaskStore: HardsubMaskStore = SharedPreferencesHardsubMaskStore(application),
+    private val bgmStore: BgmStore = SharedPreferencesBgmStore(application),
 ) : AndroidViewModel(application) {
 
     private val geminiRepository: GeminiRecapAiRepository by lazy {
@@ -209,7 +221,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _rewritingCueIndex = MutableStateFlow<Int?>(null)
     val rewritingCueIndex: StateFlow<Int?> = _rewritingCueIndex.asStateFlow()
 
-    private val _syncConfig = MutableStateFlow(AudioVideoSyncConfig())
+    private val _syncConfig = MutableStateFlow(AudioVideoSyncConfig(bgmConfig = bgmStore.state.value))
     val syncConfig: StateFlow<AudioVideoSyncConfig> = _syncConfig.asStateFlow()
 
     private val _measuredCueDurations = MutableStateFlow<Map<Int, Long>>(emptyMap())
@@ -233,6 +245,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             disclaimerConfig = disclaimerStore.state.value,
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
         )
     )
     val timelineEditorState: StateFlow<TimelineEditorState> = _timelineEditorState.asStateFlow()
@@ -273,6 +286,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _socialKitState = MutableStateFlow<SocialKitUiState>(SocialKitUiState.Idle)
     val socialKitState: StateFlow<SocialKitUiState> = _socialKitState.asStateFlow()
 
+    private val _thumbnailMakerState = MutableStateFlow(ThumbnailMakerState())
+    val thumbnailMakerState: StateFlow<ThumbnailMakerState> = _thumbnailMakerState.asStateFlow()
+
+    private val _episodeSplitterState = MutableStateFlow(EpisodeSplitterState())
+    val episodeSplitterState: StateFlow<EpisodeSplitterState> = _episodeSplitterState.asStateFlow()
+
     val savedDrafts: StateFlow<List<ProjectDraft>> = draftRepository.drafts
 
     private val _importedSrt = MutableStateFlow<ImportedSrtDocument?>(null)
@@ -280,6 +299,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private var currentDraftId: String = java.util.UUID.randomUUID().toString()
     private var autoSaveJob: Job? = null
+    private var thumbnailFrameJob: Job? = null
+    private var splitterThumbJob: Job? = null
+    private var pendingSplitterClips: List<TimelineClip> = emptyList()
 
     private var nextClipSequence = 2
     private var lastTriggeredCueIndex: Int? = null
@@ -364,7 +386,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectChunkWindowMinutes(minutes: Int) {
         if (_uiState.value is RecapUiState.Processing) return
-        _chunkWindowMinutes.value = minutes.coerceIn(5, 15)
+        _chunkWindowMinutes.value = minutes.coerceIn(1, 30)
     }
 
     fun setInputMode(mode: InputMode) {
@@ -984,6 +1006,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         _selectedVideo.value = null
+        pendingSplitterClips = emptyList()
         _muxExportState.value = MuxExportState.Idle
         _syncedVoiceWavPath.value = null
         if (_uiState.value is RecapUiState.Error) {
@@ -991,8 +1014,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
-    fun startRecap() {
+    fun startRecap(selectedWindowsOverride: List<RecapTimeWindow> = emptyList()) {
         if (_uiState.value is RecapUiState.Processing) return
+        if (selectedWindowsOverride.isEmpty()) {
+            pendingSplitterClips = emptyList()
+        }
         ttsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
@@ -1025,6 +1051,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     toolMode = currentTool,
                     targetLanguage = lang,
                     chunkWindowMinutes = chunkMinutes,
+                    selectedWindows = selectedWindowsOverride,
                 )
             }
             InputMode.URL -> {
@@ -1046,6 +1073,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     targetLanguage = lang,
                     chunkWindowMinutes = chunkMinutes,
                     extractedMetadata = cachedMeta,
+                    selectedWindows = selectedWindowsOverride,
                 )
             }
             InputMode.TEXT -> {
@@ -1059,6 +1087,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     toolMode = currentTool,
                     targetLanguage = lang,
                     chunkWindowMinutes = chunkMinutes,
+                    selectedWindows = selectedWindowsOverride,
                 )
             }
         }
@@ -1844,7 +1873,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
             ?: "Mini Recap Studio Clip"
 
         val existing = _timelineEditorState.value
-        val initializedClips = if (existing.clips.isNotEmpty() &&
+        val splitterOverride = pendingSplitterClips.takeIf { clips ->
+            clips.isNotEmpty() && clips.firstOrNull()?.sourceUri == pickedVideo?.uri
+        }
+        val initializedClips = if (splitterOverride != null) {
+            splitterOverride
+        } else if (existing.clips.isNotEmpty() &&
             existing.clips.firstOrNull()?.sourceUri == pickedVideo?.uri
         ) {
             existing.clips
@@ -1879,6 +1913,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             disclaimerConfig = disclaimerStore.state.value,
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
             saveState = DeviceSaveState.Idle,
         )
     }
@@ -2121,6 +2156,70 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateBgmConfig(transform: (BgmMixerConfig) -> BgmMixerConfig) {
+        bgmStore.update(transform)
+        val updated = bgmStore.state.value
+        _syncConfig.update { it.copy(bgmConfig = updated) }
+        _muxExportState.value = MuxExportState.Idle
+        _timelineEditorState.update {
+            it.copy(
+                bgmConfig = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun importBgmAudioFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val importedName = bgmStore.importCustomAudioFromUri(uri)
+            if (importedName != null) {
+                val updated = bgmStore.state.value
+                _syncConfig.update { it.copy(bgmConfig = updated) }
+                _muxExportState.value = MuxExportState.Idle
+                _timelineEditorState.update {
+                    it.copy(
+                        bgmConfig = updated,
+                        exportedFilePath = null,
+                        exportError = null,
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_bgm_file_imported, importedName))
+            } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.err_bgm_file_failed))
+            }
+        }
+    }
+
+    fun clearCustomBgmAudio() {
+        bgmStore.clearCustomAudio()
+        val updated = bgmStore.state.value
+        _syncConfig.update { it.copy(bgmConfig = updated) }
+        _muxExportState.value = MuxExportState.Idle
+        _timelineEditorState.update {
+            it.copy(
+                bgmConfig = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun resetBgmConfig() {
+        bgmStore.resetDefault()
+        val updated = bgmStore.state.value
+        _syncConfig.update { it.copy(bgmConfig = updated) }
+        _muxExportState.value = MuxExportState.Idle
+        _timelineEditorState.update {
+            it.copy(
+                bgmConfig = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
     fun exportTimelineVideo() {
         val current = _timelineEditorState.value
         val app = getApplication<Application>()
@@ -2143,6 +2242,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     disclaimerConfig = disclaimerStore.state.value,
                     watermarkConfig = watermarkStore.state.value,
                     hardsubMask = hardsubMaskStore.state.value,
+                    bgmConfig = bgmStore.state.value,
                 )
             }
             runCatching {
@@ -2286,9 +2386,836 @@ class MiniRecapViewModel @JvmOverloads constructor(
         ),
     )
 
+    // -------------------------------------------------------------------------
+    // AI Video Thumbnail & Frame Cover Studio
+    // -------------------------------------------------------------------------
+
+    fun openThumbnailMaker(initialTimestampMs: Long? = null) {
+        val pickedVideo = _selectedVideo.value
+        val timelineClips = _timelineEditorState.value.clips
+        val fallbackClipUri = timelineClips.firstOrNull { it.sourceUri != null }?.sourceUri
+        val sourceUri = pickedVideo?.uri ?: fallbackClipUri
+
+        val result = (_uiState.value as? RecapUiState.Success)?.result
+        val durationMs = (pickedVideo?.durationMs
+            ?: result?.durationMs
+            ?: _timelineEditorState.value.totalDurationMs).coerceAtLeast(0L)
+        val kit = (_socialKitState.value as? SocialKitUiState.Ready)?.kit
+        val sourceTitle = pickedVideo?.displayName
+            ?: result?.sourceTitle
+            ?: _timelineEditorState.value.sourceTitle
+        val suggestions = ThumbnailCoverEngine.buildDefaultHeadlineSuggestions(
+            sourceTitle = sourceTitle,
+            kit = kit,
+            paragraphs = result?.paragraphs.orEmpty(),
+        )
+        val targetTimestamp = (initialTimestampMs ?: (durationMs / 4L))
+            .coerceIn(0L, durationMs.coerceAtLeast(0L))
+
+        val current = _thumbnailMakerState.value
+        val watermark = watermarkStore.state.value
+        val defaultBgSource = when {
+            sourceUri != null -> ThumbnailBackgroundSource.VIDEO_FRAME
+            !current.customImageUriString.isNullOrBlank() -> ThumbnailBackgroundSource.CUSTOM_IMAGE
+            else -> ThumbnailBackgroundSource.STUDIO_GRADIENT
+        }
+        val preferredAspect = when {
+            _timelineEditorState.value.isOpen &&
+                _timelineEditorState.value.canvasRatio == CanvasAspectRatio.RATIO_9_16 -> {
+                ThumbnailAspectRatio.REELS_9_16
+            }
+            _timelineEditorState.value.isOpen &&
+                _timelineEditorState.value.canvasRatio == CanvasAspectRatio.RATIO_1_1 -> {
+                ThumbnailAspectRatio.SQUARE_1_1
+            }
+            _timelineEditorState.value.isOpen &&
+                _timelineEditorState.value.canvasRatio == CanvasAspectRatio.RATIO_4_5 -> {
+                ThumbnailAspectRatio.FEED_4_5
+            }
+            kit?.platform == SocialPlatformPreset.TIKTOK_REELS -> {
+                ThumbnailAspectRatio.REELS_9_16
+            }
+            kit?.platform == SocialPlatformPreset.FACEBOOK_RECAP -> {
+                ThumbnailAspectRatio.FEED_4_5
+            }
+            else -> current.aspectRatio
+        }
+
+        _thumbnailMakerState.value = current.copy(
+            isOpen = true,
+            aspectRatio = preferredAspect,
+            backgroundSource = defaultBgSource,
+            sourceVideoUri = sourceUri,
+            videoDurationMs = durationMs,
+            frameTimestampMs = targetTimestamp,
+            headlineText = current.headlineText.ifBlank { suggestions.firstOrNull().orEmpty() },
+            channelTag = current.channelTag.ifBlank { watermark.text.ifBlank { "@MiniRecap" } },
+            logoUriString = watermark.logoUriString,
+            font = _timelineEditorState.value.subtitleStyle.font,
+            aiSuggestions = suggestions,
+            saveState = DeviceSaveState.Idle,
+        )
+
+        if (sourceUri != null && defaultBgSource == ThumbnailBackgroundSource.VIDEO_FRAME) {
+            captureThumbnailFrameInternal(sourceUri, targetTimestamp, debounceMs = 0L)
+        }
+    }
+
+    fun closeThumbnailMaker() {
+        thumbnailFrameJob?.cancel()
+        _thumbnailMakerState.update { it.copy(isOpen = false) }
+    }
+
+    fun updateThumbnailState(transform: (ThumbnailMakerState) -> ThumbnailMakerState) {
+        _thumbnailMakerState.update { current ->
+            transform(current).copy(saveState = DeviceSaveState.Idle)
+        }
+    }
+
+    fun selectThumbnailBackgroundSource(source: ThumbnailBackgroundSource) {
+        val current = _thumbnailMakerState.value
+        _thumbnailMakerState.update {
+            it.copy(
+                backgroundSource = source,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+        if (source == ThumbnailBackgroundSource.VIDEO_FRAME) {
+            val uri = current.sourceVideoUri ?: return
+            if (current.capturedFrameBitmap == null) {
+                captureThumbnailFrameInternal(uri, current.frameTimestampMs, debounceMs = 0L)
+            }
+        }
+    }
+
+    fun scrubThumbnailFrame(timestampMs: Long) {
+        val current = _thumbnailMakerState.value
+        val maxMs = current.videoDurationMs.coerceAtLeast(1_000L)
+        val clamped = timestampMs.coerceIn(0L, maxMs)
+        _thumbnailMakerState.update {
+            it.copy(
+                backgroundSource = ThumbnailBackgroundSource.VIDEO_FRAME,
+                frameTimestampMs = clamped,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+        val uri = current.sourceVideoUri ?: return
+        captureThumbnailFrameInternal(uri, clamped, debounceMs = 110L)
+    }
+
+    fun selectThumbnailCustomImageUri(uri: Uri) {
+        _thumbnailMakerState.update {
+            it.copy(
+                backgroundSource = ThumbnailBackgroundSource.CUSTOM_IMAGE,
+                customImageUriString = uri.toString(),
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
+    fun generateAiThumbnailHeadlines() {
+        if (_thumbnailMakerState.value.isGeneratingSuggestions) return
+        val app = getApplication<Application>()
+        val result = (_uiState.value as? RecapUiState.Success)?.result
+        val kit = (_socialKitState.value as? SocialKitUiState.Ready)?.kit
+        val sourceTitle = _selectedVideo.value?.displayName
+            ?: result?.sourceTitle
+            ?: _timelineEditorState.value.sourceTitle
+        val baseSuggestions = ThumbnailCoverEngine.buildDefaultHeadlineSuggestions(
+            sourceTitle = sourceTitle,
+            kit = kit,
+            paragraphs = result?.paragraphs.orEmpty(),
+        )
+
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val selectedProvider = apiKeyState.value.selectedProvider
+        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
+            (geminiKey.isEmpty() && groqKey.isNotEmpty())
+        val useGemini = !useGroq && geminiKey.isNotEmpty()
+
+        if (!useGroq && !useGemini) {
+            _thumbnailMakerState.update { it.copy(aiSuggestions = baseSuggestions) }
+            return
+        }
+
+        val targetLang = result?.targetLanguage ?: _targetLanguage.value
+        val scriptContext = (result?.fullScript ?: _textInput.value).take(1400)
+        val prompt = buildString {
+            appendLine("Create 5 short, high-CTR video thumbnail cover headlines for this video recap.")
+            appendLine("Language rule: ${targetLang.spokenRule}")
+            appendLine("Constraints: Maximum 6 words per headline, super punchy, no numbering, one headline per line.")
+            appendLine("Title: $sourceTitle")
+            if (scriptContext.isNotBlank()) {
+                appendLine("Context: $scriptContext")
+            }
+        }
+
+        viewModelScope.launch {
+            _thumbnailMakerState.update { it.copy(isGeneratingSuggestions = true) }
+            runCatching {
+                val raw = if (useGroq) {
+                    withContext(Dispatchers.IO) {
+                        groqRepository.completeWithGroqLlm(
+                            prompt = prompt,
+                            apiKey = groqKey,
+                            model = apiKeyState.value.groqLlmModel,
+                            targetLang = targetLang,
+                        )
+                    }
+                } else {
+                    geminiRepository.generateRawText(prompt)
+                }
+                raw.lineSequence()
+                    .map { line ->
+                        line.trim()
+                            .replace(Regex("^[-*•\\d.)\\s]+"), "")
+                            .trim('"', '\'', '`')
+                    }
+                    .map(ThumbnailCoverEngine::sanitizeHeadline)
+                    .filter { it.length >= 4 }
+                    .distinct()
+                    .take(6)
+                    .toList()
+            }.onSuccess { aiLines ->
+                val merged = (aiLines + baseSuggestions).distinct().take(6)
+                _thumbnailMakerState.update {
+                    it.copy(
+                        aiSuggestions = merged.ifEmpty { baseSuggestions },
+                        isGeneratingSuggestions = false,
+                    )
+                }
+            }.onFailure { e ->
+                Log.w(TAG, "AI thumbnail headline suggestions failed, using fallback", e)
+                _thumbnailMakerState.update {
+                    it.copy(
+                        aiSuggestions = baseSuggestions,
+                        isGeneratingSuggestions = false,
+                    )
+                }
+                _snackbarEvents.tryEmit(e.message ?: app.getString(R.string.err_processing_failed))
+            }
+        }
+    }
+
+    fun saveThumbnailToGallery() {
+        val state = _thumbnailMakerState.value
+        if (state.saveState is DeviceSaveState.Saving) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            _thumbnailMakerState.update {
+                it.copy(
+                    saveState = DeviceSaveState.Saving(
+                        targetLabel = app.getString(R.string.save_in_progress_label),
+                        progress = 0.1f,
+                        bytesCopied = 0L,
+                        totalBytes = 0L,
+                    )
+                )
+            }
+            runCatching {
+                val bitmap = ThumbnailCoverEngine.renderHighResThumbnailBitmap(app, state)
+                try {
+                    deviceMediaSaver.saveImageBitmapToGallery(
+                        bitmap = bitmap,
+                        fileName = "mini_recap_cover_${System.currentTimeMillis()}.png",
+                        onProgress = { progress, copied, total ->
+                            _thumbnailMakerState.update {
+                                it.copy(
+                                    saveState = DeviceSaveState.Saving(
+                                        targetLabel = app.getString(R.string.save_in_progress_label),
+                                        progress = progress,
+                                        bytesCopied = copied,
+                                        totalBytes = total,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+            }.onSuccess { location ->
+                _thumbnailMakerState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Saved(
+                            destinationLabel = location.destinationLabel,
+                            uriString = location.uriString,
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_thumbnail_saved_gallery))
+            }.onFailure { e ->
+                Log.e(TAG, "Failed to save thumbnail to Gallery", e)
+                _thumbnailMakerState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Failed(
+                            e.message ?: app.getString(R.string.err_thumbnail_save_failed)
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.err_thumbnail_save_failed))
+            }
+        }
+    }
+
+    fun saveThumbnailToUri(targetUri: Uri) {
+        val state = _thumbnailMakerState.value
+        if (state.saveState is DeviceSaveState.Saving) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            _thumbnailMakerState.update {
+                it.copy(
+                    saveState = DeviceSaveState.Saving(
+                        targetLabel = app.getString(R.string.save_in_progress_label),
+                        progress = 0.1f,
+                        bytesCopied = 0L,
+                        totalBytes = 0L,
+                    )
+                )
+            }
+            runCatching {
+                val bitmap = ThumbnailCoverEngine.renderHighResThumbnailBitmap(app, state)
+                try {
+                    deviceMediaSaver.saveImageBitmapToUri(
+                        bitmap = bitmap,
+                        targetUri = targetUri,
+                        onProgress = { progress, copied, total ->
+                            _thumbnailMakerState.update {
+                                it.copy(
+                                    saveState = DeviceSaveState.Saving(
+                                        targetLabel = "Saving PNG to Device Storage…",
+                                        progress = progress,
+                                        bytesCopied = copied,
+                                        totalBytes = total,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+            }.onSuccess { location ->
+                _thumbnailMakerState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Saved(
+                            destinationLabel = location.destinationLabel,
+                            uriString = location.uriString,
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_thumbnail_saved_files))
+            }.onFailure { e ->
+                Log.e(TAG, "Failed to save thumbnail PNG to SAF Uri", e)
+                _thumbnailMakerState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Failed(
+                            e.message ?: app.getString(R.string.err_thumbnail_save_failed)
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.err_thumbnail_save_failed))
+            }
+        }
+    }
+
+    private fun captureThumbnailFrameInternal(
+        videoUri: Uri,
+        timestampMs: Long,
+        debounceMs: Long,
+    ) {
+        val app = getApplication<Application>()
+        thumbnailFrameJob?.cancel()
+        thumbnailFrameJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            _thumbnailMakerState.update { it.copy(isCapturingFrame = true) }
+            val captured = ThumbnailCoverEngine.captureVideoFrame(
+                context = app,
+                videoUri = videoUri,
+                timestampMs = timestampMs,
+            )
+            _thumbnailMakerState.update {
+                it.copy(
+                    capturedFrameBitmap = captured ?: it.capturedFrameBitmap,
+                    isCapturingFrame = false,
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Dedicated Episode / Part Splitter Studio (2-Hour Long Video Part Picker)
+    // -------------------------------------------------------------------------
+
+    fun openEpisodeSplitter() {
+        val picked = _selectedVideo.value
+        val readyUrlMeta = (_urlInspectionState.value as? UrlInspectionState.Ready)?.metadata
+        val totalMs = when {
+            picked != null && picked.durationMs > 0L -> picked.durationMs
+            readyUrlMeta?.durationMs != null && readyUrlMeta.durationMs > 0L -> readyUrlMeta.durationMs
+            else -> 0L
+        }
+        val sourceTitle = picked?.displayName
+            ?: readyUrlMeta?.title
+            ?: ""
+        val chunkMins = _episodeSplitterState.value.chunkMinutes.coerceIn(1, 30)
+        val builtParts = if (totalMs > 0L) {
+            VideoPartSplitterEngine.buildParts(totalMs, chunkMins)
+        } else {
+            emptyList()
+        }
+        val defaultSelection = _episodeSplitterState.value.selectedPartNumbers
+            .filter { num -> builtParts.any { it.partNumber == num } }
+            .toSet()
+            .ifEmpty { if (builtParts.isNotEmpty()) setOf(1) else emptySet() }
+
+        _episodeSplitterState.value = _episodeSplitterState.value.copy(
+            isOpen = true,
+            sourceTitle = sourceTitle,
+            sourceVideoUri = picked?.uri,
+            sourceUrl = readyUrlMeta?.url ?: _videoUrl.value,
+            totalDurationMs = totalMs,
+            chunkMinutes = chunkMins,
+            parts = builtParts,
+            selectedPartNumbers = defaultSelection,
+            targetLanguage = _targetLanguage.value,
+            errorMessage = null,
+            saveState = DeviceSaveState.Idle,
+        )
+    }
+
+    fun closeEpisodeSplitter() {
+        splitterThumbJob?.cancel()
+        _episodeSplitterState.update { it.copy(isOpen = false) }
+    }
+
+    fun onVideoPickedForSplitter(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _episodeSplitterState.update {
+                it.copy(
+                    isInspectingSource = true,
+                    errorMessage = null,
+                    exportedCutFilePath = null,
+                    saveState = DeviceSaveState.Idle,
+                )
+            }
+            when (val inspection = metadataReader.inspect(uri)) {
+                is VideoInspectionResult.Valid -> {
+                    val info = inspection.info
+                    _selectedVideo.value = info
+                    pendingSplitterClips = emptyList()
+                    val chunkMins = _episodeSplitterState.value.chunkMinutes
+                    val parts = VideoPartSplitterEngine.buildParts(info.durationMs, chunkMins)
+                    _episodeSplitterState.update {
+                        it.copy(
+                            sourceTitle = info.displayName,
+                            sourceVideoUri = info.uri,
+                            totalDurationMs = info.durationMs,
+                            parts = parts,
+                            partThumbnails = emptyMap(),
+                            selectedPartNumbers = if (parts.isNotEmpty()) setOf(1) else emptySet(),
+                            isInspectingSource = false,
+                            errorMessage = null,
+                        )
+                    }
+                }
+                is VideoInspectionResult.TooLong -> {
+                    val formatted = SrtFormatter.formatDurationReadable(inspection.durationMs)
+                    _episodeSplitterState.update {
+                        it.copy(
+                            isInspectingSource = false,
+                            errorMessage = app.getString(R.string.err_video_too_long, formatted),
+                        )
+                    }
+                }
+                VideoInspectionResult.Unreadable -> {
+                    _episodeSplitterState.update {
+                        it.copy(
+                            isInspectingSource = false,
+                            errorMessage = app.getString(R.string.err_video_unreadable),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateSplitterUrl(url: String) {
+        _episodeSplitterState.update { it.copy(sourceUrl = url, errorMessage = null) }
+    }
+
+    fun inspectUrlForSplitter() {
+        val app = getApplication<Application>()
+        val trimmed = _episodeSplitterState.value.sourceUrl.trim()
+        if (trimmed.isEmpty() || !isValidHttpUrl(trimmed)) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_invalid_url))
+            }
+            return
+        }
+        val lang = _episodeSplitterState.value.targetLanguage
+        viewModelScope.launch {
+            _episodeSplitterState.update {
+                it.copy(isInspectingSource = true, errorMessage = null, exportedCutFilePath = null)
+            }
+            runCatching {
+                urlExtractor.extract(trimmed, preferredLanguage = lang)
+            }.onSuccess { meta ->
+                _videoUrl.value = trimmed
+                _urlInspectionState.value = UrlInspectionState.Ready(meta)
+                val resolvedDuration = (meta.durationMs?.takeIf { it > 0L }
+                    ?: LongFormRecapEngine.estimateTextDurationMs(meta.captionText.orEmpty(), 600_000L))
+                val chunkMins = _episodeSplitterState.value.chunkMinutes
+                val parts = VideoPartSplitterEngine.buildParts(resolvedDuration, chunkMins)
+                _episodeSplitterState.update {
+                    it.copy(
+                        sourceTitle = meta.title.ifBlank { trimmed },
+                        sourceVideoUri = null,
+                        totalDurationMs = resolvedDuration,
+                        parts = parts,
+                        partThumbnails = emptyMap(),
+                        selectedPartNumbers = if (parts.isNotEmpty()) setOf(1) else emptySet(),
+                        isInspectingSource = false,
+                        errorMessage = null,
+                    )
+                }
+            }.onFailure { e ->
+                _episodeSplitterState.update {
+                    it.copy(
+                        isInspectingSource = false,
+                        errorMessage = e.message?.takeIf { m -> m.isNotBlank() }
+                            ?: app.getString(R.string.url_extract_failed),
+                    )
+                }
+            }
+        }
+    }
+
+    fun setSplitterChunkMinutes(minutes: Int) {
+        val safeMinutes = minutes.coerceIn(1, 30)
+        _chunkWindowMinutes.value = safeMinutes
+        val current = _episodeSplitterState.value
+        val rebuilt = if (current.totalDurationMs > 0L) {
+            VideoPartSplitterEngine.buildParts(current.totalDurationMs, safeMinutes)
+        } else {
+            emptyList()
+        }
+        _episodeSplitterState.update {
+            it.copy(
+                chunkMinutes = safeMinutes,
+                parts = rebuilt,
+                partThumbnails = emptyMap(),
+                selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
+    fun selectSplitterTargetLanguage(lang: RecapTargetLanguage) {
+        _targetLanguage.value = lang
+        _episodeSplitterState.update { it.copy(targetLanguage = lang) }
+    }
+
+    fun toggleSplitterPartSelection(partNumber: Int) {
+        _episodeSplitterState.update { state ->
+            val next = if (partNumber in state.selectedPartNumbers) {
+                state.selectedPartNumbers - partNumber
+            } else {
+                state.selectedPartNumbers + partNumber
+            }
+            state.copy(
+                selectedPartNumbers = next,
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun selectSingleSplitterPart(partNumber: Int) {
+        _episodeSplitterState.update {
+            it.copy(
+                selectedPartNumbers = setOf(partNumber),
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun selectAllSplitterParts() {
+        _episodeSplitterState.update { state ->
+            state.copy(
+                selectedPartNumbers = state.parts.map { it.partNumber }.toSet(),
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun clearSplitterSelection() {
+        _episodeSplitterState.update {
+            it.copy(
+                selectedPartNumbers = emptySet(),
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
+    fun selectFirstThreeSplitterParts() {
+        _episodeSplitterState.update { state ->
+            state.copy(
+                selectedPartNumbers = state.parts.take(3).map { it.partNumber }.toSet(),
+                exportedCutFilePath = null,
+                saveState = DeviceSaveState.Idle,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun requestSplitterPartThumbnail(partNumber: Int) {
+        val state = _episodeSplitterState.value
+        val uri = state.sourceVideoUri ?: return
+        if (state.partThumbnails.containsKey(partNumber)) return
+        val part = state.parts.firstOrNull { it.partNumber == partNumber } ?: return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            val bitmap = VideoPartSplitterEngine.capturePartThumbnail(
+                context = app,
+                videoUri = uri,
+                timestampMs = (part.startMs + 2_000L).coerceAtMost(part.endMs),
+            )
+            if (bitmap != null) {
+                _episodeSplitterState.update { curr ->
+                    if (curr.sourceVideoUri == uri && !curr.partThumbnails.containsKey(partNumber)) {
+                        curr.copy(partThumbnails = curr.partThumbnails + (partNumber to bitmap))
+                    } else {
+                        curr
+                    }
+                }
+            }
+        }
+    }
+
+    fun recapSelectedParts() {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val chosen = state.selectedParts
+        if (chosen.isEmpty()) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_part_selected))
+            }
+            return
+        }
+
+        val windows = VideoPartSplitterEngine.buildSelectedRecapWindows(chosen)
+        val uri = state.sourceVideoUri
+        if (uri != null) {
+            pendingSplitterClips = VideoPartSplitterEngine.buildTimelineClipsFromParts(uri, chosen)
+            _inputMode.value = InputMode.FILE
+        } else if (state.sourceUrl.isNotBlank()) {
+            pendingSplitterClips = emptyList()
+            _videoUrl.value = state.sourceUrl
+            _inputMode.value = InputMode.URL
+        }
+
+        _targetLanguage.value = state.targetLanguage
+        _chunkWindowMinutes.value = state.chunkMinutes
+        _activeTool.value = DashboardTool.RECAP
+        _selectedTab.value = DashboardTab.HOME
+        _episodeSplitterState.update { it.copy(isOpen = false, errorMessage = null) }
+
+        startRecap(selectedWindowsOverride = windows)
+    }
+
+    fun openSelectedPartsInTimelineEditor() {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val uri = state.sourceVideoUri
+        val chosen = state.selectedParts
+        if (uri == null) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_video_for_cut))
+            }
+            return
+        }
+        if (chosen.isEmpty()) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_part_selected))
+            }
+            return
+        }
+        pendingSplitterClips = VideoPartSplitterEngine.buildTimelineClipsFromParts(uri, chosen)
+        _episodeSplitterState.update { it.copy(isOpen = false, errorMessage = null) }
+        openTimelineEditor()
+    }
+
+    fun exportSelectedPartsMp4() {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val uri = state.sourceVideoUri
+        val chosen = state.selectedParts
+        if (uri == null) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_video_for_cut))
+            }
+            return
+        }
+        if (chosen.isEmpty()) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_part_selected))
+            }
+            return
+        }
+        if (state.isExportingCutParts) return
+
+        val clips = VideoPartSplitterEngine.buildTimelineClipsFromParts(uri, chosen)
+        val cutState = TimelineEditorState(
+            sourceTitle = state.sourceTitle,
+            clips = clips,
+            selectedClipId = clips.firstOrNull()?.id,
+            subtitleCues = emptyList(),
+            disclaimerConfig = disclaimerStore.state.value,
+            watermarkConfig = watermarkStore.state.value,
+            hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
+        )
+
+        viewModelScope.launch {
+            _episodeSplitterState.update {
+                it.copy(
+                    isExportingCutParts = true,
+                    cutExportProgress = 0.05f,
+                    exportedCutFilePath = null,
+                    saveState = DeviceSaveState.Idle,
+                    errorMessage = null,
+                )
+            }
+            runCatching {
+                timelineVideoExporter.exportTimelineVideo(cutState) { p ->
+                    _episodeSplitterState.update { it.copy(cutExportProgress = p) }
+                }
+            }.onSuccess { outFile ->
+                _episodeSplitterState.update {
+                    it.copy(
+                        isExportingCutParts = false,
+                        cutExportProgress = 1f,
+                        exportedCutFilePath = outFile.absolutePath,
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_splitter_mp4_ready))
+            }.onFailure { e ->
+                Log.e(TAG, "Part splitter MP4 export failed", e)
+                _episodeSplitterState.update {
+                    it.copy(
+                        isExportingCutParts = false,
+                        errorMessage = e.message ?: app.getString(R.string.err_processing_failed),
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveExportedSplitMp4ToGallery() {
+        val path = _episodeSplitterState.value.exportedCutFilePath ?: return
+        val app = getApplication<Application>()
+        if (_episodeSplitterState.value.saveState is DeviceSaveState.Saving) return
+
+        viewModelScope.launch {
+            runCatching {
+                deviceMediaSaver.saveVideoToGallery(
+                    sourceFile = File(path),
+                    fileName = "mini_recap_part_${System.currentTimeMillis()}.mp4",
+                    onProgress = { progress, copied, total ->
+                        _episodeSplitterState.update {
+                            it.copy(
+                                saveState = DeviceSaveState.Saving(
+                                    targetLabel = app.getString(R.string.save_in_progress_label),
+                                    progress = progress,
+                                    bytesCopied = copied,
+                                    totalBytes = total,
+                                )
+                            )
+                        }
+                    },
+                )
+            }.onSuccess { loc ->
+                _episodeSplitterState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Saved(
+                            destinationLabel = loc.destinationLabel,
+                            uriString = loc.uriString,
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_splitter_saved_gallery))
+            }.onFailure { e ->
+                _episodeSplitterState.update {
+                    it.copy(saveState = DeviceSaveState.Failed(e.message ?: app.getString(R.string.msg_mp4_save_failed)))
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
+    fun saveExportedSplitMp4ToUri(targetUri: Uri) {
+        val path = _episodeSplitterState.value.exportedCutFilePath ?: return
+        val app = getApplication<Application>()
+        if (_episodeSplitterState.value.saveState is DeviceSaveState.Saving) return
+
+        viewModelScope.launch {
+            runCatching {
+                deviceMediaSaver.saveVideoToUri(
+                    sourceFile = File(path),
+                    targetUri = targetUri,
+                    onProgress = { progress, copied, total ->
+                        _episodeSplitterState.update {
+                            it.copy(
+                                saveState = DeviceSaveState.Saving(
+                                    targetLabel = app.getString(R.string.save_in_progress_label),
+                                    progress = progress,
+                                    bytesCopied = copied,
+                                    totalBytes = total,
+                                )
+                            )
+                        }
+                    },
+                )
+            }.onSuccess { loc ->
+                _episodeSplitterState.update {
+                    it.copy(
+                        saveState = DeviceSaveState.Saved(
+                            destinationLabel = loc.destinationLabel,
+                            uriString = loc.uriString,
+                        )
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.save_completed_files))
+            }.onFailure { e ->
+                _episodeSplitterState.update {
+                    it.copy(saveState = DeviceSaveState.Failed(e.message ?: app.getString(R.string.msg_mp4_save_failed)))
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
     fun resetAll() {
         if (_uiState.value is RecapUiState.Processing) return
         ttsSpeaker.stop()
+        thumbnailFrameJob?.cancel()
+        splitterThumbJob?.cancel()
+        pendingSplitterClips = emptyList()
+        _thumbnailMakerState.value = ThumbnailMakerState()
+        _episodeSplitterState.value = EpisodeSplitterState()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         _selectedVideo.value = null
@@ -2312,10 +3239,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _isInlineEditMode.value = false
         _hasScriptEdits.value = false
         _rewritingCueIndex.value = null
+        _syncConfig.update { it.copy(bgmConfig = bgmStore.state.value) }
         _timelineEditorState.value = TimelineEditorState(
             disclaimerConfig = disclaimerStore.state.value,
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
         )
         _uiState.value = RecapUiState.Idle
     }

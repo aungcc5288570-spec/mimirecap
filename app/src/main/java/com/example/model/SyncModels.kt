@@ -23,6 +23,7 @@ data class AudioVideoSyncConfig(
     val voiceOverGain: Float = 1.0f,
     val timelineOffsetMs: Long = 0L,
     val includeSubtitleTrack: Boolean = true,
+    val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
 )
 
 data class SyncedSegmentPlan(

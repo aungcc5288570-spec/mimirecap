@@ -1,0 +1,541 @@
+package com.example.data
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import com.example.model.BgmMixerConfig
+import com.example.model.BgmMoodPreset
+import com.example.model.SrtCue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+private const val CODEC_TAG = "AudioPcmCodec"
+private const val BGM_PREFS = "mini_recap_bgm_prefs"
+private const val KEY_ENABLED = "bgm_enabled"
+private const val KEY_PRESET = "bgm_preset"
+private const val KEY_CUSTOM_PATH = "bgm_custom_path"
+private const val KEY_CUSTOM_NAME = "bgm_custom_name"
+private const val KEY_VOL = "bgm_volume"
+private const val KEY_DUCK_ENABLED = "bgm_duck_enabled"
+private const val KEY_DUCK_SCALE = "bgm_duck_scale"
+private const val KEY_FADE_IN = "bgm_fade_in_ms"
+private const val KEY_FADE_OUT = "bgm_fade_out_ms"
+private const val KEY_LOOP = "bgm_loop"
+
+interface BgmStore {
+    val state: StateFlow<BgmMixerConfig>
+    fun update(transform: (BgmMixerConfig) -> BgmMixerConfig)
+    fun resetDefault()
+    suspend fun importCustomAudioFromUri(uri: Uri): String?
+    fun clearCustomAudio()
+}
+
+class SharedPreferencesBgmStore(context: Context) : BgmStore {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(BGM_PREFS, Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(loadInitial())
+    override val state: StateFlow<BgmMixerConfig> = _state.asStateFlow()
+
+    override fun update(transform: (BgmMixerConfig) -> BgmMixerConfig) {
+        val next = transform(_state.value)
+        _state.value = next
+        persist(next)
+    }
+
+    override fun resetDefault() {
+        val defaults = BgmMixerConfig()
+        _state.value = defaults
+        persist(defaults)
+    }
+
+    override suspend fun importCustomAudioFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(appContext.filesDir, "bgm_custom").apply { mkdirs() }
+            val displayName = resolveDisplayName(uri) ?: "custom_bgm_${System.currentTimeMillis()}.mp3"
+            val ext = displayName.substringAfterLast('.', "audio").take(8)
+            val destFile = File(dir, "bgm_custom_track.$ext")
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { out ->
+                    input.copyTo(out)
+                    out.flush()
+                }
+            } ?: return@withContext null
+
+            if (!destFile.exists() || destFile.length() == 0L) return@withContext null
+
+            update {
+                it.copy(
+                    enabled = true,
+                    moodPreset = BgmMoodPreset.CUSTOM_FILE,
+                    customAudioPath = destFile.absolutePath,
+                    customAudioDisplayName = displayName,
+                )
+            }
+            displayName
+        }.getOrNull()
+    }
+
+    override fun clearCustomAudio() {
+        runCatching {
+            _state.value.customAudioPath?.let { path ->
+                File(path).delete()
+            }
+        }
+        update {
+            it.copy(
+                moodPreset = if (it.moodPreset == BgmMoodPreset.CUSTOM_FILE) {
+                    BgmMoodPreset.SUSPENSE_PULSE
+                } else {
+                    it.moodPreset
+                },
+                customAudioPath = null,
+                customAudioDisplayName = null,
+            )
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    private fun loadInitial(): BgmMixerConfig {
+        val presetName = prefs.getString(KEY_PRESET, BgmMoodPreset.SUSPENSE_PULSE.name)
+        val preset = runCatching { BgmMoodPreset.valueOf(presetName.orEmpty()) }
+            .getOrDefault(BgmMoodPreset.SUSPENSE_PULSE)
+        val savedPath = prefs.getString(KEY_CUSTOM_PATH, null)?.takeIf { File(it).exists() }
+        val resolvedPreset = if (preset == BgmMoodPreset.CUSTOM_FILE && savedPath == null) {
+            BgmMoodPreset.SUSPENSE_PULSE
+        } else {
+            preset
+        }
+        return BgmMixerConfig(
+            enabled = prefs.getBoolean(KEY_ENABLED, false),
+            moodPreset = resolvedPreset,
+            customAudioPath = savedPath,
+            customAudioDisplayName = if (savedPath != null) prefs.getString(KEY_CUSTOM_NAME, null) else null,
+            bgmVolume = prefs.getFloat(KEY_VOL, 0.36f).coerceIn(0f, 1.0f),
+            autoDuckEnabled = prefs.getBoolean(KEY_DUCK_ENABLED, true),
+            duckedBgmScale = prefs.getFloat(KEY_DUCK_SCALE, 0.25f).coerceIn(0.05f, 0.90f),
+            fadeInMs = prefs.getLong(KEY_FADE_IN, 800L).coerceIn(0L, 4_000L),
+            fadeOutMs = prefs.getLong(KEY_FADE_OUT, 1_200L).coerceIn(0L, 5_000L),
+            loopToFitVideo = prefs.getBoolean(KEY_LOOP, true),
+        )
+    }
+
+    private fun persist(config: BgmMixerConfig) {
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, config.enabled)
+            .putString(KEY_PRESET, config.moodPreset.name)
+            .putString(KEY_CUSTOM_PATH, config.customAudioPath)
+            .putString(KEY_CUSTOM_NAME, config.customAudioDisplayName)
+            .putFloat(KEY_VOL, config.bgmVolume)
+            .putBoolean(KEY_DUCK_ENABLED, config.autoDuckEnabled)
+            .putFloat(KEY_DUCK_SCALE, config.duckedBgmScale)
+            .putLong(KEY_FADE_IN, config.fadeInMs)
+            .putLong(KEY_FADE_OUT, config.fadeOutMs)
+            .putBoolean(KEY_LOOP, config.loopToFitVideo)
+            .apply()
+    }
+}
+
+/**
+ * Shared Android MediaExtractor + MediaCodec audio decoder/encoder & BGM video-mix bridge used by both
+ * [VideoAudioMuxer] and [TimelineVideoExporter].
+ */
+object AndroidAudioCodecHelper {
+
+    suspend fun resolvePlayableBgmFile(
+        context: Context,
+        config: BgmMixerConfig,
+    ): File? = withContext(Dispatchers.IO) {
+        if (config.moodPreset == BgmMoodPreset.CUSTOM_FILE) {
+            val custom = config.customAudioPath?.let(::File)
+            return@withContext if (custom != null && custom.exists() && custom.length() > 0L) custom else null
+        }
+
+        val cacheDir = File(context.cacheDir, "bgm_mood_wav").apply { mkdirs() }
+        val wavFile = File(cacheDir, "mood_${config.moodPreset.name.lowercase()}.wav")
+        if (!wavFile.exists() || wavFile.length() < 44L) {
+            val pcm = BgmMixerEngine.synthesizeMoodBgmPcm(
+                preset = config.moodPreset,
+                durationMs = 16_000L,
+                sampleRate = PcmWavUtils.TARGET_SAMPLE_RATE,
+            )
+            PcmWavUtils.writeWavFile(wavFile, pcm, PcmWavUtils.TARGET_SAMPLE_RATE)
+        }
+        wavFile
+    }
+
+    suspend fun loadBgmMonoPcm(
+        context: Context,
+        config: BgmMixerConfig,
+        targetSampleRate: Int,
+    ): ShortArray? = withContext(Dispatchers.IO) {
+        if (!config.enabled) return@withContext null
+
+        if (config.moodPreset == BgmMoodPreset.CUSTOM_FILE) {
+            val path = config.customAudioPath ?: return@withContext null
+            val file = File(path)
+            if (!file.exists()) return@withContext null
+            return@withContext extractAndDecodeAudioToMono(
+                context = context,
+                sourceUri = Uri.fromFile(file),
+                targetSampleRate = targetSampleRate,
+            )
+        }
+
+        BgmMixerEngine.synthesizeMoodBgmPcm(
+            preset = config.moodPreset,
+            durationMs = 16_000L,
+            sampleRate = targetSampleRate,
+        )
+    }
+
+    /**
+     * Mixes active [bgmConfig] (with speech-window Auto-Ducking) into an already-rendered timeline MP4 file,
+     * keeping the video frames lossless and re-muxing the combined audio track into [outputFile].
+     */
+    suspend fun mixBgmIntoRenderedMp4(
+        context: Context,
+        renderedVideoFile: File,
+        subtitleCues: List<SrtCue>,
+        timelineDurationMs: Long,
+        bgmConfig: BgmMixerConfig,
+        outputFile: File,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!bgmConfig.enabled) return@withContext false
+
+        val targetRate = PcmWavUtils.TARGET_SAMPLE_RATE
+        val bgmPcm = loadBgmMonoPcm(context, bgmConfig, targetRate) ?: return@withContext false
+        if (bgmPcm.isEmpty()) return@withContext false
+
+        val originalPcm = extractAndDecodeAudioToMono(
+            context = context,
+            sourceUri = Uri.fromFile(renderedVideoFile),
+            targetSampleRate = targetRate,
+        )
+
+        val fallbackOriginalSamples = ((timelineDurationMs.coerceAtLeast(1_000L) / 1000.0) * targetRate)
+            .toInt()
+            .coerceAtLeast(1)
+        val normalizedOrig = originalPcm ?: ShortArray(fallbackOriginalSamples)
+
+        val cueWindows = subtitleCues.map { it.startMs..it.endMs }
+        val activeSpeechWindows = if (cueWindows.isNotEmpty()) {
+            cueWindows
+        } else if (originalPcm != null && originalPcm.isNotEmpty()) {
+            BgmMixerEngine.detectSpeechEnvelopeWindows(originalPcm, targetRate)
+        } else {
+            emptyList()
+        }
+
+        val mixedPcm = BgmMixerEngine.mixAudioTracksWithBgm(
+            primaryAudioPcm = normalizedOrig,
+            voiceOverPcm = null,
+            bgmMonoPcm = bgmPcm,
+            sampleRate = targetRate,
+            activeSpeechWindowsMs = activeSpeechWindows,
+            bgmConfig = bgmConfig,
+            primaryGain = 1.0f,
+            duckPrimaryOnVoice = false,
+        )
+
+        muxLosslessVideoWithMixedPcm(
+            sourceVideoFile = renderedVideoFile,
+            mixedMonoPcm = mixedPcm,
+            sampleRate = targetRate,
+            outputFile = outputFile,
+        )
+        true
+    }
+
+    fun extractAndDecodeAudioToMono(
+        context: Context,
+        sourceUri: Uri,
+        targetSampleRate: Int,
+    ): ShortArray? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, sourceUri, null)
+            val audioTrackIndex = (0 until extractor.trackCount).firstOrNull { idx ->
+                extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return null
+
+            extractor.selectTrack(audioTrackIndex)
+            val format = extractor.getTrackFormat(audioTrackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+            val inputSampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                targetSampleRate
+            }
+            var decodedChannels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            } else {
+                1
+            }
+
+            val codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val pcmOut = ByteArrayOutputStream()
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var outputSampleRate = inputSampleRate
+
+            try {
+                while (!outputDone) {
+                    if (!inputDone) {
+                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        if (inIdx >= 0) {
+                            val inBuf = codec.getInputBuffer(inIdx) ?: continue
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    when {
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val newFmt = codec.outputFormat
+                            if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                outputSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            }
+                            if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                decodedChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            }
+                        }
+                        outIdx >= 0 -> {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && bufferInfo.size > 0) {
+                                val chunk = ByteArray(bufferInfo.size)
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.get(chunk)
+                                pcmOut.write(chunk)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                            }
+                        }
+                    }
+                }
+            } finally {
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+            }
+
+            val bytes = pcmOut.toByteArray()
+            if (bytes.isEmpty()) return null
+
+            val totalShorts = bytes.size / 2
+            val shortBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val mono = if (decodedChannels == 1) {
+                ShortArray(totalShorts) { shortBuf.short }
+            } else {
+                val frames = totalShorts / decodedChannels
+                ShortArray(frames) {
+                    var sum = 0
+                    for (c in 0 until decodedChannels) {
+                        sum += shortBuf.short.toInt()
+                    }
+                    (sum / decodedChannels)
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+            }
+
+            if (outputSampleRate != targetSampleRate) {
+                PcmWavUtils.resampleAndTimeScaleMono(mono, outputSampleRate, targetSampleRate, 1.0f)
+            } else {
+                mono
+            }
+        } catch (t: Throwable) {
+            Log.w(CODEC_TAG, "Failed to decode audio track", t)
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    fun encodePcmToAac(
+        encoder: MediaCodec,
+        monoSamples: ShortArray,
+        sampleRate: Int,
+        onEncodedPacket: (MediaFormat, ByteArray, MediaCodec.BufferInfo) -> Unit,
+    ) {
+        var sampleCursor = 0
+        var samplesFed = 0L
+        var inputDone = false
+        var outputDone = false
+        val outInfo = MediaCodec.BufferInfo()
+        var scratchChunk = ByteArray(0)
+
+        while (!outputDone) {
+            if (!inputDone) {
+                val inIdx = encoder.dequeueInputBuffer(10_000L)
+                if (inIdx >= 0) {
+                    val inBuf = encoder.getInputBuffer(inIdx) ?: continue
+                    inBuf.clear()
+                    if (sampleCursor >= monoSamples.size) {
+                        val ptsUs = (samplesFed * 1_000_000L) / sampleRate
+                        encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        val maxSamples = (inBuf.remaining() / 2).coerceAtLeast(1)
+                        val count = minOf(maxSamples, monoSamples.size - sampleCursor)
+                        val byteLen = count * 2
+                        if (scratchChunk.size < byteLen) {
+                            scratchChunk = ByteArray(byteLen)
+                        }
+                        for (i in 0 until count) {
+                            val s = monoSamples[sampleCursor + i].toInt()
+                            scratchChunk[i * 2] = (s and 0xFF).toByte()
+                            scratchChunk[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                        }
+                        inBuf.put(scratchChunk, 0, byteLen)
+                        val ptsUs = (samplesFed * 1_000_000L) / sampleRate
+                        encoder.queueInputBuffer(inIdx, 0, byteLen, ptsUs, 0)
+                        sampleCursor += count
+                        samplesFed += count
+                    }
+                }
+            }
+
+            val outIdx = encoder.dequeueOutputBuffer(outInfo, 10_000L)
+            if (outIdx >= 0) {
+                val outBuf = encoder.getOutputBuffer(outIdx)
+                if (outBuf != null && outInfo.size > 0) {
+                    val packet = ByteArray(outInfo.size)
+                    outBuf.position(outInfo.offset)
+                    outBuf.get(packet)
+                    val clonedInfo = MediaCodec.BufferInfo().apply {
+                        set(0, outInfo.size, outInfo.presentationTimeUs, outInfo.flags)
+                    }
+                    onEncodedPacket(encoder.outputFormat, packet, clonedInfo)
+                }
+                encoder.releaseOutputBuffer(outIdx, false)
+                if ((outInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    outputDone = true
+                }
+            }
+        }
+    }
+
+    private fun muxLosslessVideoWithMixedPcm(
+        sourceVideoFile: File,
+        mixedMonoPcm: ShortArray,
+        sampleRate: Int,
+        outputFile: File,
+    ) {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(sourceVideoFile.absolutePath)
+        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var muxerStarted = false
+
+        try {
+            val videoTrackIdx = (0 until extractor.trackCount).firstOrNull { idx ->
+                extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: error("Rendered video has no video track")
+
+            val sourceVideoFormat = extractor.getTrackFormat(videoTrackIdx)
+            val muxVideoTrack = muxer.addTrack(sourceVideoFormat)
+
+            val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+            }
+            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            encoder.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+
+            val encodedPackets = mutableListOf<Pair<ByteArray, MediaCodec.BufferInfo>>()
+            var encoderOutputFormat: MediaFormat? = null
+            try {
+                encodePcmToAac(encoder, mixedMonoPcm, sampleRate) { fmt, bytes, info ->
+                    if (encoderOutputFormat == null) encoderOutputFormat = fmt
+                    encodedPackets += bytes to info
+                }
+            } finally {
+                runCatching { encoder.stop() }
+                runCatching { encoder.release() }
+            }
+
+            val muxAudioTrack = muxer.addTrack(encoderOutputFormat ?: aacFormat)
+            muxer.start()
+            muxerStarted = true
+
+            extractor.selectTrack(videoTrackIdx)
+            val maxSampleSize = if (sourceVideoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                sourceVideoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceAtLeast(256 * 1024)
+            } else {
+                1024 * 1024
+            }
+            val videoBuf = ByteBuffer.allocate(maxSampleSize)
+            val videoInfo = MediaCodec.BufferInfo()
+            while (true) {
+                videoInfo.offset = 0
+                videoInfo.size = extractor.readSampleData(videoBuf, 0)
+                if (videoInfo.size < 0) break
+                videoInfo.presentationTimeUs = extractor.sampleTime
+                videoInfo.flags = mapFlags(extractor.sampleFlags)
+                muxer.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
+                extractor.advance()
+            }
+
+            encodedPackets.forEach { (bytes, info) ->
+                if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                    muxer.writeSampleData(muxAudioTrack, ByteBuffer.wrap(bytes), info)
+                }
+            }
+        } finally {
+            if (muxerStarted) {
+                runCatching { muxer.stop() }
+            }
+            runCatching { muxer.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun mapFlags(sampleFlags: Int): Int {
+        var flags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return flags
+    }
+}

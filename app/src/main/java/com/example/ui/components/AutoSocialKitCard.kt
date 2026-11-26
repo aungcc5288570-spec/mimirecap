@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Title
@@ -81,6 +82,7 @@ fun AutoSocialKitCard(
     onGenerateClick: () -> Unit,
     onCopyText: (String) -> Unit,
     onSpeakHook: (String) -> Unit,
+    onCreateThumbnailClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -253,6 +255,35 @@ fun AutoSocialKitCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+
+            // Direct Launcher into AI Thumbnail & Cover Studio
+            OutlinedButton(
+                onClick = onCreateThumbnailClick,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = GoldTintDark.copy(alpha = 0.35f),
+                    contentColor = Gold300,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("social_kit_create_thumbnail_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.thumbnail_create_from_kit_btn),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
             }
 
             // Error State

@@ -1,0 +1,594 @@
+package com.example.ui.components
+
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.AndroidAudioCodecHelper
+import com.example.model.BgmMixerConfig
+import com.example.model.BgmMoodPreset
+import com.example.ui.theme.EmeraldSuccessDark
+import com.example.ui.theme.EmeraldTintDark
+import com.example.ui.theme.Gold300
+import com.example.ui.theme.Gold400
+import com.example.ui.theme.GoldTintDark
+import com.example.ui.theme.Obsidian800
+import com.example.ui.theme.Obsidian900
+import com.example.ui.theme.Obsidian950
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.PurpleAccent300
+import com.example.ui.theme.PurpleAccent400
+import com.example.ui.theme.PurpleBorder
+import com.example.ui.theme.PurpleCardElevated
+import com.example.ui.theme.PurpleTintDark
+import com.example.ui.theme.Slate200
+import com.example.ui.theme.Slate400
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun BgmMixerControlPanel(
+    config: BgmMixerConfig,
+    onUpdateBgm: ((BgmMixerConfig) -> BgmMixerConfig) -> Unit,
+    onPickCustomBgmFile: () -> Unit,
+    onClearCustomBgmFile: () -> Unit,
+    onResetBgm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isAuditionPlaying by remember { mutableStateOf(false) }
+    var auditionPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun stopAudition() {
+        runCatching {
+            auditionPlayer?.stop()
+            auditionPlayer?.release()
+        }
+        auditionPlayer = null
+        isAuditionPlaying = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopAudition() }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Header + Master Enable Switch
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PurpleTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LibraryMusic,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = stringResource(R.string.bgm_section_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.bgm_section_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+            }
+            Switch(
+                checked = config.enabled,
+                onCheckedChange = { checked ->
+                    if (!checked) stopAudition()
+                    onUpdateBgm { it.copy(enabled = checked) }
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Obsidian950,
+                    checkedTrackColor = Gold400,
+                    uncheckedTrackColor = Obsidian800,
+                ),
+                modifier = Modifier.testTag("bgm_enable_switch"),
+            )
+        }
+
+        // Studio Mood Presets & Custom Audio Picker
+        Text(
+            text = stringResource(R.string.bgm_mood_label),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Slate200,
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BgmMoodPreset.entries.forEach { preset ->
+                val selected = config.moodPreset == preset
+                val isClickable = preset != BgmMoodPreset.CUSTOM_FILE || !config.customAudioPath.isNullOrBlank()
+                Surface(
+                    color = if (selected) GoldTintDark else Obsidian900,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) Gold400 else PurpleBorder,
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            stopAudition()
+                            if (preset == BgmMoodPreset.CUSTOM_FILE && config.customAudioPath.isNullOrBlank()) {
+                                onPickCustomBgmFile()
+                            } else {
+                                onUpdateBgm { it.copy(enabled = true, moodPreset = preset) }
+                            }
+                        }
+                        .testTag("bgm_preset_${preset.name}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else PureWhite,
+                        )
+                        Text(
+                            text = if (preset.bpm > 0) "${preset.badge} • ${preset.bpm} BPM" else preset.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) Gold400 else if (isClickable) Slate400 else PurpleAccent300,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Custom Audio Picker + Preview Audition Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    stopAudition()
+                    onPickCustomBgmFile()
+                },
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.75f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1.2f)
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("bgm_pick_file_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AudioFile,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.bgm_pick_file_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (isAuditionPlaying) {
+                        stopAudition()
+                    } else {
+                        scope.launch {
+                            val file = AndroidAudioCodecHelper.resolvePlayableBgmFile(context, config)
+                            if (file == null) {
+                                onPickCustomBgmFile()
+                                return@launch
+                            }
+                            stopAudition()
+                            val mp = MediaPlayer()
+                            runCatching {
+                                mp.setDataSource(context, Uri.fromFile(file))
+                                mp.isLooping = true
+                                val vol = config.bgmVolume.coerceIn(0.05f, 1.0f)
+                                mp.setVolume(vol, vol)
+                                mp.prepare()
+                                mp.start()
+                                auditionPlayer = mp
+                                isAuditionPlaying = true
+                            }.onFailure {
+                                runCatching { mp.release() }
+                                isAuditionPlaying = false
+                            }
+                        }
+                    }
+                },
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(
+                    1.dp,
+                    if (isAuditionPlaying) EmeraldSuccessDark else Gold400.copy(alpha = 0.75f),
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (isAuditionPlaying) EmeraldTintDark else PurpleCardElevated,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("bgm_preview_audition_button"),
+            ) {
+                Icon(
+                    imageVector = if (isAuditionPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = if (isAuditionPlaying) EmeraldSuccessDark else Gold400,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (isAuditionPlaying) {
+                        stringResource(R.string.bgm_preview_stop_btn)
+                    } else {
+                        stringResource(R.string.bgm_preview_play_btn)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isAuditionPlaying) EmeraldSuccessDark else Gold300,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (!config.customAudioDisplayName.isNullOrBlank()) {
+            Surface(
+                color = PurpleTintDark.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.bgm_picked_file_label, config.customAudioDisplayName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            stopAudition()
+                            onClearCustomBgmFile()
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear custom audio",
+                            tint = Slate400,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // BGM Normal Loudness Slider
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.bgm_volume_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Slate200,
+                )
+                Text(
+                    text = "${(config.bgmVolume * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+            Slider(
+                value = config.bgmVolume,
+                onValueChange = { vol ->
+                    val clamped = vol.coerceIn(0f, 1.0f)
+                    auditionPlayer?.let { mp ->
+                        runCatching { mp.setVolume(clamped, clamped) }
+                    }
+                    onUpdateBgm { it.copy(bgmVolume = clamped) }
+                },
+                valueRange = 0.05f..1.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Gold400,
+                    activeTrackColor = Gold400,
+                    inactiveTrackColor = Obsidian950,
+                ),
+                modifier = Modifier.testTag("bgm_volume_slider"),
+            )
+        }
+
+        // Auto-Ducking Control Card
+        Surface(
+            color = Obsidian900,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (config.autoDuckEnabled) Gold400.copy(alpha = 0.5f) else PurpleBorder,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = if (config.autoDuckEnabled) Gold400 else Slate400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.bgm_auto_duck_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                            Text(
+                                text = stringResource(R.string.bgm_auto_duck_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = config.autoDuckEnabled,
+                        onCheckedChange = { duck -> onUpdateBgm { it.copy(autoDuckEnabled = duck) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                            uncheckedTrackColor = Obsidian800,
+                        ),
+                        modifier = Modifier.testTag("bgm_auto_duck_switch"),
+                    )
+                }
+
+                if (config.autoDuckEnabled) {
+                    val effectiveDuckPct = (config.bgmVolume * config.duckedBgmScale * 100f).roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bgm_duck_scale_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                        Text(
+                            text = "${(config.duckedBgmScale * 100).roundToInt()}% of BGM (Effective $effectiveDuckPct%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PurpleAccent300,
+                        )
+                    }
+                    Slider(
+                        value = config.duckedBgmScale,
+                        onValueChange = { scale ->
+                            onUpdateBgm { it.copy(duckedBgmScale = scale.coerceIn(0.05f, 0.85f)) }
+                        },
+                        valueRange = 0.05f..0.85f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = PurpleAccent300,
+                            activeTrackColor = PurpleAccent400,
+                            inactiveTrackColor = Obsidian950,
+                        ),
+                        modifier = Modifier.testTag("bgm_duck_scale_slider"),
+                    )
+                }
+            }
+        }
+
+        // Fade-In & Fade-Out + Loop Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${stringResource(R.string.bgm_fade_in_label)} (${String.format(Locale.US, "%.1fs", config.fadeInMs / 1000f)})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                )
+                Slider(
+                    value = config.fadeInMs.toFloat(),
+                    onValueChange = { ms -> onUpdateBgm { it.copy(fadeInMs = ms.roundToInt().toLong()) } },
+                    valueRange = 0f..3_000f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Gold400,
+                        activeTrackColor = Gold400,
+                        inactiveTrackColor = Obsidian950,
+                    ),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${stringResource(R.string.bgm_fade_out_label)} (${String.format(Locale.US, "%.1fs", config.fadeOutMs / 1000f)})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                )
+                Slider(
+                    value = config.fadeOutMs.toFloat(),
+                    onValueChange = { ms -> onUpdateBgm { it.copy(fadeOutMs = ms.roundToInt().toLong()) } },
+                    valueRange = 0f..4_000f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Gold400,
+                        activeTrackColor = Gold400,
+                        inactiveTrackColor = Obsidian950,
+                    ),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Switch(
+                    checked = config.loopToFitVideo,
+                    onCheckedChange = { loop -> onUpdateBgm { it.copy(loopToFitVideo = loop) } },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = Gold400,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                )
+                Text(
+                    text = stringResource(R.string.bgm_loop_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Slate200,
+                )
+            }
+
+            TextButton(
+                onClick = {
+                    stopAudition()
+                    onResetBgm()
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("bgm_reset_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = Slate400,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.bgm_reset_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Slate400,
+                )
+            }
+        }
+    }
+}

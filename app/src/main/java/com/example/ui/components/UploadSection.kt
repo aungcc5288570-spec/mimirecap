@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -119,6 +120,7 @@ fun UploadSection(
     onOpenImportedSrtInStudio: () -> Unit = {},
     onTranslateImportedSrt: () -> Unit = {},
     onClearImportedSrt: () -> Unit = {},
+    onOpenEpisodeSplitter: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -190,6 +192,7 @@ fun UploadSection(
                 enabled = !isProcessing,
                 onSelectTargetLanguage = onSelectTargetLanguage,
                 onSelectChunkWindowMinutes = onSelectChunkWindowMinutes,
+                onOpenEpisodeSplitter = onOpenEpisodeSplitter,
             )
 
             AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
@@ -525,7 +528,7 @@ private fun FilePickerArea(
                                 shape = CircleShape,
                             ) {
                                 Text(
-                                    text = "${SrtFormatter.formatDurationReadable(selectedVideo.durationMs)} / 60:00",
+                                    text = "${SrtFormatter.formatDurationReadable(selectedVideo.durationMs)} / 180:00",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -953,6 +956,7 @@ private fun LongFormTranslationConfigBar(
     enabled: Boolean,
     onSelectTargetLanguage: (RecapTargetLanguage) -> Unit,
     onSelectChunkWindowMinutes: (Int) -> Unit,
+    onOpenEpisodeSplitter: () -> Unit = {},
 ) {
     Surface(
         color = Obsidian950,
@@ -1031,20 +1035,21 @@ private fun LongFormTranslationConfigBar(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.long_form_chunk_window_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = Slate400,
-                    modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     listOf(
+                        4 to stringResource(R.string.long_form_chunk_4m),
                         5 to stringResource(R.string.long_form_chunk_5m),
+                        7 to stringResource(R.string.long_form_chunk_7m),
+                        8 to stringResource(R.string.long_form_chunk_8m),
                         10 to stringResource(R.string.long_form_chunk_10m),
                     ).forEach { (mins, label) ->
                         val active = chunkWindowMinutes == mins
@@ -1068,6 +1073,31 @@ private fun LongFormTranslationConfigBar(
                         }
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenEpisodeSplitter,
+                enabled = enabled,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("upload_open_splitter_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.splitter_open_shortcut_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
             }
         }
     }

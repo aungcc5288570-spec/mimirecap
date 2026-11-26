@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -98,11 +100,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 import com.example.R
+import com.example.data.AndroidAudioCodecHelper
 import com.example.data.HardsubMaskPreset
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
 import com.example.model.AutoDisclaimerConfig
+import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.CanvasAspectRatio
 import com.example.model.DeviceSaveState
@@ -169,9 +175,15 @@ fun VideoTimelineEditorScreen(
     onDragHardsubMask: (Float, Float) -> Unit = { _, _ -> },
     onApplyHardsubMaskPreset: (HardsubMaskPreset) -> Unit = {},
     onResetHardsubMask: () -> Unit = {},
+    onUpdateBgm: ((BgmMixerConfig) -> BgmMixerConfig) -> Unit = {},
+    onPickBgmFile: () -> Unit = {},
+    onClearBgmFile: () -> Unit = {},
+    onResetBgm: () -> Unit = {},
+    onOpenThumbnailMaker: (Long) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
 
+    val context = LocalContext.current
     val totalMs = state.totalDurationMs.coerceAtLeast(1_000L)
     val selectedClip = state.clips.firstOrNull { it.id == state.selectedClipId } ?: state.clips.firstOrNull()
     val ranges = remember(state.clips) { TimelineEditorEngine.computeClipRanges(state.clips) }
@@ -181,9 +193,49 @@ fun VideoTimelineEditorScreen(
 
     var videoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isPlayerPrepared by remember { mutableStateOf(false) }
+    var bgmPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isBgmPrepared by remember { mutableStateOf(false) }
+
+    val latestBgmConfig by rememberUpdatedState(state.bgmConfig)
+    val latestActiveCue by rememberUpdatedState(activeCue)
+    val latestIsPlaying by rememberUpdatedState(state.isPlaying)
 
     val mappedPos = remember(state.clips, state.playheadMs) {
         TimelineEditorEngine.mapTimelineMsToSourceMs(state.clips, state.playheadMs)
+    }
+
+    LaunchedEffect(
+        state.isOpen,
+        state.bgmConfig.enabled,
+        state.bgmConfig.moodPreset,
+        state.bgmConfig.customAudioPath,
+    ) {
+        runCatching {
+            bgmPlayer?.stop()
+            bgmPlayer?.release()
+        }
+        bgmPlayer = null
+        isBgmPrepared = false
+
+        if (!state.isOpen || !state.bgmConfig.enabled) return@LaunchedEffect
+
+        val file = AndroidAudioCodecHelper.resolvePlayableBgmFile(context, state.bgmConfig)
+            ?: return@LaunchedEffect
+        val mp = MediaPlayer()
+        runCatching {
+            mp.setDataSource(context, android.net.Uri.fromFile(file))
+            mp.isLooping = state.bgmConfig.loopToFitVideo
+            val initVol = state.bgmConfig.bgmVolume.coerceIn(0f, 1f)
+            mp.setVolume(initVol, initVol)
+            mp.prepare()
+            bgmPlayer = mp
+            isBgmPrepared = true
+            if (latestIsPlaying) {
+                mp.start()
+            }
+        }.onFailure {
+            runCatching { mp.release() }
+        }
     }
 
     DisposableEffect(state.isOpen) {
@@ -192,15 +244,34 @@ fun VideoTimelineEditorScreen(
                 videoPlayer?.stop()
                 videoPlayer?.release()
             }
+            runCatching {
+                bgmPlayer?.stop()
+                bgmPlayer?.release()
+            }
             videoPlayer = null
+            bgmPlayer = null
         }
     }
 
-    // Drive timeline playback across split & speed-scaled clips
-    LaunchedEffect(state.isPlaying, state.clips, totalMs, isPlayerPrepared) {
+    // Drive timeline playback across split & speed-scaled clips + live BGM auto-ducking
+    LaunchedEffect(state.isPlaying, state.clips, totalMs, isPlayerPrepared, isBgmPrepared) {
         if (state.isPlaying) {
             var cursor = state.playheadMs
             var lastAppliedSpeed = Float.NaN
+            runCatching {
+                if (isBgmPrepared && bgmPlayer?.isPlaying == false) {
+                    val dur = bgmPlayer?.duration ?: 0
+                    if (dur > 0) {
+                        val targetBgmMs = if (latestBgmConfig.loopToFitVideo) {
+                            (cursor % dur).toInt()
+                        } else {
+                            cursor.toInt().coerceIn(0, dur)
+                        }
+                        bgmPlayer?.seekTo(targetBgmMs)
+                    }
+                    bgmPlayer?.start()
+                }
+            }
             while (state.isPlaying) {
                 val mapped = TimelineEditorEngine.mapTimelineMsToSourceMs(state.clips, cursor)
                 val activeClip = mapped?.clip
@@ -224,12 +295,23 @@ fun VideoTimelineEditorScreen(
                         }
                     }
                 }
+                if (isBgmPrepared && bgmPlayer != null) {
+                    val bgmCfg = latestBgmConfig
+                    val baseVol = bgmCfg.bgmVolume.coerceIn(0f, 1f)
+                    val targetVol = if (bgmCfg.autoDuckEnabled && latestActiveCue != null) {
+                        (baseVol * bgmCfg.duckedBgmScale.coerceIn(0.05f, 0.9f))
+                    } else {
+                        baseVol
+                    }
+                    runCatching { bgmPlayer?.setVolume(targetVol, targetVol) }
+                }
                 delay(50L)
                 cursor += 50L
                 if (cursor >= totalMs) {
                     onPlayheadChange(0L)
                     onTogglePlay(false)
                     runCatching { if (isPlayerPrepared && videoPlayer?.isPlaying == true) videoPlayer?.pause() }
+                    runCatching { if (isBgmPrepared && bgmPlayer?.isPlaying == true) bgmPlayer?.pause() }
                     break
                 } else {
                     onPlayheadChange(cursor)
@@ -238,6 +320,7 @@ fun VideoTimelineEditorScreen(
         } else {
             runCatching {
                 if (isPlayerPrepared && videoPlayer?.isPlaying == true) videoPlayer?.pause()
+                if (isBgmPrepared && bgmPlayer?.isPlaying == true) bgmPlayer?.pause()
             }
         }
     }
@@ -457,6 +540,21 @@ fun VideoTimelineEditorScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
+                        onClick = { onOpenThumbnailMaker(state.playheadMs) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("timeline_open_thumbnail_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = "Create cover from frame",
+                            tint = Gold400,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    OutlinedButton(
                         onClick = onSplitAtPlayhead,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
@@ -566,6 +664,13 @@ fun VideoTimelineEditorScreen(
                             onUpdateMask = onUpdateHardsubMask,
                             onApplyPreset = onApplyHardsubMaskPreset,
                             onResetMask = onResetHardsubMask,
+                        )
+                        TimelineToolPanel.BGM -> BgmMixerControlPanel(
+                            config = state.bgmConfig,
+                            onUpdateBgm = onUpdateBgm,
+                            onPickCustomBgmFile = onPickBgmFile,
+                            onClearCustomBgmFile = onClearBgmFile,
+                            onResetBgm = onResetBgm,
                         )
                     }
                 }
@@ -1071,6 +1176,13 @@ private fun TimelineToolSelectorBar(
             selected = activePanel == TimelineToolPanel.WATERMARK,
             onClick = { onSelectPanel(TimelineToolPanel.WATERMARK) },
             modifier = chipWidthModifier.testTag("timeline_tab_watermark"),
+        )
+        ToolPanelTabChip(
+            label = stringResource(R.string.timeline_tab_bgm),
+            icon = Icons.Rounded.LibraryMusic,
+            selected = activePanel == TimelineToolPanel.BGM,
+            onClick = { onSelectPanel(TimelineToolPanel.BGM) },
+            modifier = chipWidthModifier.testTag("timeline_tab_bgm"),
         )
     }
 }

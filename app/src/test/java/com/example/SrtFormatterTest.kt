@@ -79,7 +79,7 @@ class SrtFormatterTest {
 
     @Test
     fun `1-hour long form planner splits 60 minute timeline and aligns srt cues cleanly`() = runTest {
-        assertEquals(3_600_000L, MAX_VIDEO_DURATION_MS)
+        assertEquals(10_800_000L, MAX_VIDEO_DURATION_MS)
         val windows10m = LongFormRecapEngine.buildTimeWindows(3_600_000L, windowMinutes = 10)
         assertEquals(6, windows10m.size)
         assertEquals(0L, windows10m.first().startMs)

@@ -18,8 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -71,6 +73,8 @@ fun DashboardHomeSection(
     apiKeyState: ApiKeyConfigState = ApiKeyConfigState(),
     onOpenApiKeySettings: () -> Unit = {},
     onOpenTimelineEditor: () -> Unit = {},
+    onOpenThumbnailMaker: () -> Unit = {},
+    onOpenEpisodeSplitter: () -> Unit = {},
     savedDrafts: List<ProjectDraft> = emptyList(),
     onResumeDraft: (ProjectDraft) -> Unit = {},
     onOpenProjectsTab: () -> Unit = {},
@@ -248,6 +252,147 @@ fun DashboardHomeSection(
                     tint = Gold400,
                     modifier = Modifier.size(18.dp),
                 )
+            }
+        }
+
+        // Direct Studio Launcher: AI Thumbnail & Cover Studio
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenThumbnailMaker)
+                .testTag("open_thumbnail_maker_home_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GoldTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = stringResource(R.string.thumbnail_maker_title),
+                        tint = Gold400,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.thumbnail_maker_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.thumbnail_maker_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // Dedicated Studio Launcher: 2-Hour Episode / Part Splitter (4m, 5m, 7m, 8m)
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.2.dp, Gold400.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenEpisodeSplitter)
+                .testTag("open_episode_splitter_home_button"),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GoldTintDark),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCut,
+                            contentDescription = stringResource(R.string.splitter_studio_title),
+                            tint = Gold400,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.splitter_studio_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.splitter_studio_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("4m", "5m", "7m", "8m", "2Hr+").forEach { tag ->
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

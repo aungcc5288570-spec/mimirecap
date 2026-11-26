@@ -32,6 +32,7 @@ enum class TimelineToolPanel {
     CROP,
     WATERMARK,
     MASK,
+    BGM,
 }
 
 enum class HardsubMaskMode(
@@ -148,6 +149,7 @@ data class TimelineEditorState(
     val cropSpec: CropSpec = CropSpec(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
     val hardsubMask: HardsubMaskConfig = HardsubMaskConfig(),
+    val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,
     val exportedFilePath: String? = null,

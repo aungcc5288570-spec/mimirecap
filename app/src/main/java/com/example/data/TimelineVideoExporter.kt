@@ -198,8 +198,34 @@ class TimelineVideoExporter(
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
 
-        runTransformer(composition, outputFile, onProgress)
-        outputFile
+        if (!state.bgmConfig.enabled) {
+            runTransformer(composition, outputFile, onProgress)
+            outputFile
+        } else {
+            val renderedTemp = File(exportDir, "tmp_timeline_${System.currentTimeMillis()}.mp4")
+            if (renderedTemp.exists()) renderedTemp.delete()
+            try {
+                runTransformer(composition, renderedTemp) { progress ->
+                    onProgress((progress * 0.78f).coerceIn(0f, 0.78f))
+                }
+                onProgress(0.84f)
+                val didMix = AndroidAudioCodecHelper.mixBgmIntoRenderedMp4(
+                    context = context,
+                    renderedVideoFile = renderedTemp,
+                    subtitleCues = effectiveCues,
+                    timelineDurationMs = state.totalDurationMs,
+                    bgmConfig = state.bgmConfig,
+                    outputFile = outputFile,
+                )
+                if (!didMix) {
+                    renderedTemp.copyTo(outputFile, overwrite = true)
+                }
+                onProgress(1f)
+            } finally {
+                runCatching { renderedTemp.delete() }
+            }
+            outputFile
+        }
     }
 
     private suspend fun runTransformer(

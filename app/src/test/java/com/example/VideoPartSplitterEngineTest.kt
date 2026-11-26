@@ -1,0 +1,84 @@
+package com.example
+
+import com.example.data.PlaceholderRecapAiRepository
+import com.example.data.VideoPartSplitterEngine
+import com.example.model.RecapRequest
+import com.example.model.RecapTargetLanguage
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VideoPartSplitterEngineTest {
+
+    @Test
+    fun buildParts_splitsTwoHourVideoIntoExact4m5m7m8mParts() {
+        val twoHoursMs = 7_200_000L // 120 minutes (2 hours)
+
+        val parts4m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 4)
+        assertEquals(30, parts4m.size)
+        assertEquals(0L, parts4m.first().startMs)
+        assertEquals(240_000L, parts4m.first().endMs)
+        assertEquals(twoHoursMs, parts4m.last().endMs)
+
+        val parts5m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 5)
+        assertEquals(24, parts5m.size)
+        assertEquals(300_000L, parts5m[0].durationMs)
+
+        val parts7m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 7)
+        assertEquals(18, parts7m.size) // 17 * 7 = 119m + 1m tail
+        assertEquals(17 * 7 * 60_000L, parts7m.last().startMs)
+        assertEquals(twoHoursMs, parts7m.last().endMs)
+
+        val parts8m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 8)
+        assertEquals(15, parts8m.size)
+        assertEquals(480_000L, parts8m[0].durationMs)
+    }
+
+    @Test
+    fun buildSelectedRecapWindowsAndClips_preservesOrderAndExactSlices() {
+        val twoHoursMs = 7_200_000L
+        val parts5m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 5)
+        // User selects Part 4 (15:00-20:00) and Part 10 (45:00-50:00) out of order
+        val picked = listOf(parts5m[9], parts5m[3])
+
+        val windows = VideoPartSplitterEngine.buildSelectedRecapWindows(picked)
+        assertEquals(2, windows.size)
+        assertEquals(900_000L, windows[0].startMs)
+        assertEquals(1_200_000L, windows[0].endMs)
+        assertEquals(2_700_000L, windows[1].startMs)
+        assertEquals(3_000_000L, windows[1].endMs)
+
+        val clips = VideoPartSplitterEngine.buildTimelineClipsFromParts(sourceUri = null, selectedParts = picked)
+        assertEquals(2, clips.size)
+        assertEquals("part_4", clips[0].id)
+        assertEquals(900_000L, clips[0].sourceStartMs)
+        assertEquals("part_10", clips[1].id)
+        assertEquals(2_700_000L, clips[1].sourceStartMs)
+    }
+
+    @Test
+    fun repository_honorsSelectedWindowsAndBuildsRelativeAlignedSrt() = runTest {
+        val twoHoursMs = 7_200_000L
+        val parts7m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 7)
+        val picked = listOf(parts7m[4], parts7m[5]) // Part 5 & Part 6 = 14 minutes total
+        val selectedWindows = VideoPartSplitterEngine.buildSelectedRecapWindows(picked)
+
+        val repo = PlaceholderRecapAiRepository()
+        val result = repo.generateLongFormRecap(
+            request = RecapRequest.TextInput(
+                text = "2 hour movie transcript sample.",
+                targetLanguage = RecapTargetLanguage.MYANMAR,
+                chunkWindowMinutes = 7,
+                selectedWindows = selectedWindows,
+            ),
+            onProgressDetail = { _, _, _ -> },
+        )
+
+        assertEquals(2, result.processedChunkCount)
+        assertEquals(840_000L, result.durationMs) // 14:00 (2 x 7 min parts)
+        assertTrue(result.srtCues.isNotEmpty())
+        assertEquals(0L, result.srtCues.first().startMs)
+        assertTrue(result.srtCues.last().endMs <= 840_000L)
+    }
+}

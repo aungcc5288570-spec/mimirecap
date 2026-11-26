@@ -3,7 +3,7 @@ package com.example.model
 import android.graphics.Bitmap
 import android.net.Uri
 
-const val MAX_VIDEO_DURATION_MS = 3_600_000L // 1 hour (60 minutes)
+const val MAX_VIDEO_DURATION_MS = 10_800_000L // 3 hours (180 minutes) — supports 2-hour movies & long videos
 const val LONG_FORM_THRESHOLD_MS = 240_000L // 4+ minutes switches cleanly into chunked long-form translation/recap
 
 enum class InputMode {
@@ -207,6 +207,7 @@ sealed interface RecapRequest {
         val toolMode: DashboardTool = DashboardTool.RECAP,
         val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         val chunkWindowMinutes: Int = 10,
+        val selectedWindows: List<RecapTimeWindow> = emptyList(),
     ) : RecapRequest
 
     data class VideoUrl(
@@ -215,6 +216,7 @@ sealed interface RecapRequest {
         val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         val chunkWindowMinutes: Int = 10,
         val extractedMetadata: ExtractedUrlMetadata? = null,
+        val selectedWindows: List<RecapTimeWindow> = emptyList(),
     ) : RecapRequest
 
     data class TextInput(
@@ -222,6 +224,7 @@ sealed interface RecapRequest {
         val toolMode: DashboardTool = DashboardTool.RECAP_TO_RECAP,
         val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         val chunkWindowMinutes: Int = 10,
+        val selectedWindows: List<RecapTimeWindow> = emptyList(),
     ) : RecapRequest
 }
 

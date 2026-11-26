@@ -78,8 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.data.AndroidAudioCodecHelper
 import com.example.data.SrtFormatter
 import com.example.model.AudioVideoSyncConfig
+import com.example.model.BgmMixerConfig
 import com.example.model.DeviceSaveState
 import com.example.model.MuxExportState
 import com.example.model.PacingMismatchStrategy
@@ -139,9 +141,14 @@ fun AudioVideoSyncPanel(
     muxSaveState: DeviceSaveState = DeviceSaveState.Idle,
     onSaveMuxedToGallery: () -> Unit = {},
     onOpenTimelineEditor: () -> Unit = {},
+    onUpdateBgm: ((BgmMixerConfig) -> BgmMixerConfig) -> Unit = {},
+    onPickBgmFile: () -> Unit = {},
+    onClearBgmFile: () -> Unit = {},
+    onResetBgm: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAlignmentInspector by rememberSaveable { mutableStateOf(false) }
+    var showBgmMixerPanel by rememberSaveable { mutableStateOf(syncConfig.bgmConfig.enabled) }
     val totalTimelineMs = (syncReport?.totalTimelineMs ?: result.durationMs).coerceAtLeast(1_000L)
     val isBusy = muxExportState is MuxExportState.Preparing || muxExportState is MuxExportState.Muxing
 
@@ -429,6 +436,81 @@ fun AudioVideoSyncPanel(
                                 checkedTrackColor = PurpleAccent300,
                             ),
                         )
+                    }
+                }
+            }
+
+            // Expandable Background Music (BGM) Mixer & Auto Ducking Card
+            Surface(
+                color = PurpleCardSurface,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (syncConfig.bgmConfig.enabled) Gold400.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { showBgmMixerPanel = !showBgmMixerPanel }
+                            .testTag("sync_toggle_bgm_panel_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = if (syncConfig.bgmConfig.enabled) Gold400 else PurpleAccent300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.bgm_section_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                )
+                                Text(
+                                    text = if (syncConfig.bgmConfig.enabled) {
+                                        val label = syncConfig.bgmConfig.customAudioDisplayName
+                                            ?: syncConfig.bgmConfig.moodPreset.displayName
+                                        "Active: $label • ${(syncConfig.bgmConfig.bgmVolume * 100).roundToInt()}%"
+                                    } else {
+                                        stringResource(R.string.bgm_section_subtitle)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (syncConfig.bgmConfig.enabled) Gold300 else Slate400,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (showBgmMixerPanel) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = Gold400,
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showBgmMixerPanel) {
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            BgmMixerControlPanel(
+                                config = syncConfig.bgmConfig,
+                                onUpdateBgm = onUpdateBgm,
+                                onPickCustomBgmFile = onPickBgmFile,
+                                onClearCustomBgmFile = onClearBgmFile,
+                                onResetBgm = onResetBgm,
+                            )
+                        }
                     }
                 }
             }
@@ -821,11 +903,47 @@ private fun SyncedTimelinePreviewCard(
     var isVideoPrepared by remember(selectedVideo?.uri) { mutableStateOf(false) }
     var videoSurface by remember(selectedVideo?.uri) { mutableStateOf<Surface?>(null) }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var bgmPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isBgmPrepared by remember { mutableStateOf(false) }
 
     val latestPlayheadMs by rememberUpdatedState(playheadMs)
     val latestIsPlaying by rememberUpdatedState(isTimelinePlaying)
     val latestActiveCue by rememberUpdatedState(activeCue)
     val latestSyncConfig by rememberUpdatedState(syncConfig)
+
+    // Manage live BGM preview player alongside voice-over & video
+    LaunchedEffect(
+        syncConfig.bgmConfig.enabled,
+        syncConfig.bgmConfig.moodPreset,
+        syncConfig.bgmConfig.customAudioPath,
+    ) {
+        runCatching {
+            bgmPlayer?.stop()
+            bgmPlayer?.release()
+        }
+        bgmPlayer = null
+        isBgmPrepared = false
+
+        if (!syncConfig.bgmConfig.enabled) return@LaunchedEffect
+
+        val file = AndroidAudioCodecHelper.resolvePlayableBgmFile(context, syncConfig.bgmConfig)
+            ?: return@LaunchedEffect
+        val mp = MediaPlayer()
+        runCatching {
+            mp.setDataSource(context, Uri.fromFile(file))
+            mp.isLooping = syncConfig.bgmConfig.loopToFitVideo
+            val initVol = syncConfig.bgmConfig.bgmVolume.coerceIn(0f, 1f)
+            mp.setVolume(initVol, initVol)
+            mp.prepare()
+            bgmPlayer = mp
+            isBgmPrepared = true
+            if (latestIsPlaying) {
+                mp.start()
+            }
+        }.onFailure {
+            runCatching { mp.release() }
+        }
+    }
 
     // Manage optional synthesized WAV lockstep player
     DisposableEffect(syncedVoiceWavPath) {
@@ -849,22 +967,35 @@ private fun SyncedTimelinePreviewCard(
         }
     }
 
-    // Cleanup video MediaPlayer and Surface when video changes or screen leaves
+    // Cleanup video/BGM MediaPlayer and Surface when video changes or screen leaves
     DisposableEffect(selectedVideo?.uri) {
         onDispose {
             runCatching {
                 if (videoPlayer?.isPlaying == true) videoPlayer?.stop()
                 videoPlayer?.release()
             }
+            runCatching {
+                if (bgmPlayer?.isPlaying == true) bgmPlayer?.stop()
+                bgmPlayer?.release()
+            }
             runCatching { videoSurface?.release() }
             videoPlayer = null
+            bgmPlayer = null
             videoSurface = null
             isVideoPrepared = false
+            isBgmPrepared = false
         }
     }
 
-    // Play/pause + real-time ducking + playhead clock
-    LaunchedEffect(isTimelinePlaying, selectedVideo?.uri, syncedVoiceWavPath, totalTimelineMs, isVideoPrepared) {
+    // Play/pause + real-time ducking (original audio + BGM) + playhead clock
+    LaunchedEffect(
+        isTimelinePlaying,
+        selectedVideo?.uri,
+        syncedVoiceWavPath,
+        totalTimelineMs,
+        isVideoPrepared,
+        isBgmPrepared,
+    ) {
         if (isTimelinePlaying) {
             runCatching {
                 if (isVideoPrepared) {
@@ -879,6 +1010,20 @@ private fun SyncedTimelinePreviewCard(
                     if (!ap.isPlaying) {
                         ap.seekTo(latestPlayheadMs.toInt().coerceIn(0, ap.duration.coerceAtLeast(0)))
                         ap.start()
+                    }
+                }
+                if (isBgmPrepared) {
+                    bgmPlayer?.let { bp ->
+                        if (!bp.isPlaying) {
+                            val dur = bp.duration.coerceAtLeast(1)
+                            val targetPos = if (latestSyncConfig.bgmConfig.loopToFitVideo) {
+                                (latestPlayheadMs % dur).toInt()
+                            } else {
+                                latestPlayheadMs.toInt().coerceIn(0, dur)
+                            }
+                            bp.seekTo(targetPos)
+                            bp.start()
+                        }
                     }
                 }
             }
@@ -904,7 +1049,7 @@ private fun SyncedTimelinePreviewCard(
                 onPlayheadChange(localCursorMs)
                 onTickCueCheck(localCursorMs)
 
-                // Live audio ducking envelope on video MediaPlayer during active subtitle/voice cue
+                // Live audio ducking envelope on video MediaPlayer + BGM MediaPlayer during active cue
                 val cfg = latestSyncConfig
                 val inCue = latestActiveCue != null
                 val origGain = if (cfg.duckOriginalAudio && inCue) {
@@ -921,6 +1066,18 @@ private fun SyncedTimelinePreviewCard(
                     val vg = cfg.voiceOverGain.coerceIn(0f, 1f)
                     voicePlayer?.setVolume(vg, vg)
                 }
+                runCatching {
+                    if (isBgmPrepared) {
+                        val bgmCfg = cfg.bgmConfig
+                        val baseBgm = bgmCfg.bgmVolume.coerceIn(0f, 1f)
+                        val bgmGain = if (bgmCfg.autoDuckEnabled && inCue) {
+                            (baseBgm * bgmCfg.duckedBgmScale.coerceIn(0.05f, 0.9f))
+                        } else {
+                            baseBgm
+                        }
+                        bgmPlayer?.setVolume(bgmGain, bgmGain)
+                    }
+                }
 
                 if (localCursorMs >= totalTimelineMs) {
                     onTogglePlay(false)
@@ -931,6 +1088,7 @@ private fun SyncedTimelinePreviewCard(
         } else {
             runCatching { if (isVideoPrepared && videoPlayer?.isPlaying == true) videoPlayer?.pause() }
             runCatching { if (voicePlayer?.isPlaying == true) voicePlayer?.pause() }
+            runCatching { if (isBgmPrepared && bgmPlayer?.isPlaying == true) bgmPlayer?.pause() }
         }
     }
 

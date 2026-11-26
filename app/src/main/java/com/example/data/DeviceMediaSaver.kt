@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -9,6 +10,7 @@ import android.provider.MediaStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -108,6 +110,90 @@ class DeviceMediaSaver(
         } ?: error("OutputStream was null")
 
         val tailName = targetUri.lastPathSegment?.substringAfterLast('/') ?: "mini_recap.mp4"
+        SavedMediaLocation(
+            uriString = targetUri.toString(),
+            destinationLabel = "Device Storage • $tailName",
+        )
+    }
+
+    suspend fun saveImageBitmapToGallery(
+        bitmap: Bitmap,
+        fileName: String,
+        onProgress: (Float, Long, Long) -> Unit = { _, _, _ -> },
+    ): SavedMediaLocation = withContext(ioDispatcher) {
+        val cleanName = fileName.ifBlank { "mini_recap_cover_${System.currentTimeMillis()}.png" }
+        val pngBytes = ByteArrayOutputStream().use { baos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            baos.toByteArray()
+        }
+        val totalBytes = pngBytes.size.toLong().coerceAtLeast(1L)
+        onProgress(0.3f, 0L, totalBytes)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val relativeDir = "${Environment.DIRECTORY_PICTURES}/MiniRecap"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, cleanName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, relativeDir)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val itemUri = resolver.insert(collection, values)
+                ?: error("Could not create Gallery image entry")
+
+            try {
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    out.write(pngBytes)
+                    out.flush()
+                } ?: error("Gallery image OutputStream was null")
+
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(itemUri, publishValues, null, null)
+                onProgress(1f, totalBytes, totalBytes)
+                SavedMediaLocation(
+                    uriString = itemUri.toString(),
+                    destinationLabel = "Gallery • $relativeDir/$cleanName",
+                )
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(itemUri, null, null) }
+                throw t
+            }
+        } else {
+            val dir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir,
+                "MiniRecap",
+            ).apply { mkdirs() }
+            val outFile = File(dir, cleanName)
+            outFile.writeBytes(pngBytes)
+            onProgress(1f, totalBytes, totalBytes)
+            SavedMediaLocation(
+                uriString = Uri.fromFile(outFile).toString(),
+                destinationLabel = "Pictures/MiniRecap/$cleanName",
+            )
+        }
+    }
+
+    suspend fun saveImageBitmapToUri(
+        bitmap: Bitmap,
+        targetUri: Uri,
+        onProgress: (Float, Long, Long) -> Unit = { _, _, _ -> },
+    ): SavedMediaLocation = withContext(ioDispatcher) {
+        val pngBytes = ByteArrayOutputStream().use { baos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            baos.toByteArray()
+        }
+        val totalBytes = pngBytes.size.toLong().coerceAtLeast(1L)
+        onProgress(0.35f, 0L, totalBytes)
+        context.contentResolver.openOutputStream(targetUri)?.use { out ->
+            out.write(pngBytes)
+            out.flush()
+        } ?: error("Image OutputStream was null")
+        onProgress(1f, totalBytes, totalBytes)
+
+        val tailName = targetUri.lastPathSegment?.substringAfterLast('/') ?: "mini_recap_cover.png"
         SavedMediaLocation(
             uriString = targetUri.toString(),
             destinationLabel = "Device Storage • $tailName",

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
@@ -156,6 +157,7 @@ fun DashboardBottomNavBar(
 fun ToolsDirectoryTab(
     appLanguage: AppLanguage,
     onSelectTool: (DashboardTool) -> Unit,
+    onOpenEpisodeSplitter: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -179,6 +181,61 @@ fun ToolsDirectoryTab(
             style = MaterialTheme.typography.bodySmall,
             color = Slate400,
         )
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenEpisodeSplitter)
+                .testTag("tools_tab_episode_splitter_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GoldTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = stringResource(R.string.splitter_studio_title),
+                        tint = Gold400,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.splitter_studio_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                    Text(
+                        text = stringResource(R.string.splitter_studio_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
 
         DashboardTool.entries.forEach { tool ->
             Surface(

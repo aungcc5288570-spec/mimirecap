@@ -79,15 +79,33 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
             }
         }
 
-        val windows = LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        val customWindows = when (request) {
+            is RecapRequest.LocalVideo -> request.selectedWindows
+            is RecapRequest.VideoUrl -> request.selectedWindows
+            is RecapRequest.TextInput -> request.selectedWindows
+        }
+        val windows = if (customWindows.isNotEmpty()) {
+            customWindows
+        } else {
+            LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        }
+        val effectiveResultDurationMs = if (customWindows.isNotEmpty()) {
+            customWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
+        } else {
+            durationMs
+        }
 
-        onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.18f, "Scanning ${SrtFormatter.formatDurationReadable(durationMs)} timeline…")
+        onProgressDetail(
+            ProcessingStage.EXTRACTING_AUDIO,
+            0.18f,
+            "Scanning ${SrtFormatter.formatDurationReadable(effectiveResultDurationMs)} (${windows.size} part(s))…",
+        )
         delay(300L)
 
         onProgressDetail(ProcessingStage.TRANSCRIBING, 0.44f, "${windows.size} window(s) • ${targetLang.label}")
         delay(350L)
 
-        if (windows.size <= 1 && durationMs <= LONG_FORM_THRESHOLD_MS) {
+        if (customWindows.isEmpty() && windows.size <= 1 && durationMs <= LONG_FORM_THRESHOLD_MS) {
             onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.78f, null)
             delay(350L)
             val paragraphs = buildSampleParagraphs(sourceTitle, request, toolUsed, targetLang)
@@ -121,13 +139,17 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
         }
 
         val allParagraphs = perWindowParagraphs.flatten()
-        val cues = LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, windows)
+        val cues = if (customWindows.isNotEmpty()) {
+            VideoPartSplitterEngine.buildRelativeSelectedCues(perWindowParagraphs, windows)
+        } else {
+            LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, windows)
+        }
         val srtContent = SrtFormatter.renderSrt(cues)
-        onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, "${windows.size} chapters aligned")
+        onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, "${windows.size} part(s) aligned")
 
         return RecapResult(
             sourceTitle = sourceTitle,
-            durationMs = durationMs,
+            durationMs = effectiveResultDurationMs,
             paragraphs = allParagraphs,
             srtCues = cues,
             srtContent = srtContent,

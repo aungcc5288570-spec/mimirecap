@@ -96,13 +96,28 @@ class GroqRecapAiRepository(
             }
         }
 
-        val windows = LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        val customWindows = when (request) {
+            is RecapRequest.LocalVideo -> request.selectedWindows
+            is RecapRequest.VideoUrl -> request.selectedWindows
+            is RecapRequest.TextInput -> request.selectedWindows
+        }
+        val windows = if (customWindows.isNotEmpty()) {
+            customWindows
+        } else {
+            LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        }
+        val effectiveDurationMs = if (customWindows.isNotEmpty()) {
+            customWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
+        } else {
+            durationMs
+        }
+
         val rawTextInput = (request as? RecapRequest.TextInput)?.text?.trim().orEmpty()
         val urlBodyText = urlMeta?.captionText?.takeIf { it.isNotBlank() }
             ?: urlMeta?.description?.takeIf { it.isNotBlank() }
             ?: ""
 
-        val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && windows.size > 1) {
+        val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && (windows.size > 1 || customWindows.isNotEmpty())) {
             val mapped = UrlMetadataAndCaptionExtractor.partitionCuesIntoWindows(urlMeta.captionCues, windows)
             if (mapped.any { it.isNotBlank() }) mapped else emptyList()
         } else if (urlBodyText.isNotBlank()) {
@@ -117,7 +132,7 @@ class GroqRecapAiRepository(
             else -> emptyList()
         }
 
-        val totalSteps = maxOf(windows.size, textChunks.size).coerceAtLeast(1)
+        val totalSteps = if (customWindows.isNotEmpty()) windows.size else maxOf(windows.size, textChunks.size).coerceAtLeast(1)
         val whisperModel = whisperModelProvider()
         val llmModel = llmModelProvider()
 
@@ -151,7 +166,7 @@ class GroqRecapAiRepository(
                 onProgressDetail(
                     ProcessingStage.TRANSCRIBING,
                     baseProgress,
-                    if (totalSteps > 1) "Whisper Part ${idx + 1}/$totalSteps (${window.label})…" else null,
+                    if (totalSteps > 1 || customWindows.isNotEmpty()) "Whisper Part ${idx + 1}/$totalSteps (${window.label})…" else null,
                 )
                 val wavFile = LongFormRecapEngine.extractWindowedMonoWav(
                     context = context,
@@ -176,20 +191,20 @@ class GroqRecapAiRepository(
                 onProgressDetail(
                     ProcessingStage.TRANSCRIBING,
                     baseProgress,
-                    if (totalSteps > 1) "Preparing Part ${idx + 1}/$totalSteps (${window.label})…" else null,
+                    if (totalSteps > 1 || customWindows.isNotEmpty()) "Preparing Part ${idx + 1}/$totalSteps (${window.label})…" else null,
                 )
             }
 
             onProgressDetail(
                 ProcessingStage.WRITING_BURMESE_SCRIPT,
                 (baseProgress + 0.08f).coerceAtMost(0.89f),
-                if (totalSteps > 1) "Translating Part ${idx + 1}/$totalSteps (${window.label}) → ${targetLang.code}…" else "Translating → ${targetLang.label}…",
+                if (totalSteps > 1 || customWindows.isNotEmpty()) "Translating Part ${idx + 1}/$totalSteps (${window.label}) → ${targetLang.code}…" else "Translating → ${targetLang.label}…",
             )
 
             val prompt = buildGroqPrompt(
                 request = request,
                 sourceTitle = sourceTitle,
-                durationMs = durationMs,
+                durationMs = effectiveDurationMs,
                 toolUsed = toolUsed,
                 targetLang = targetLang,
                 window = window,
@@ -237,8 +252,10 @@ class GroqRecapAiRepository(
         }
 
         onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 0.94f, null)
-        val cues = if (totalSteps == 1) {
-            SrtFormatter.buildCues(perWindowParagraphs.flatten(), durationMs)
+        val cues = if (customWindows.isNotEmpty()) {
+            VideoPartSplitterEngine.buildRelativeSelectedCues(perWindowParagraphs, effectiveWindows)
+        } else if (totalSteps == 1) {
+            SrtFormatter.buildCues(perWindowParagraphs.flatten(), effectiveDurationMs)
         } else {
             LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, effectiveWindows)
         }
@@ -247,7 +264,7 @@ class GroqRecapAiRepository(
 
         RecapResult(
             sourceTitle = sourceTitle,
-            durationMs = durationMs,
+            durationMs = effectiveDurationMs,
             paragraphs = perWindowParagraphs.flatten(),
             srtCues = cues,
             srtContent = srtContent,

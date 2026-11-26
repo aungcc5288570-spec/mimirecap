@@ -98,13 +98,28 @@ class GeminiRecapAiRepository(
             }
         }
 
-        val windows = LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        val customWindows = when (request) {
+            is RecapRequest.LocalVideo -> request.selectedWindows
+            is RecapRequest.VideoUrl -> request.selectedWindows
+            is RecapRequest.TextInput -> request.selectedWindows
+        }
+        val windows = if (customWindows.isNotEmpty()) {
+            customWindows
+        } else {
+            LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
+        }
+        val effectiveDurationMs = if (customWindows.isNotEmpty()) {
+            customWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
+        } else {
+            durationMs
+        }
+
         val rawTextInput = (request as? RecapRequest.TextInput)?.text?.trim().orEmpty()
         val urlBodyText = urlMeta?.captionText?.takeIf { it.isNotBlank() }
             ?: urlMeta?.description?.takeIf { it.isNotBlank() }
             ?: ""
 
-        val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && windows.size > 1) {
+        val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && (windows.size > 1 || customWindows.isNotEmpty())) {
             val mapped = UrlMetadataAndCaptionExtractor.partitionCuesIntoWindows(urlMeta.captionCues, windows)
             if (mapped.any { it.isNotBlank() }) mapped else emptyList()
         } else if (urlBodyText.isNotBlank()) {
@@ -119,7 +134,7 @@ class GeminiRecapAiRepository(
             else -> emptyList()
         }
 
-        val totalSteps = maxOf(windows.size, textChunks.size).coerceAtLeast(1)
+        val totalSteps = if (customWindows.isNotEmpty()) windows.size else maxOf(windows.size, textChunks.size).coerceAtLeast(1)
         val model = buildModel()
         val assemblyKey = assemblyKeyProvider().trim()
 
@@ -129,10 +144,16 @@ class GeminiRecapAiRepository(
         var lastError: Exception? = null
 
         if (totalSteps == 1) {
-            onProgressDetail(ProcessingStage.TRANSCRIBING, 0.40f, "Preparing ${targetLang.label} translation…")
+            val singleWindow = windows.first()
+            onProgressDetail(ProcessingStage.TRANSCRIBING, 0.40f, "Preparing ${singleWindow.label} (${targetLang.label})…")
             var localTranscript: String? = null
             if (request is RecapRequest.LocalVideo && assemblyKey.isNotEmpty()) {
-                val wav = LongFormRecapEngine.extractWindowedMonoWav(context, request.info.uri, 0L, durationMs)
+                val wav = LongFormRecapEngine.extractWindowedMonoWav(
+                    context = context,
+                    videoUri = request.info.uri,
+                    startMs = singleWindow.startMs,
+                    endMs = singleWindow.endMs,
+                )
                 if (wav != null) {
                     localTranscript = runCatching {
                         LongFormRecapEngine.transcribeWithAssemblyAi(wav, assemblyKey, httpClient)
@@ -147,17 +168,17 @@ class GeminiRecapAiRepository(
             val prompt = buildChunkPrompt(
                 request = request,
                 sourceTitle = sourceTitle,
-                durationMs = durationMs,
+                durationMs = effectiveDurationMs,
                 toolUsed = toolUsed,
                 targetLang = targetLang,
-                window = windows.first(),
+                window = singleWindow,
                 chunkTextOverride = localTranscript ?: textChunks.firstOrNull(),
                 previousContext = "",
             )
             val paragraphs = generateParagraphsOrThrow(model, prompt)
             perChunkParagraphs += paragraphs
         } else {
-            // Sequential multi-window pipeline up to 1 full hour (60:00)
+            // Sequential multi-window pipeline up to 3 hours
             val effectiveWindows = if (windows.size == totalSteps) {
                 windows
             } else {
@@ -213,7 +234,7 @@ class GeminiRecapAiRepository(
                 val prompt = buildChunkPrompt(
                     request = request,
                     sourceTitle = sourceTitle,
-                    durationMs = durationMs,
+                    durationMs = effectiveDurationMs,
                     toolUsed = toolUsed,
                     targetLang = targetLang,
                     window = window,
@@ -241,14 +262,18 @@ class GeminiRecapAiRepository(
                 throw (lastError ?: IllegalStateException("Gemini failed to generate recap content"))
             }
 
-            onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 0.92f, "Aligning ${perChunkParagraphs.sumOf { it.size }} cues across ${SrtFormatter.formatDurationReadable(durationMs)}…")
-            val cues = LongFormRecapEngine.buildWindowedCues(perChunkParagraphs, effectiveWindows)
+            onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 0.92f, "Aligning ${perChunkParagraphs.sumOf { it.size }} cues across ${SrtFormatter.formatDurationReadable(effectiveDurationMs)}…")
+            val cues = if (customWindows.isNotEmpty()) {
+                VideoPartSplitterEngine.buildRelativeSelectedCues(perChunkParagraphs, effectiveWindows)
+            } else {
+                LongFormRecapEngine.buildWindowedCues(perChunkParagraphs, effectiveWindows)
+            }
             val srtContent = SrtFormatter.renderSrt(cues)
             onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, null)
 
             return@withContext RecapResult(
                 sourceTitle = sourceTitle,
-                durationMs = durationMs,
+                durationMs = effectiveDurationMs,
                 paragraphs = perChunkParagraphs.flatten(),
                 srtCues = cues,
                 srtContent = srtContent,
@@ -261,13 +286,13 @@ class GeminiRecapAiRepository(
 
         val finalParagraphs = perChunkParagraphs.flatten()
         onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 0.90f, null)
-        val cues = SrtFormatter.buildCues(finalParagraphs, durationMs)
+        val cues = SrtFormatter.buildCues(finalParagraphs, effectiveDurationMs)
         val srtContent = SrtFormatter.renderSrt(cues)
         onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, null)
 
         RecapResult(
             sourceTitle = sourceTitle,
-            durationMs = durationMs,
+            durationMs = effectiveDurationMs,
             paragraphs = finalParagraphs,
             srtCues = cues,
             srtContent = srtContent,

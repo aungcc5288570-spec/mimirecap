@@ -54,9 +54,9 @@ object LongFormRecapEngine {
             )
         }
 
-        val effectiveMinutes = windowMinutes.coerceIn(3, 15)
+        val effectiveMinutes = windowMinutes.coerceIn(1, 30)
         val chunkMs = effectiveMinutes * 60_000L
-        val chunkCount = ceil(clampedDuration.toDouble() / chunkMs.toDouble()).toInt().coerceIn(1, 20)
+        val chunkCount = ceil(clampedDuration.toDouble() / chunkMs.toDouble()).toInt().coerceIn(1, 90)
 
         return (0 until chunkCount).map { idx ->
             val start = idx * chunkMs

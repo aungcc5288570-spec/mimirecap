@@ -63,10 +63,12 @@ import com.example.model.RecapUiState
 import com.example.ui.components.AccountTab
 import com.example.ui.components.DashboardBottomNavBar
 import com.example.ui.components.DashboardHomeSection
+import com.example.ui.components.EpisodeSplitterScreen
 import com.example.ui.components.HeaderBanner
 import com.example.ui.components.ProcessingSection
 import com.example.ui.components.ProjectsTab
 import com.example.ui.components.ResultSection
+import com.example.ui.components.ThumbnailMakerScreen
 import com.example.ui.components.ToolsDirectoryTab
 import com.example.ui.components.UploadSection
 import com.example.ui.components.VideoTimelineEditorScreen
@@ -137,6 +139,8 @@ fun MiniRecapScreen(
     val urlInspectionState by viewModel.urlInspectionState.collectAsStateWithLifecycle()
     val selectedSocialPlatform by viewModel.selectedSocialPlatform.collectAsStateWithLifecycle()
     val socialKitState by viewModel.socialKitState.collectAsStateWithLifecycle()
+    val thumbnailMakerState by viewModel.thumbnailMakerState.collectAsStateWithLifecycle()
+    val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
     val savedDrafts by viewModel.savedDrafts.collectAsStateWithLifecycle()
     val importedSrt by viewModel.importedSrt.collectAsStateWithLifecycle()
 
@@ -218,12 +222,62 @@ fun MiniRecapScreen(
         },
     )
 
+    // Zero-permission Android Photo Picker for custom Thumbnail cover background image
+    val thumbnailPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.selectThumbnailCustomImageUri(uri)
+            }
+        },
+    )
+
+    // Storage Access Framework document creator for exporting Thumbnail PNG
+    val createThumbnailPngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.saveThumbnailToUri(uri)
+            }
+        },
+    )
+
     // Storage Access Framework document picker for importing external .srt / .vtt files
     val importSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
                 viewModel.importSrtFromUri(uri)
+            }
+        },
+    )
+
+    // Storage Access Framework document picker for custom BGM audio (MP3 / WAV / M4A)
+    val pickBgmAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.importBgmAudioFromUri(uri)
+            }
+        },
+    )
+
+    // Zero-permission Android Photo Picker for 2-hour Video inside Part Splitter Studio
+    val splitterVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.onVideoPickedForSplitter(uri)
+            }
+        },
+    )
+
+    // SAF document creator for saving trimmed Part MP4
+    val createSplitterMp4Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.saveExportedSplitMp4ToUri(uri)
             }
         },
     )
@@ -292,6 +346,8 @@ fun MiniRecapScreen(
                                         apiKeyState = apiKeyState,
                                         onOpenApiKeySettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
                                         onOpenTimelineEditor = viewModel::openTimelineEditor,
+                                        onOpenThumbnailMaker = { viewModel.openThumbnailMaker() },
+                                        onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
                                         savedDrafts = savedDrafts,
                                         onResumeDraft = viewModel::resumeProjectDraft,
                                         onOpenProjectsTab = { viewModel.selectTab(DashboardTab.PROJECTS) },
@@ -344,6 +400,7 @@ fun MiniRecapScreen(
                                         onOpenImportedSrtInStudio = viewModel::loadImportedSrtIntoWorkspace,
                                         onTranslateImportedSrt = viewModel::sendImportedSrtToTextTranslate,
                                         onClearImportedSrt = viewModel::clearImportedSrt,
+                                        onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
                                     )
 
                                     ProcessingSection(uiState = uiState)
@@ -443,7 +500,12 @@ fun MiniRecapScreen(
                                         onSelectSocialPlatform = viewModel::selectSocialPlatform,
                                         onGenerateSocialKit = { viewModel.generateSocialKit() },
                                         onSpeakSocialHook = viewModel::speakCustomText,
+                                        onOpenThumbnailMaker = { viewModel.openThumbnailMaker() },
                                         onSaveProjectDraft = { viewModel.saveProjectDraftNow(showSnackbar = true) },
+                                        onUpdateBgm = viewModel::updateBgmConfig,
+                                        onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onClearBgmFile = viewModel::clearCustomBgmAudio,
+                                        onResetBgm = viewModel::resetBgmConfig,
                                     )
                                 }
                             }
@@ -452,6 +514,7 @@ fun MiniRecapScreen(
                                 ToolsDirectoryTab(
                                     appLanguage = appLanguage,
                                     onSelectTool = viewModel::openTool,
+                                    onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
                                 )
                             }
 
@@ -554,6 +617,60 @@ fun MiniRecapScreen(
                 onDragHardsubMask = viewModel::dragHardsubMask,
                 onApplyHardsubMaskPreset = viewModel::applyHardsubMaskPreset,
                 onResetHardsubMask = viewModel::resetHardsubMask,
+                onUpdateBgm = viewModel::updateBgmConfig,
+                onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
+                onClearBgmFile = viewModel::clearCustomBgmAudio,
+                onResetBgm = viewModel::resetBgmConfig,
+                onOpenThumbnailMaker = { playhead -> viewModel.openThumbnailMaker(playhead) },
+            )
+        }
+
+        if (thumbnailMakerState.isOpen) {
+            ThumbnailMakerScreen(
+                state = thumbnailMakerState,
+                onClose = viewModel::closeThumbnailMaker,
+                onUpdateState = viewModel::updateThumbnailState,
+                onScrubFrameTimestamp = viewModel::scrubThumbnailFrame,
+                onSelectBackgroundSource = viewModel::selectThumbnailBackgroundSource,
+                onPickCustomPhoto = {
+                    thumbnailPhotoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onGenerateAiSuggestions = viewModel::generateAiThumbnailHeadlines,
+                onSaveToGallery = viewModel::saveThumbnailToGallery,
+                onSaveToFiles = {
+                    createThumbnailPngLauncher.launch("mini_recap_cover.png")
+                },
+            )
+        }
+
+        if (episodeSplitterState.isOpen) {
+            EpisodeSplitterScreen(
+                state = episodeSplitterState,
+                onClose = viewModel::closeEpisodeSplitter,
+                onPickVideo = {
+                    splitterVideoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                    )
+                },
+                onSourceUrlChange = viewModel::updateSplitterUrl,
+                onInspectUrl = viewModel::inspectUrlForSplitter,
+                onSelectChunkMinutes = viewModel::setSplitterChunkMinutes,
+                onSelectTargetLanguage = viewModel::selectSplitterTargetLanguage,
+                onTogglePartSelection = viewModel::toggleSplitterPartSelection,
+                onSelectSinglePart = viewModel::selectSingleSplitterPart,
+                onSelectAllParts = viewModel::selectAllSplitterParts,
+                onClearSelection = viewModel::clearSplitterSelection,
+                onSelectFirstThreeParts = viewModel::selectFirstThreeSplitterParts,
+                onRequestPartThumbnail = viewModel::requestSplitterPartThumbnail,
+                onRecapSelectedParts = viewModel::recapSelectedParts,
+                onOpenSelectedInTimelineEditor = viewModel::openSelectedPartsInTimelineEditor,
+                onExportCutPartsMp4 = viewModel::exportSelectedPartsMp4,
+                onSaveCutPartsToGallery = viewModel::saveExportedSplitMp4ToGallery,
+                onSaveCutPartsToFiles = {
+                    createSplitterMp4Launcher.launch("mini_recap_part.mp4")
+                },
             )
         }
     }

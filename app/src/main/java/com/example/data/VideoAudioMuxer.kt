@@ -136,18 +136,44 @@ class VideoAudioMuxer @JvmOverloads constructor(
             onProgress = onProgress,
         )
 
-        onProgress("Decoding original video audio track", 0.60f)
+        onProgress("Decoding original video audio track", 0.58f)
         val originalDecoded = extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
 
-        onProgress("Mixing synced voice-over & ducking original audio", 0.72f)
+        val bgmPcm = if (config.bgmConfig.enabled) {
+            onProgress("Loading background music & preparing Auto-Ducking", 0.66f)
+            AndroidAudioCodecHelper.loadBgmMonoPcm(
+                context = appContext,
+                config = config.bgmConfig,
+                targetSampleRate = prepared.sampleRate,
+            )
+        } else {
+            null
+        }
+
+        onProgress("Mixing synced voice-over, BGM & auto-ducking", 0.74f)
         val activeWindows = prepared.report.segments.map { it.syncedStartMs..it.syncedEndMs }
-        val mixedPcm = PcmWavUtils.mixWithDucking(
-            originalMonoPcm = originalDecoded,
-            voiceOverMonoPcm = prepared.voiceTrackPcm,
-            sampleRate = prepared.sampleRate,
-            activeWindowsMs = activeWindows,
-            config = config,
-        )
+        val mixedPcm = if (config.bgmConfig.enabled && bgmPcm != null && bgmPcm.isNotEmpty()) {
+            BgmMixerEngine.mixAudioTracksWithBgm(
+                primaryAudioPcm = originalDecoded,
+                voiceOverPcm = prepared.voiceTrackPcm,
+                bgmMonoPcm = bgmPcm,
+                sampleRate = prepared.sampleRate,
+                activeSpeechWindowsMs = activeWindows,
+                bgmConfig = config.bgmConfig,
+                primaryGain = config.originalAudioGain,
+                duckPrimaryOnVoice = config.duckOriginalAudio,
+                primaryDuckedGain = config.duckedOriginalGain,
+                voiceGain = config.voiceOverGain,
+            )
+        } else {
+            PcmWavUtils.mixWithDucking(
+                originalMonoPcm = originalDecoded,
+                voiceOverMonoPcm = prepared.voiceTrackPcm,
+                sampleRate = prepared.sampleRate,
+                activeWindowsMs = activeWindows,
+                config = config,
+            )
+        }
 
         onProgress("Encoding synced AAC audio & muxing MP4", 0.85f)
         val outDir = File(appContext.cacheDir, "synced_exports").apply { mkdirs() }

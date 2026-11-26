@@ -54,9 +54,9 @@
     <string name="msg_srt_saved">စာတန်းထိုး .srt ဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="msg_srt_save_failed">စာတန်းထိုးဖိုင် သိမ်းဆည်းရာတွင် အဆင်မပြေပါ။ ထပ်မံကြိုးစားကြည့်ပါ။</string>
 
-    <string name="err_no_input">ကျေးဇူးပြု၍ ၁ နာရီအောက် ဗီဒီယိုဖိုင် ရွေးချယ်ပါ သို့မဟုတ် ဗီဒီယိုလင့်ခ် ထည့်သွင်းပါ။</string>
+    <string name="err_no_input">ကျေးဇူးပြု၍ ၃ နာရီအောက် ဗီဒီယိုဖိုင် ရွေးချယ်ပါ သို့မဟုတ် ဗီဒီယိုလင့်ခ် ထည့်သွင်းပါ။</string>
     <string name="err_invalid_url">ထည့်သွင်းထားသော ဗီဒီယိုလင့်ခ် ပုံစံ မမှန်ကန်ပါ။ http:// သို့မဟုတ် https:// ဖြင့် စတင်သော လင့်ခ်ကို ထည့်ပါ။</string>
-    <string name="err_video_too_long">ဗီဒီယိုသည် ၁ နာရီ 60:00 (%1$s) ထက် ကျော်လွန်နေပါသည်။ ၁ နာရီအောက် ဗီဒီယိုကိုသာ ရွေးချယ်ပေးပါ။</string>
+    <string name="err_video_too_long">ဗီဒီယိုသည် ၃ နာရီ 180:00 (%1$s) ထက် ကျော်လွန်နေပါသည်။ ၃ နာရီအောက် ဗီဒီယိုကိုသာ ရွေးချယ်ပေးပါ။</string>
     <string name="err_video_unreadable">ဗီဒီယိုဖိုင်ကို ဖတ်ရှု၍ မရပါ။ အခြား ဗီဒီယိုဖိုင်တစ်ခု ရွေးချယ်ကြည့်ပါ။</string>
     <string name="err_processing_failed">စာသားဖော်ခြင်း မအောင်မြင်ပါ။ ခေတ္တစောင့်ပြီး ထပ်မံကြိုးစားပေးပါ။</string>
 
@@ -249,13 +249,16 @@
     <string name="gemini_text_read_aloud">Listen (TTS)</string>
     <string name="gemini_text_key_needed">Gemini Text Studio အသုံးပြုရန် Account → AI Provider &amp; Local Keys ထဲတွင် GEMINI_API_KEY ထည့်သွင်းပါ။</string>
 
-    <!-- 1-Hour Long-Form Translation & Recap -->
-    <string name="long_form_badge">1-HOUR ENGINE • UP TO 60 MIN</string>
+    <!-- 2–3 Hour Long-Form Translation & Recap -->
+    <string name="long_form_badge">LONG-FORM ENGINE • UP TO 3 HOURS</string>
     <string name="long_form_target_lang_label">ဘာသာပြန် Recap ဘာသာစကား (Target Language)</string>
-    <string name="long_form_chunk_window_label">၁ နာရီအထိ အပိုင်းခွဲနှုန်း (Chunk Window)</string>
-    <string name="long_form_chunk_5m">5 min / part</string>
-    <string name="long_form_chunk_10m">10 min / part</string>
-    <string name="long_form_long_text_hint">၁ နာရီစာ Script / .srt / Transcript ရှည်များကိုလည်း ထည့်သွင်းပြီး အလိုအလျောက် အပိုင်းခွဲ ဘာသာပြန် Recap လုပ်နိုင်ပါသည်</string>
+    <string name="long_form_chunk_window_label">အပိုင်းခွဲနှုန်း (Chunk Window)</string>
+    <string name="long_form_chunk_4m">4 min</string>
+    <string name="long_form_chunk_5m">5 min</string>
+    <string name="long_form_chunk_7m">7 min</string>
+    <string name="long_form_chunk_8m">8 min</string>
+    <string name="long_form_chunk_10m">10 min</string>
+    <string name="long_form_long_text_hint">၂ နာရီ – ၃ နာရီစာ ဗီဒီယိုနှင့် Script / .srt ရှည်များကိုလည်း အပိုင်းခွဲ၍ Recap လုပ်နိုင်ပါသည်</string>
 
     <!-- AI Script & .srt Timeline Inline Editor -->
     <string name="inline_editor_title">Script &amp; .srt Timeline Editor</string>
@@ -372,4 +375,79 @@
     <string name="mask_color_label">Cover Bar Tint Color</string>
     <string name="mask_drag_hint">Preview ပေါ်တွင် Drag ဆွဲ၍ ရွှေ့နိုင်သည်</string>
     <string name="mask_reset_btn">Reset Mask</string>
+
+    <!-- AI Video Thumbnail & Frame Cover Maker -->
+    <string name="thumbnail_maker_title">AI Thumbnail &amp; Cover Studio</string>
+    <string name="thumbnail_maker_subtitle">ဗီဒီယို Frame နှင့် Social Kit စာသားများဖြင့် YouTube / Shorts Thumbnail ဖန်တီးရန်</string>
+    <string name="thumbnail_open_btn">Thumbnail Studio</string>
+    <string name="thumbnail_create_from_kit_btn">Create Thumbnail Cover</string>
+    <string name="thumbnail_frame_time_label">Video Frame Timestamp</string>
+    <string name="thumbnail_bg_video_btn">Video Frame</string>
+    <string name="thumbnail_bg_photo_btn">Pick Photo</string>
+    <string name="thumbnail_bg_gradient_btn">Studio BG</string>
+    <string name="thumbnail_aspect_label">Cover Aspect Ratio</string>
+    <string name="thumbnail_template_label">Cover Layout Template</string>
+    <string name="thumbnail_ai_suggest_btn">AI Headline Suggestions</string>
+    <string name="thumbnail_ai_generating">AI ဖြင့် Cover စာသားများ ရွေးထုတ်နေသည်…</string>
+    <string name="thumbnail_headline_label">Cover Headline Text</string>
+    <string name="thumbnail_headline_hint">စိတ်လှုပ်ရှားဖွယ် ခေါင်းစဉ်စာသား ထည့်ပါ…</string>
+    <string name="thumbnail_badge_label">Top Badge Pill</string>
+    <string name="thumbnail_channel_label">Channel Handle</string>
+    <string name="thumbnail_include_logo_label">Show Channel Logo</string>
+    <string name="thumbnail_color_label">Headline Accent Color</string>
+    <string name="thumbnail_text_scale_label">Headline Size</string>
+    <string name="thumbnail_vignette_label">Contrast Vignette</string>
+    <string name="thumbnail_save_gallery_btn">Save to Gallery</string>
+    <string name="thumbnail_save_files_btn">Save PNG…</string>
+    <string name="msg_thumbnail_saved_gallery">Thumbnail ပုံကို Gallery (Pictures/MiniRecap) ထဲ သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_thumbnail_saved_files">Thumbnail PNG ပုံကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="err_thumbnail_save_failed">Thumbnail ပုံ သိမ်းဆည်းရာတွင် အဆင်မပြေပါ။</string>
+
+    <!-- Background Music (BGM) Mixer & Auto Ducking -->
+    <string name="timeline_tab_bgm">BGM</string>
+    <string name="bgm_section_title">Background Music (BGM) &amp; Auto Ducking</string>
+    <string name="bgm_section_subtitle">နောက်ခံတေးဂီတ ထည့်သွင်းပြီး စကားပြောချိန်တွင် အသံအလိုအလျောက် လျှော့ချရန်</string>
+    <string name="bgm_enable_label">Enable Background Music (BGM)</string>
+    <string name="bgm_mood_label">Studio Mood Tracks &amp; Custom Audio</string>
+    <string name="bgm_pick_file_btn">Pick MP3 / WAV Audio</string>
+    <string name="bgm_picked_file_label">Selected Audio: %1$s</string>
+    <string name="bgm_preview_play_btn">Preview BGM</string>
+    <string name="bgm_preview_stop_btn">Stop Preview</string>
+    <string name="bgm_volume_label">BGM Normal Volume</string>
+    <string name="bgm_auto_duck_title">Auto Ducking During Speech</string>
+    <string name="bgm_auto_duck_subtitle">စကားပြော/စာတန်းပေါ်ချိန်တွင် နောက်ခံတေးသံကို အလိုအလျောက် လျှော့ချပေးမည်</string>
+    <string name="bgm_duck_scale_label">Ducked Volume Level</string>
+    <string name="bgm_fade_in_label">Fade-In Duration</string>
+    <string name="bgm_fade_out_label">Fade-Out Duration</string>
+    <string name="bgm_loop_label">Loop BGM to Match Video</string>
+    <string name="bgm_reset_btn">Reset BGM</string>
+    <string name="msg_bgm_file_imported">BGM အသံဖိုင် %1$s ကို ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="err_bgm_file_failed">BGM အသံဖိုင် ဖတ်ယူရာတွင် အဆင်မပြေပါ။</string>
+
+    <!-- Episode / Part Splitter Studio (2-Hour Long Video Part Picker & Recap) -->
+    <string name="splitter_studio_title">အပိုင်းခွဲ Recap Studio</string>
+    <string name="splitter_studio_subtitle">၂ နာရီ ဗီဒီယိုများကို 4 / 5 / 7 / 8 မိနစ် အပိုင်းများခွဲပြီး ရွေးချယ် Recap လုပ်ရန်</string>
+    <string name="splitter_open_shortcut_btn">အပိုင်းခွဲ UI အကွက်ဖွင့်ရန် (Part Splitter)</string>
+    <string name="splitter_pick_video_btn">ဗီဒီယိုရှည် ရွေးချယ်ရန် (Up to 3 Hrs)</string>
+    <string name="splitter_change_video_btn">ဗီဒီယို ပြောင်းမည်</string>
+    <string name="splitter_chunk_duration_title">အပိုင်းတစ်ပိုင်း ကြာချိန် ရွေးချယ်ရန် (Minutes / Part)</string>
+    <string name="splitter_custom_minutes_label">စိတ်ကြိုက် (%1$d min / part)</string>
+    <string name="splitter_parts_list_title">ခွဲထုတ်ထားသော အပိုင်းများ (%1$d Parts)</string>
+    <string name="splitter_select_all_btn">All</string>
+    <string name="splitter_clear_selection_btn">Clear</string>
+    <string name="splitter_select_first_three_btn">Parts 1–3</string>
+    <string name="splitter_part_title">Part %1$d</string>
+    <string name="splitter_only_this_btn">ဒီတစ်ပိုင်းတည်း</string>
+    <string name="splitter_recap_selected_btn">ရွေးထားသော %1$d ပိုင်းကို Recap လုပ်မည်</string>
+    <string name="splitter_open_editor_btn">Timeline Editor ထဲပို့မည်</string>
+    <string name="splitter_cut_mp4_btn">Cut &amp; Export MP4</string>
+    <string name="splitter_empty_hint">၂ နာရီအထိ (၃ နာရီအောက်) ဗီဒီယိုကို ရွေးချယ်ပြီး 4m, 5m, 7m, 8m အပိုင်းများ ခွဲထုတ်ပါ</string>
+    <string name="splitter_url_fallback_hint">သို့မဟုတ် URL မှတဆင့် အချိန်အပိုင်းအခြားခွဲ၍ Recap လုပ်နိုင်ပါသည်</string>
+    <string name="splitter_save_gallery_btn">Save MP4 Gallery</string>
+    <string name="splitter_save_files_btn">Save MP4…</string>
+    <string name="msg_splitter_mp4_ready">ရွေးထားသော အပိုင်း MP4 ဖိုင် ထုတ်ယူပြီးပါပြီ</string>
+    <string name="msg_splitter_saved_gallery">အပိုင်းခွဲ MP4 ဖိုင်ကို Gallery ထဲ သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="splitter_inspecting_source">ဗီဒီယို အချက်အလက် ဖတ်ယူစစ်ဆေးနေပါသည်…</string>
+    <string name="err_splitter_no_part_selected">ကျေးဇူးပြု၍ အနည်းဆုံး အပိုင်း (၁) ပိုင်း ရွေးချယ်ပါ။</string>
+    <string name="err_splitter_no_video_for_cut">MP4 ဖြတ်ထုတ်ရန် ဖုန်းထဲမှ ဗီဒီယိုဖိုင်ကို ဦးစွာရွေးချယ်ပါ။</string>
 </resources>

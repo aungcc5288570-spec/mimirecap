@@ -76,6 +76,7 @@ import com.example.data.SrtFormatter
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
+import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ContentSegment
 import com.example.model.DeviceSaveState
@@ -204,7 +205,12 @@ fun ResultSection(
     onSelectSocialPlatform: (SocialPlatformPreset) -> Unit = {},
     onGenerateSocialKit: () -> Unit = {},
     onSpeakSocialHook: (String) -> Unit = {},
+    onOpenThumbnailMaker: () -> Unit = {},
     onSaveProjectDraft: () -> Unit = {},
+    onUpdateBgm: ((BgmMixerConfig) -> BgmMixerConfig) -> Unit = {},
+    onPickBgmFile: () -> Unit = {},
+    onClearBgmFile: () -> Unit = {},
+    onResetBgm: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -410,6 +416,10 @@ fun ResultSection(
                     muxSaveState = muxSaveState,
                     onSaveMuxedToGallery = onSaveMuxedToGallery,
                     onOpenTimelineEditor = onOpenTimelineEditor,
+                    onUpdateBgm = onUpdateBgm,
+                    onPickBgmFile = onPickBgmFile,
+                    onClearBgmFile = onClearBgmFile,
+                    onResetBgm = onResetBgm,
                 )
 
                 // Source summary strip
@@ -582,6 +592,7 @@ fun ResultSection(
                     onGenerateClick = onGenerateSocialKit,
                     onCopyText = onCopyScript,
                     onSpeakHook = onSpeakSocialHook,
+                    onCreateThumbnailClick = onOpenThumbnailMaker,
                 )
 
                 // Copy Script & Download .srt buttons
