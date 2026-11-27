@@ -3,7 +3,6 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiProvider
 import com.example.data.ApiKeySource
@@ -76,12 +75,7 @@ class MultiProviderDisclaimerSaveTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val directExecutor = Executor { it.run() }
-        database = Room.inMemoryDatabaseBuilder(context, MiniRecapDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor(directExecutor)
-            .setTransactionExecutor(directExecutor)
-            .build()
+        database = MiniRecapDatabase.createInMemory(context)
         watchlistRepository = RoomWatchlistRepository(database.watchlistDao())
         context.getSharedPreferences("mini_recap_local_api_keys", Context.MODE_PRIVATE)
             .edit().clear().commit()

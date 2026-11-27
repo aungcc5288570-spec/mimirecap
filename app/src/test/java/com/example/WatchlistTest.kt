@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Application
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.MiniRecapDatabase
 import com.example.data.PlaceholderRecapAiRepository
@@ -47,12 +46,7 @@ class WatchlistTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val directExecutor = java.util.concurrent.Executor { command -> command.run() }
-        database = Room.inMemoryDatabaseBuilder(context, MiniRecapDatabase::class.java)
-            .allowMainThreadQueries()
-            .setQueryExecutor(directExecutor)
-            .setTransactionExecutor(directExecutor)
-            .build()
+        database = MiniRecapDatabase.createInMemory(context)
         repository = RoomWatchlistRepository(database.watchlistDao())
     }
 
