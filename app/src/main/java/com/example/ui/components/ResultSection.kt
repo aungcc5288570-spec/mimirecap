@@ -80,17 +80,25 @@ import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ContentSegment
 import com.example.model.DeviceSaveState
+import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
 import com.example.model.MuxExportState
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
 import com.example.model.PacingMismatchStrategy
 import com.example.model.RecapResult
+import com.example.model.ScriptNarrativeTone
 import com.example.model.SelectedVideoInfo
+import com.example.model.SmartFairUseConfig
+import com.example.model.SmartFairUseReport
 import com.example.model.SocialKitUiState
 import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
 import com.example.model.SyncTimelineReport
 import com.example.model.TtsPlaybackState
+import com.example.model.ViralScriptConfig
+import com.example.model.ViralScriptUiState
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
 import com.example.ui.theme.EmeraldSuccessDark
@@ -211,6 +219,27 @@ fun ResultSection(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    viralScriptConfig: ViralScriptConfig = ViralScriptConfig(),
+    viralScriptState: ViralScriptUiState = ViralScriptUiState.Idle,
+    isRewritingFullScript: Boolean = false,
+    onSelectViralTone: (ScriptNarrativeTone) -> Unit = {},
+    onAnalyzeViralHooks: () -> Unit = {},
+    onRewriteFullScriptWithTone: () -> Unit = {},
+    onApplyOpeningHook: (String) -> Unit = {},
+    onAppendCliffhangerOutro: (String) -> Unit = {},
+    neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
+    onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectAzureVoice: (String) -> Unit = {},
+    onSelectElevenLabsVoice: (String) -> Unit = {},
+    onSelectFishReferenceId: (String) -> Unit = {},
+    onSelectOpenAiVoice: (String) -> Unit = {},
+    smartFairUseConfig: SmartFairUseConfig = SmartFairUseConfig(),
+    smartFairUseReport: SmartFairUseReport = SmartFairUseReport(),
+    onSelectFairUsePlatform: (FairUsePlatformTarget) -> Unit = {},
+    onUpdateFairUseWorkTitle: (String) -> Unit = {},
+    onUpdateFairUseCreator: (String) -> Unit = {},
+    onAutoFixSmartFairUse: () -> Unit = {},
+    onApplySmartDisclaimer: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -316,12 +345,19 @@ fun ResultSection(
                     canPlayOrGenerate = segmentSourceDraft.isNotBlank() ||
                         contentSegments.isNotEmpty() ||
                         geminiTextState is GeminiTextUiState.Ready,
+                    neuralVoiceConfig = neuralVoiceConfig,
                     onSelectVoice = onSelectVoice,
                     onToggleListen = onToggleListen,
                     onSpeechRateChange = onTtsSpeechRateChange,
                     onPitchChange = onTtsPitchChange,
                     onGenerateAudioWav = onGenerateAudioWav,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
+                    onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectAzureVoice = onSelectAzureVoice,
+                    onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                    onSelectFishReferenceId = onSelectFishReferenceId,
+                    onSelectOpenAiVoice = onSelectOpenAiVoice,
+                    onOpenVoiceSettings = onOpenApiKeySettings,
                 )
             } else {
                 // Notice when Firebase AI Logic is not yet connected
@@ -381,12 +417,19 @@ fun ResultSection(
                     pitch = ttsPitch,
                     audioOutputState = audioOutputState,
                     canPlayOrGenerate = result.paragraphs.isNotEmpty(),
+                    neuralVoiceConfig = neuralVoiceConfig,
                     onSelectVoice = onSelectVoice,
                     onToggleListen = onToggleListen,
                     onSpeechRateChange = onTtsSpeechRateChange,
                     onPitchChange = onTtsPitchChange,
                     onGenerateAudioWav = onGenerateAudioWav,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
+                    onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectAzureVoice = onSelectAzureVoice,
+                    onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                    onSelectFishReferenceId = onSelectFishReferenceId,
+                    onSelectOpenAiVoice = onSelectOpenAiVoice,
+                    onOpenVoiceSettings = onOpenApiKeySettings,
                 )
 
                 // Audio-Video Sync Studio (Timeline alignment, ducking, preview & MP4 muxing)
@@ -584,6 +627,20 @@ fun ResultSection(
                     onOpenApiKeySettings = onOpenApiKeySettings,
                 )
 
+                // Viral Hook Reasoning & Script Doctor AI
+                ViralHookScriptCard(
+                    config = viralScriptConfig,
+                    state = viralScriptState,
+                    isRewritingScript = isRewritingFullScript,
+                    onSelectTone = onSelectViralTone,
+                    onAnalyzeHooks = onAnalyzeViralHooks,
+                    onRewriteFullScript = onRewriteFullScriptWithTone,
+                    onApplyOpeningHook = onApplyOpeningHook,
+                    onAppendCliffhangerOutro = onAppendCliffhangerOutro,
+                    onCopyText = onCopyScript,
+                    onSpeakText = onSpeakSocialHook,
+                )
+
                 // Auto Social Kit (Title, 3s Hook, Thumbnail Text & Hashtags)
                 AutoSocialKitCard(
                     selectedPlatform = selectedSocialPlatform,
@@ -755,6 +812,20 @@ fun ResultSection(
                     }
                 }
 
+                // Smart Fair Use Compliance Audit & 1-Tap Auto-Fix
+                if (smartFairUseReport.criteria.isNotEmpty()) {
+                    SmartFairUseCard(
+                        config = smartFairUseConfig,
+                        report = smartFairUseReport,
+                        onSelectPlatform = onSelectFairUsePlatform,
+                        onWorkTitleChange = onUpdateFairUseWorkTitle,
+                        onCreatorChange = onUpdateFairUseCreator,
+                        onAutoFixClick = onAutoFixSmartFairUse,
+                        onApplyVideoCardDisclaimer = onApplySmartDisclaimer,
+                        onCopyLegalText = onCopyScript,
+                    )
+                }
+
                 // Auto Disclaimer Configuration (Copyright / Fair-Use / Recap)
                 AutoDisclaimerCard(
                     config = disclaimerConfig,
@@ -845,12 +916,19 @@ private fun TtsListenPanel(
     pitch: Float,
     audioOutputState: AudioOutputUiState,
     canPlayOrGenerate: Boolean,
+    neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
     onSelectVoice: (BurmeseVoiceProfile) -> Unit,
     onToggleListen: () -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
     onGenerateAudioWav: () -> Unit,
     onSaveAudioWav: () -> Unit,
+    onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectAzureVoice: (String) -> Unit = {},
+    onSelectElevenLabsVoice: (String) -> Unit = {},
+    onSelectFishReferenceId: (String) -> Unit = {},
+    onSelectOpenAiVoice: (String) -> Unit = {},
+    onOpenVoiceSettings: () -> Unit = {},
 ) {
     Surface(
         color = Obsidian950,
@@ -922,6 +1000,18 @@ private fun TtsListenPanel(
                         .testTag("voice_chip_nila"),
                 )
             }
+
+            // Human-Like AI Voice Engine & Cloned Voice Quick Switcher
+            NeuralVoiceQuickBar(
+                config = neuralVoiceConfig,
+                selectedProfile = selectedVoice,
+                onSelectEngine = onSelectNeuralEngine,
+                onSelectAzureVoice = onSelectAzureVoice,
+                onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                onSelectFishReferenceId = onSelectFishReferenceId,
+                onSelectOpenAiVoice = onSelectOpenAiVoice,
+                onOpenVoiceSettings = onOpenVoiceSettings,
+            )
 
             // Speech Rate & Voice Pitch Controls
             Surface(

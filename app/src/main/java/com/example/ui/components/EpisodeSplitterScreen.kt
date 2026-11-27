@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -60,6 +61,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -128,6 +131,7 @@ fun EpisodeSplitterScreen(
     onExportCutPartsMp4: () -> Unit,
     onSaveCutPartsToGallery: () -> Unit,
     onSaveCutPartsToFiles: () -> Unit,
+    onToggleFastKeyframeCut: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
@@ -414,6 +418,42 @@ fun EpisodeSplitterScreen(
                 }
 
                 if (state.sourceVideoUri != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = EmeraldSuccessDark,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.splitter_fast_cut_toggle_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate200,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = state.enableFastKeyframeCut,
+                            onCheckedChange = onToggleFastKeyframeCut,
+                            enabled = !state.isExportingCutParts,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = EmeraldSuccessDark,
+                            ),
+                            modifier = Modifier.testTag("splitter_fast_cut_switch"),
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1068,12 +1108,40 @@ private fun SplitterCutExportStatusCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else if (state.exportedCutFilePath != null) {
-                Text(
-                    text = stringResource(R.string.msg_splitter_mp4_ready),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = EmeraldSuccessDark,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (state.usedFastKeyframeCut) {
+                                R.string.msg_splitter_fastcut_ready
+                            } else {
+                                R.string.msg_splitter_mp4_ready
+                            }
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldSuccessDark,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.usedFastKeyframeCut) {
+                        Surface(
+                            color = Obsidian900,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.7f)),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.splitter_fast_cut_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccessDark,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 AnimatedVisibility(visible = state.saveState is DeviceSaveState.Saved) {
                     val saved = state.saveState as? DeviceSaveState.Saved
                     if (saved != null) {

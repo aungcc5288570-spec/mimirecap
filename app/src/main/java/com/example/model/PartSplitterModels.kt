@@ -28,6 +28,8 @@ data class EpisodeSplitterState(
     val isExportingCutParts: Boolean = false,
     val cutExportProgress: Float = 0f,
     val exportedCutFilePath: String? = null,
+    val enableFastKeyframeCut: Boolean = true,
+    val usedFastKeyframeCut: Boolean = false,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
     val errorMessage: String? = null,
 ) {

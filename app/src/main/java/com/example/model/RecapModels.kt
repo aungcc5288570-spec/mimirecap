@@ -208,6 +208,8 @@ sealed interface RecapRequest {
         val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         val chunkWindowMinutes: Int = 10,
         val selectedWindows: List<RecapTimeWindow> = emptyList(),
+        val viralScriptConfig: ViralScriptConfig = ViralScriptConfig(),
+        val turboConfig: TurboPipelineConfig = TurboPipelineConfig(),
     ) : RecapRequest
 
     data class VideoUrl(
@@ -217,6 +219,8 @@ sealed interface RecapRequest {
         val chunkWindowMinutes: Int = 10,
         val extractedMetadata: ExtractedUrlMetadata? = null,
         val selectedWindows: List<RecapTimeWindow> = emptyList(),
+        val viralScriptConfig: ViralScriptConfig = ViralScriptConfig(),
+        val turboConfig: TurboPipelineConfig = TurboPipelineConfig(),
     ) : RecapRequest
 
     data class TextInput(
@@ -225,6 +229,8 @@ sealed interface RecapRequest {
         val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         val chunkWindowMinutes: Int = 10,
         val selectedWindows: List<RecapTimeWindow> = emptyList(),
+        val viralScriptConfig: ViralScriptConfig = ViralScriptConfig(),
+        val turboConfig: TurboPipelineConfig = TurboPipelineConfig(),
     ) : RecapRequest
 }
 

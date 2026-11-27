@@ -203,6 +203,7 @@ object LongFormRecapEngine {
         startMs: Long,
         endMs: Long,
         targetSampleRate: Int = 12_000,
+        applyVadSilenceTrim: Boolean = false,
     ): File? {
         return runCatching {
             val extractor = MediaExtractor()
@@ -310,8 +311,11 @@ object LongFormRecapEngine {
                     dstRate = targetSampleRate,
                     speedFactor = 1.0f,
                 )
-                val outFile = File(context.cacheDir, "chunk_${startMs}_${endMs}_${System.currentTimeMillis()}.wav")
+                val outFile = File(context.cacheDir, "chunk_${startMs}_${endMs}_${System.nanoTime()}.wav")
                 PcmWavUtils.writeWavFile(outFile, resampled, targetSampleRate)
+                if (applyVadSilenceTrim) {
+                    VadAudioTrimmer.trimSilenceWavFileInPlace(outFile)
+                }
                 outFile
             } finally {
                 runCatching { codec?.stop() }
@@ -323,15 +327,118 @@ object LongFormRecapEngine {
         }.getOrNull()
     }
 
+    class AssemblyAiHttpException(
+        val httpCode: Int?,
+        override val message: String,
+    ) : IllegalStateException(message)
+
+    fun isAssemblyKeyLimitOrAuthError(
+        httpCode: Int?,
+        message: String?,
+    ): Boolean {
+        if (httpCode in setOf(401, 402, 403, 429)) return true
+        val lower = message.orEmpty().lowercase()
+        val keywords = listOf(
+            "limit",
+            "quota",
+            "credit",
+            "balance",
+            "insufficient",
+            "payment",
+            "billing",
+            "exceeded",
+            "rate limit",
+            "too many",
+            "unauthorized",
+            "invalid api",
+            "authentication",
+            "free tier",
+            "max hours",
+            "hours remaining",
+            "exhausted",
+        )
+        return keywords.any { lower.contains(it) }
+    }
+
+    /**
+     * Transcribes [wavFile] across candidate AssemblyAI keys (`slotIndex` to `apiKey`).
+     * Whenever the current key hits a quota/credit/rate limit or auth error, marks that slot limited
+     * and automatically retries the exact same audio chunk with the next ready key.
+     */
+    fun transcribeWithAssemblyAiFailover(
+        wavFile: File,
+        candidateKeys: List<Pair<Int, String>>,
+        httpClient: OkHttpClient,
+        baseUrl: String = "https://api.assemblyai.com/v2",
+        pollIntervalMs: Long = 2_000L,
+        onKeyLimitReached: (slotIndex: Int, reason: String) -> Unit = { _, _ -> },
+        onKeyActivated: (slotIndex: Int) -> Unit = {},
+    ): String {
+        val uniqueCandidates = buildList {
+            val seen = mutableSetOf<String>()
+            for ((slotIdx, rawKey) in candidateKeys) {
+                val cleaned = rawKey.trim()
+                if (cleaned.isNotEmpty() && seen.add(cleaned)) {
+                    add(slotIdx to cleaned)
+                }
+            }
+        }
+        if (uniqueCandidates.isEmpty()) {
+            throw AssemblyAiHttpException(null, "No AssemblyAI API keys configured")
+        }
+
+        var lastError: Throwable? = null
+        for ((index, candidate) in uniqueCandidates.withIndex()) {
+            val (slotIdx, key) = candidate
+            onKeyActivated(slotIdx)
+            try {
+                return transcribeWithAssemblyAi(
+                    wavFile = wavFile,
+                    apiKey = key,
+                    httpClient = httpClient,
+                    baseUrl = baseUrl,
+                    pollIntervalMs = pollIntervalMs,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                val httpCode = (e as? AssemblyAiHttpException)?.httpCode
+                if (isAssemblyKeyLimitOrAuthError(httpCode, e.message)) {
+                    runCatching {
+                        Log.w(
+                            LONG_FORM_TAG,
+                            "AssemblyAI Key #${slotIdx + 1} hit limit/auth ($httpCode): ${e.message}",
+                        )
+                    }
+                    onKeyLimitReached(slotIdx, e.message.orEmpty())
+                    continue
+                }
+                if (index < uniqueCandidates.lastIndex) {
+                    runCatching {
+                        Log.w(
+                            LONG_FORM_TAG,
+                            "AssemblyAI Key #${slotIdx + 1} failed (${e.message}), trying next backup key",
+                        )
+                    }
+                    continue
+                }
+                throw e
+            }
+        }
+        throw (lastError ?: AssemblyAiHttpException(null, "All AssemblyAI keys exhausted"))
+    }
+
     /**
      * Optional speech transcription via AssemblyAI when user has saved `ASSEMBLY_API_KEY`.
-     * Enables full verbatim transcription on 1-hour local videos before Gemini translates & recaps.
+     * Enables full verbatim transcription on long local videos before Gemini translates & recaps.
      */
     fun transcribeWithAssemblyAi(
         wavFile: File,
         apiKey: String,
         httpClient: OkHttpClient,
         baseUrl: String = "https://api.assemblyai.com/v2",
+        pollIntervalMs: Long = 2_000L,
     ): String {
         val uploadReq = Request.Builder()
             .url("$baseUrl/upload")
@@ -341,14 +448,16 @@ object LongFormRecapEngine {
 
         val uploadUrl = httpClient.newCall(uploadReq).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("AssemblyAI upload failed (${resp.code}): $raw")
-            JSONObject(raw).getString("upload_url")
+            if (!resp.isSuccessful) {
+                throw AssemblyAiHttpException(resp.code, "AssemblyAI upload failed (${resp.code}): $raw")
+            }
+            extractJsonStringField(raw, "upload_url").ifBlank {
+                throw AssemblyAiHttpException(null, "AssemblyAI upload response missing upload_url")
+            }
         }
 
-        val transcriptReqBody = JSONObject().apply {
-            put("audio_url", uploadUrl)
-            put("speech_models", org.json.JSONArray().put("universal-2"))
-        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val transcriptReqBody = """{"audio_url":${jsonEscape(uploadUrl)},"speech_models":["universal-2"]}"""
+            .toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val createReq = Request.Builder()
             .url("$baseUrl/transcript")
@@ -358,12 +467,16 @@ object LongFormRecapEngine {
 
         val transcriptId = httpClient.newCall(createReq).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) error("AssemblyAI transcript request failed (${resp.code}): $raw")
-            JSONObject(raw).getString("id")
+            if (!resp.isSuccessful) {
+                throw AssemblyAiHttpException(resp.code, "AssemblyAI transcript request failed (${resp.code}): $raw")
+            }
+            extractJsonStringField(raw, "id").ifBlank {
+                throw AssemblyAiHttpException(null, "AssemblyAI transcript response missing id")
+            }
         }
 
         repeat(90) {
-            Thread.sleep(2_000L)
+            if (pollIntervalMs > 0L) Thread.sleep(pollIntervalMs)
             val pollReq = Request.Builder()
                 .url("$baseUrl/transcript/$transcriptId")
                 .addHeader("Authorization", apiKey)
@@ -372,14 +485,47 @@ object LongFormRecapEngine {
 
             httpClient.newCall(pollReq).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error("AssemblyAI polling failed (${resp.code}): $raw")
-                val json = JSONObject(raw)
-                when (json.optString("status")) {
-                    "completed" -> return json.optString("text", "").trim()
-                    "error" -> error("AssemblyAI error: ${json.optString("error")}")
+                if (!resp.isSuccessful) {
+                    throw AssemblyAiHttpException(resp.code, "AssemblyAI polling failed (${resp.code}): $raw")
+                }
+                when (extractJsonStringField(raw, "status")) {
+                    "completed" -> return extractJsonStringField(raw, "text").trim()
+                    "error" -> throw AssemblyAiHttpException(
+                        httpCode = null,
+                        message = "AssemblyAI error: ${extractJsonStringField(raw, "error")}",
+                    )
                 }
             }
         }
-        error("AssemblyAI transcription timed out")
+        throw AssemblyAiHttpException(null, "AssemblyAI transcription timed out")
+    }
+
+    private fun jsonEscape(value: String): String = buildString(value.length + 2) {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+        append('"')
+    }
+
+    private fun extractJsonStringField(rawJson: String, fieldName: String): String {
+        return runCatching {
+            JSONObject(rawJson).optString(fieldName, "")
+        }.getOrElse {
+            val pattern = Regex(""""${Regex.escape(fieldName)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            pattern.find(rawJson)?.groupValues?.getOrNull(1).orEmpty()
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\n", "\n")
+                .replace("\\r", "\r")
+                .replace("\\t", "\t")
+        }
     }
 }

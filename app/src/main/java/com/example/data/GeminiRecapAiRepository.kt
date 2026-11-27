@@ -15,9 +15,15 @@ import com.google.ai.client.generativeai.GenerativeModel
 import com.google.ai.client.generativeai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val GEMINI_TAG = "GeminiRecapAiRepo"
 
@@ -36,6 +42,10 @@ class GeminiRecapAiRepository(
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS)
         .build(),
+    private val assemblyFailoverCandidatesProvider: () -> List<Pair<Int, String>> = {
+        assemblyKeyProvider().trim().takeIf { it.isNotEmpty() }?.let { listOf(0 to it) } ?: emptyList()
+    },
+    private val onAssemblySlotLimitReached: (Int) -> Unit = {},
 ) : RecapAiRepository {
 
     private fun buildModel(): GenerativeModel {
@@ -135,8 +145,9 @@ class GeminiRecapAiRepository(
         }
 
         val totalSteps = if (customWindows.isNotEmpty()) windows.size else maxOf(windows.size, textChunks.size).coerceAtLeast(1)
+        val viralConfig = ViralHookScriptEngine.extractConfig(request)
         val model = buildModel()
-        val assemblyKey = assemblyKeyProvider().trim()
+        val hasAnyAssemblyKey = assemblyFailoverCandidatesProvider().any { it.second.isNotBlank() }
 
         val perChunkParagraphs = mutableListOf<List<String>>()
         var priorSummary = ""
@@ -147,7 +158,7 @@ class GeminiRecapAiRepository(
             val singleWindow = windows.first()
             onProgressDetail(ProcessingStage.TRANSCRIBING, 0.40f, "Preparing ${singleWindow.label} (${targetLang.label})…")
             var localTranscript: String? = null
-            if (request is RecapRequest.LocalVideo && assemblyKey.isNotEmpty()) {
+            if (request is RecapRequest.LocalVideo && hasAnyAssemblyKey) {
                 val wav = LongFormRecapEngine.extractWindowedMonoWav(
                     context = context,
                     videoUri = request.info.uri,
@@ -155,16 +166,14 @@ class GeminiRecapAiRepository(
                     endMs = singleWindow.endMs,
                 )
                 if (wav != null) {
-                    localTranscript = runCatching {
-                        LongFormRecapEngine.transcribeWithAssemblyAi(wav, assemblyKey, httpClient)
-                    }.onFailure { e ->
-                        Log.w(GEMINI_TAG, "AssemblyAI transcription fallback triggered", e)
-                    }.getOrNull()
+                    localTranscript = transcribeWindowWithFailover(wav) { switchMsg ->
+                        onProgressDetail(ProcessingStage.TRANSCRIBING, 0.52f, switchMsg)
+                    }
                     runCatching { wav.delete() }
                 }
             }
 
-            onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.72f, "Translating & summarizing in ${targetLang.label}…")
+            onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.72f, "Writing ${viralConfig.narrativeTone.shortLabel} script in ${targetLang.label}…")
             val prompt = buildChunkPrompt(
                 request = request,
                 sourceTitle = sourceTitle,
@@ -198,39 +207,74 @@ class GeminiRecapAiRepository(
                     }
             }
 
+            val turboConfig = VadAudioTrimmer.extractConfig(request)
+            val workers = if (totalSteps > 1) {
+                turboConfig.speedPreset.maxParallelWorkers.coerceIn(1, totalSteps)
+            } else {
+                1
+            }
+
+            // Stage A: Parallel Audio Window Extract + VAD Silence Trim + AssemblyAI Round-Robin Transcription
+            val stageATranscripts = arrayOfNulls<String>(totalSteps)
             for (idx in 0 until totalSteps) {
-                val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
-                val stepProgress = 0.20f + ((idx.toFloat() / totalSteps.toFloat()) * 0.68f)
+                stageATranscripts[idx] = textChunks.getOrNull(idx)
+            }
 
-                var windowTranscript = textChunks.getOrNull(idx)
-                if (request is RecapRequest.LocalVideo && assemblyKey.isNotEmpty()) {
-                    onProgressDetail(
-                        ProcessingStage.TRANSCRIBING,
-                        stepProgress,
-                        "Transcribing Part ${idx + 1}/$totalSteps (${window.label})…",
-                    )
-                    val wav = LongFormRecapEngine.extractWindowedMonoWav(
-                        context = context,
-                        videoUri = request.info.uri,
-                        startMs = window.startMs,
-                        endMs = window.endMs,
-                    )
-                    if (wav != null) {
-                        windowTranscript = runCatching {
-                            LongFormRecapEngine.transcribeWithAssemblyAi(wav, assemblyKey, httpClient)
-                        }.onFailure { e ->
-                            Log.w(GEMINI_TAG, "AssemblyAI chunk ${idx + 1} failed", e)
-                        }.getOrNull()
-                        runCatching { wav.delete() }
-                    }
-                }
+            val hasAssemblyKeys = request is RecapRequest.LocalVideo &&
+                assemblyFailoverCandidatesProvider().any { it.second.isNotBlank() }
 
+            if (hasAssemblyKeys && request is RecapRequest.LocalVideo) {
+                val asrSemaphore = Semaphore(workers)
+                val asrCompleted = AtomicInteger(0)
+                val speedLabel = if (workers > 1) "${workers}x Turbo" else "1x Safe"
+                val vadLabel = if (turboConfig.enableVadSilenceSkip) " • VAD Trim" else ""
                 onProgressDetail(
-                    ProcessingStage.WRITING_BURMESE_SCRIPT,
-                    (stepProgress + 0.06f).coerceAtMost(0.88f),
-                    "Translating Part ${idx + 1}/$totalSteps (${window.label}) → ${targetLang.code}…",
+                    ProcessingStage.TRANSCRIBING,
+                    0.20f,
+                    "Transcribing $totalSteps parts ($speedLabel$vadLabel)…",
                 )
+                coroutineScope {
+                    (0 until totalSteps).map { idx ->
+                        async {
+                            asrSemaphore.withPermit {
+                                val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
+                                val wav = LongFormRecapEngine.extractWindowedMonoWav(
+                                    context = context,
+                                    videoUri = request.info.uri,
+                                    startMs = window.startMs,
+                                    endMs = window.endMs,
+                                    applyVadSilenceTrim = turboConfig.enableVadSilenceSkip,
+                                )
+                                if (wav != null) {
+                                    stageATranscripts[idx] = transcribeWindowWithFailover(
+                                        wav = wav,
+                                        workerIndex = idx,
+                                    ) { switchMsg ->
+                                        val pct = 0.20f + ((asrCompleted.get().toFloat() / totalSteps.toFloat()) * 0.35f)
+                                        onProgressDetail(ProcessingStage.TRANSCRIBING, pct, switchMsg)
+                                    }
+                                    runCatching { wav.delete() }
+                                }
+                                val done = asrCompleted.incrementAndGet()
+                                val pct = 0.20f + ((done.toFloat() / totalSteps.toFloat()) * 0.35f)
+                                onProgressDetail(
+                                    ProcessingStage.TRANSCRIBING,
+                                    pct,
+                                    "Transcribed $done/$totalSteps parts ($speedLabel$vadLabel)…",
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
 
+            // Stage B: Script Translation & Generation (Sequential in Balanced, Anchor + Parallel in Turbo)
+            val scriptResults = Array<List<String>?>(totalSteps) { null }
+            val startBProgress = if (hasAssemblyKeys) 0.56f else 0.22f
+            val spanBProgress = 0.89f - startBProgress
+
+            suspend fun writeSingleChunk(idx: Int, continuity: String): List<String> {
+                val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
                 val prompt = buildChunkPrompt(
                     request = request,
                     sourceTitle = sourceTitle,
@@ -238,11 +282,10 @@ class GeminiRecapAiRepository(
                     toolUsed = toolUsed,
                     targetLang = targetLang,
                     window = window,
-                    chunkTextOverride = windowTranscript,
-                    previousContext = priorSummary,
+                    chunkTextOverride = stageATranscripts[idx],
+                    previousContext = continuity,
                 )
-
-                val chunkParagraphs = try {
+                return try {
                     generateParagraphsOrThrow(model, prompt).also { successfulChunks++ }
                 } catch (e: CancellationException) {
                     throw e
@@ -254,8 +297,89 @@ class GeminiRecapAiRepository(
                     }
                     fallbackParagraphs(sourceTitle, targetLang, window)
                 }
-                perChunkParagraphs += chunkParagraphs
-                priorSummary = chunkParagraphs.lastOrNull().orEmpty().take(320)
+            }
+
+            if (workers <= 1 || totalSteps <= 1) {
+                for (idx in 0 until totalSteps) {
+                    val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
+                    val stepProgress = startBProgress + ((idx.toFloat() / totalSteps.toFloat()) * spanBProgress)
+                    onProgressDetail(
+                        ProcessingStage.WRITING_BURMESE_SCRIPT,
+                        stepProgress.coerceAtMost(0.89f),
+                        "Writing Part ${idx + 1}/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                    )
+                    val chunkParagraphs = writeSingleChunk(idx, priorSummary)
+                    scriptResults[idx] = chunkParagraphs
+                    priorSummary = ViralHookScriptEngine.extractContinuityMemory(
+                        previousMemory = priorSummary,
+                        chunkParagraphs = chunkParagraphs,
+                        userBibleNotes = viralConfig.characterBibleNotes,
+                    )
+                }
+            } else {
+                // Turbo Parallel Stage B: anchor Part 1 for character/tone continuity, then run remaining parts concurrently
+                onProgressDetail(
+                    ProcessingStage.WRITING_BURMESE_SCRIPT,
+                    startBProgress,
+                    "Anchoring Part 1/$totalSteps (${workers}x Turbo)…",
+                )
+                val firstParagraphs = writeSingleChunk(0, priorSummary)
+                scriptResults[0] = firstParagraphs
+                val anchorContext = ViralHookScriptEngine.extractContinuityMemory(
+                    previousMemory = priorSummary,
+                    chunkParagraphs = firstParagraphs,
+                    userBibleNotes = viralConfig.characterBibleNotes,
+                )
+
+                val scriptSemaphore = Semaphore(workers)
+                val writtenCount = AtomicInteger(1)
+                val successCounter = AtomicInteger(successfulChunks)
+                coroutineScope {
+                    (1 until totalSteps).map { idx ->
+                        async {
+                            scriptSemaphore.withPermit {
+                                val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
+                                val prompt = buildChunkPrompt(
+                                    request = request,
+                                    sourceTitle = sourceTitle,
+                                    durationMs = effectiveDurationMs,
+                                    toolUsed = toolUsed,
+                                    targetLang = targetLang,
+                                    window = window,
+                                    chunkTextOverride = stageATranscripts[idx],
+                                    previousContext = anchorContext,
+                                )
+                                val chunkParagraphs = try {
+                                    generateParagraphsOrThrow(model, prompt).also {
+                                        successCounter.incrementAndGet()
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    lastError = e
+                                    Log.w(GEMINI_TAG, "Gemini parallel chunk generation failed for ${window.label}", e)
+                                    if (isFatalGeminiError(e) && successCounter.get() == 0) {
+                                        throw e
+                                    }
+                                    fallbackParagraphs(sourceTitle, targetLang, window)
+                                }
+                                scriptResults[idx] = chunkParagraphs
+                                val done = writtenCount.incrementAndGet()
+                                val pct = startBProgress + ((done.toFloat() / totalSteps.toFloat()) * spanBProgress)
+                                onProgressDetail(
+                                    ProcessingStage.WRITING_BURMESE_SCRIPT,
+                                    pct.coerceAtMost(0.89f),
+                                    "Turbo Script $done/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+                successfulChunks = successCounter.get()
+            }
+
+            for (idx in 0 until totalSteps) {
+                perChunkParagraphs += (scriptResults[idx] ?: fallbackParagraphs(sourceTitle, targetLang, effectiveWindows.getOrElse(idx) { effectiveWindows.last() }))
             }
 
             if (successfulChunks == 0) {
@@ -392,11 +516,20 @@ class GeminiRecapAiRepository(
         val rawUrl = urlRequest?.url?.trim().orEmpty()
         val urlMeta = urlRequest?.extractedMetadata
         val isMultiPart = window.totalChunks > 1
+        val viralConfig = ViralHookScriptEngine.extractConfig(request)
+        val viralDirective = ViralHookScriptEngine.buildScriptDirective(
+            config = viralConfig,
+            targetLanguage = targetLang,
+            isFirstChunk = window.chunkIndex == 0,
+            isLastChunk = window.chunkIndex >= (window.totalChunks - 1).coerceAtLeast(0),
+        )
 
         return buildString {
-            append("You are Mini Recap's expert translator and video recap scriptwriter. ")
+            append("You are Mini Recap's expert translator and viral movie recap scriptwriter. ")
             append("Target output language: ${targetLang.promptName}. ")
             append(targetLang.spokenRule)
+            append(" ")
+            append(viralDirective)
             append(" Source: \"$sourceTitle\" (total duration: ${SrtFormatter.formatDurationReadable(durationMs)}). ")
             if (!urlMeta?.authorOrSite.isNullOrBlank()) {
                 append("Creator/Publisher: \"${urlMeta?.authorOrSite}\". ")
@@ -405,7 +538,7 @@ class GeminiRecapAiRepository(
                 append("You are processing Part ${window.chunkIndex + 1} of ${window.totalChunks} covering timeline window ${window.label}. ")
             }
             if (previousContext.isNotBlank()) {
-                append("Continuity from previous part: \"$previousContext\". Continue smoothly without repeating the intro. ")
+                append("Continuity & Character Memory from previous part: \"$previousContext\". Continue smoothly without repeating the intro and keep character names identical. ")
             }
             if (rawInputText.isNotBlank()) {
                 append("\n\nExtracted Transcript / Source text for this part:\n\"\"\"\n${rawInputText.take(8000)}\n\"\"\"\n")
@@ -464,6 +597,46 @@ class GeminiRecapAiRepository(
                 "နောက်ဆုံးအနေဖြင့် အနှစ်ချုပ်နှင့် အကြံပြုချက်များကို တင်ပြထားပြီး ဤသုံးသပ်ချက်က ကြည့်ရှုသူများအတွက် အထောက်အကူဖြစ်စေမည် ဖြစ်ပါသည်။",
             )
         }
+    }
+
+    private fun transcribeWindowWithFailover(
+        wav: java.io.File,
+        workerIndex: Int = 0,
+        onKeySwitchedMessage: (String) -> Unit,
+    ): String? {
+        val rawCandidates = assemblyFailoverCandidatesProvider()
+            .filter { it.second.isNotBlank() }
+        if (rawCandidates.isEmpty()) return null
+
+        val offset = workerIndex.mod(rawCandidates.size)
+        val candidates = if (offset == 0) {
+            rawCandidates
+        } else {
+            rawCandidates.drop(offset) + rawCandidates.take(offset)
+        }
+
+        return runCatching {
+            LongFormRecapEngine.transcribeWithAssemblyAiFailover(
+                wavFile = wav,
+                candidateKeys = candidates,
+                httpClient = httpClient,
+                onKeyLimitReached = { limitedSlot, _ ->
+                    onAssemblySlotLimitReached(limitedSlot)
+                    val nextSlot = assemblyFailoverCandidatesProvider()
+                        .firstOrNull { it.first != limitedSlot && it.second.isNotBlank() }
+                        ?.first
+                    if (nextSlot != null && limitedSlot >= 0) {
+                        val nextLabel = if (nextSlot >= 0) "Key #${nextSlot + 1}" else "Backup Env Key"
+                        onKeySwitchedMessage(
+                            "Assembly Key #${limitedSlot + 1} limit reached — auto-switching to $nextLabel…"
+                        )
+                    }
+                },
+            )
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            Log.w(GEMINI_TAG, "AssemblyAI failover transcription failed", e)
+        }.getOrNull()
     }
 }
 

@@ -1,0 +1,286 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClonedVoiceEntry
+import com.example.model.ElevenLabsModelOption
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+interface NeuralVoiceStore {
+    val state: StateFlow<NeuralVoiceConfig>
+    fun selectEngine(engine: NeuralVoiceEngineType)
+    fun syncFromProfile(profile: BurmeseVoiceProfile)
+    fun saveAzureCredentials(apiKey: String, region: String)
+    fun clearAzureCredentials()
+    fun selectAzureVoice(voiceName: String)
+    fun saveElevenLabsKey(apiKey: String)
+    fun clearElevenLabsKey()
+    fun selectElevenLabsModel(model: ElevenLabsModelOption)
+    fun selectElevenLabsVoice(voiceId: String)
+    fun saveFishAudioCredentials(apiKey: String, referenceId: String)
+    fun clearFishAudioCredentials()
+    fun selectFishReferenceId(referenceId: String)
+    fun saveOpenAiKey(apiKey: String)
+    fun clearOpenAiKey()
+    fun selectOpenAiVoice(voice: String)
+    fun updateOpenAiActingStyle(style: String)
+    fun addClonedVoice(entry: ClonedVoiceEntry, setActive: Boolean = true)
+    fun removeClonedVoice(voiceId: String)
+    fun setAutoFallbackToDevice(enabled: Boolean)
+}
+
+object ClonedVoiceSerializer {
+    fun serialize(entries: List<ClonedVoiceEntry>): String {
+        return entries.joinToString(separator = "\n") { entry ->
+            val safeName = entry.name.replace("|", " ").replace("\n", " ").trim()
+            val safeId = entry.voiceId.replace("|", "").replace("\n", "").trim()
+            "${entry.provider.name}|$safeId|$safeName|${entry.createdAtMs}"
+        }
+    }
+
+    fun deserialize(raw: String): List<ClonedVoiceEntry> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size < 3) return@mapNotNull null
+                val provider = runCatching { NeuralVoiceEngineType.valueOf(parts[0]) }.getOrNull()
+                    ?: return@mapNotNull null
+                val id = parts[1].trim()
+                val name = parts[2].trim()
+                if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
+                val created = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+                ClonedVoiceEntry(
+                    voiceId = id,
+                    name = name,
+                    provider = provider,
+                    createdAtMs = created,
+                )
+            }
+            .toList()
+    }
+}
+
+class SharedPreferencesNeuralVoiceStore(
+    context: Context,
+) : NeuralVoiceStore {
+
+    private val prefs = context.applicationContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE,
+    )
+
+    private val _state = MutableStateFlow(loadConfig())
+    override val state: StateFlow<NeuralVoiceConfig> = _state.asStateFlow()
+
+    override fun selectEngine(engine: NeuralVoiceEngineType) {
+        prefs.edit().putString(KEY_ENGINE, engine.name).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun syncFromProfile(profile: BurmeseVoiceProfile) {
+        val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
+        val shouldSwitchAzure = currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE ||
+            currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE ||
+            currentAzure.isBlank()
+        if (shouldSwitchAzure) {
+            val mapped = if (profile == BurmeseVoiceProfile.NILA) {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
+            }
+            prefs.edit().putString(KEY_AZURE_VOICE, mapped).apply()
+            _state.value = loadConfig()
+        }
+    }
+
+    override fun saveAzureCredentials(apiKey: String, region: String) {
+        val cleanedKey = apiKey.trim()
+        val cleanedRegion = region.trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION }
+        prefs.edit()
+            .putString(KEY_AZURE_KEY, cleanedKey)
+            .putString(KEY_AZURE_REGION, cleanedRegion)
+            .apply()
+        _state.value = loadConfig()
+    }
+
+    override fun clearAzureCredentials() {
+        prefs.edit()
+            .remove(KEY_AZURE_KEY)
+            .apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectAzureVoice(voiceName: String) {
+        val cleaned = voiceName.trim()
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_AZURE_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun saveElevenLabsKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        if (cleaned.isEmpty()) {
+            clearElevenLabsKey()
+            return
+        }
+        prefs.edit().putString(KEY_ELEVENLABS_KEY, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun clearElevenLabsKey() {
+        prefs.edit().remove(KEY_ELEVENLABS_KEY).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectElevenLabsModel(model: ElevenLabsModelOption) {
+        prefs.edit().putString(KEY_ELEVENLABS_MODEL, model.name).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectElevenLabsVoice(voiceId: String) {
+        val cleaned = voiceId.trim()
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_ELEVENLABS_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun saveFishAudioCredentials(apiKey: String, referenceId: String) {
+        val cleanedKey = apiKey.trim()
+        val cleanedRef = referenceId.trim().ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID }
+        prefs.edit()
+            .putString(KEY_FISH_KEY, cleanedKey)
+            .putString(KEY_FISH_REF_ID, cleanedRef)
+            .apply()
+        _state.value = loadConfig()
+    }
+
+    override fun clearFishAudioCredentials() {
+        prefs.edit().remove(KEY_FISH_KEY).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectFishReferenceId(referenceId: String) {
+        val cleaned = referenceId.trim().ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID }
+        prefs.edit().putString(KEY_FISH_REF_ID, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun saveOpenAiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        if (cleaned.isEmpty()) {
+            clearOpenAiKey()
+            return
+        }
+        prefs.edit().putString(KEY_OPENAI_KEY, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun clearOpenAiKey() {
+        prefs.edit().remove(KEY_OPENAI_KEY).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectOpenAiVoice(voice: String) {
+        val cleaned = voice.trim()
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_OPENAI_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun updateOpenAiActingStyle(style: String) {
+        prefs.edit().putString(KEY_OPENAI_STYLE, style.trim()).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun addClonedVoice(entry: ClonedVoiceEntry, setActive: Boolean) {
+        val existing = _state.value.clonedVoices.filterNot {
+            it.voiceId == entry.voiceId && it.provider == entry.provider
+        }
+        val updated = listOf(entry) + existing
+        val editor = prefs.edit().putString(KEY_CLONED_VOICES, ClonedVoiceSerializer.serialize(updated))
+        if (setActive) {
+            when (entry.provider) {
+                NeuralVoiceEngineType.ELEVENLABS -> {
+                    editor.putString(KEY_ELEVENLABS_VOICE, entry.voiceId)
+                    editor.putString(KEY_ENGINE, NeuralVoiceEngineType.ELEVENLABS.name)
+                }
+                NeuralVoiceEngineType.FISH_AUDIO -> {
+                    editor.putString(KEY_FISH_REF_ID, entry.voiceId)
+                    editor.putString(KEY_ENGINE, NeuralVoiceEngineType.FISH_AUDIO.name)
+                }
+                else -> Unit
+            }
+        }
+        editor.apply()
+        _state.value = loadConfig()
+    }
+
+    override fun removeClonedVoice(voiceId: String) {
+        val updated = _state.value.clonedVoices.filterNot { it.voiceId == voiceId }
+        prefs.edit().putString(KEY_CLONED_VOICES, ClonedVoiceSerializer.serialize(updated)).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setAutoFallbackToDevice(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_FALLBACK, enabled).apply()
+        _state.value = loadConfig()
+    }
+
+    private fun loadConfig(): NeuralVoiceConfig {
+        val engine = prefs.getString(KEY_ENGINE, null)
+            ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
+            ?: NeuralVoiceEngineType.DEVICE_TTS
+
+        val elevenModel = prefs.getString(KEY_ELEVENLABS_MODEL, null)
+            ?.let { runCatching { ElevenLabsModelOption.valueOf(it) }.getOrNull() }
+            ?: ElevenLabsModelOption.FLASH_V2_5
+
+        return NeuralVoiceConfig(
+            engine = engine,
+            azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim(),
+            azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION },
+            azureVoiceName = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE },
+            elevenLabsKey = prefs.getString(KEY_ELEVENLABS_KEY, "").orEmpty().trim(),
+            elevenLabsModel = elevenModel,
+            elevenLabsVoiceId = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID },
+            fishAudioKey = prefs.getString(KEY_FISH_KEY, "").orEmpty().trim(),
+            fishReferenceId = prefs.getString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID },
+            openAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().trim(),
+            openAiVoice = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_VOICE },
+            openAiActingStyle = prefs.getString(KEY_OPENAI_STYLE, NeuralVoiceConfig.DEFAULT_OPENAI_STYLE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_STYLE },
+            clonedVoices = ClonedVoiceSerializer.deserialize(prefs.getString(KEY_CLONED_VOICES, "").orEmpty()),
+            autoFallbackToDevice = prefs.getBoolean(KEY_AUTO_FALLBACK, true),
+        )
+    }
+
+    companion object {
+        private const val PREFS_NAME = "mini_recap_neural_voice_prefs"
+        private const val KEY_ENGINE = "nv_engine"
+        private const val KEY_AZURE_KEY = "nv_azure_key"
+        private const val KEY_AZURE_REGION = "nv_azure_region"
+        private const val KEY_AZURE_VOICE = "nv_azure_voice"
+        private const val KEY_ELEVENLABS_KEY = "nv_el_key"
+        private const val KEY_ELEVENLABS_MODEL = "nv_el_model"
+        private const val KEY_ELEVENLABS_VOICE = "nv_el_voice"
+        private const val KEY_FISH_KEY = "nv_fish_key"
+        private const val KEY_FISH_REF_ID = "nv_fish_ref"
+        private const val KEY_OPENAI_KEY = "nv_openai_key"
+        private const val KEY_OPENAI_VOICE = "nv_openai_voice"
+        private const val KEY_OPENAI_STYLE = "nv_openai_style"
+        private const val KEY_CLONED_VOICES = "nv_cloned_voices"
+        private const val KEY_AUTO_FALLBACK = "nv_auto_fallback"
+    }
+}

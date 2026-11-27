@@ -24,14 +24,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -46,10 +50,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,8 +82,12 @@ import com.example.model.ExtractedUrlMetadata
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.RecapTargetLanguage
+import com.example.model.RecapSpeedPreset
+import com.example.model.ScriptNarrativeTone
 import com.example.model.SelectedVideoInfo
+import com.example.model.TurboPipelineConfig
 import com.example.model.UrlInspectionState
+import com.example.model.ViralScriptConfig
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
 import com.example.ui.theme.EmeraldSuccessDark
@@ -121,6 +135,16 @@ fun UploadSection(
     onTranslateImportedSrt: () -> Unit = {},
     onClearImportedSrt: () -> Unit = {},
     onOpenEpisodeSplitter: () -> Unit = {},
+    viralScriptConfig: ViralScriptConfig = ViralScriptConfig(),
+    onSelectNarrativeTone: (ScriptNarrativeTone) -> Unit = {},
+    onToggleOpeningHookBoost: (Boolean) -> Unit = {},
+    onToggleCliffhangerOutro: (Boolean) -> Unit = {},
+    onCharacterBibleChange: (String) -> Unit = {},
+    turboConfig: TurboPipelineConfig = TurboPipelineConfig(),
+    onSelectSpeedPreset: (RecapSpeedPreset) -> Unit = {},
+    onToggleVadSilenceSkip: (Boolean) -> Unit = {},
+    onToggleFastKeyframeCut: (Boolean) -> Unit = {},
+    onToggleParallelNeuralTts: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -193,6 +217,24 @@ fun UploadSection(
                 onSelectTargetLanguage = onSelectTargetLanguage,
                 onSelectChunkWindowMinutes = onSelectChunkWindowMinutes,
                 onOpenEpisodeSplitter = onOpenEpisodeSplitter,
+            )
+
+            ViralScriptPreConfigBar(
+                config = viralScriptConfig,
+                enabled = !isProcessing,
+                onSelectTone = onSelectNarrativeTone,
+                onToggleHookBoost = onToggleOpeningHookBoost,
+                onToggleOutro = onToggleCliffhangerOutro,
+                onBibleChange = onCharacterBibleChange,
+            )
+
+            TurboSpeedConfigBar(
+                config = turboConfig,
+                enabled = !isProcessing,
+                onSelectPreset = onSelectSpeedPreset,
+                onToggleVad = onToggleVadSilenceSkip,
+                onToggleFastCut = onToggleFastKeyframeCut,
+                onToggleParallelTts = onToggleParallelNeuralTts,
             )
 
             AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
@@ -1098,6 +1140,398 @@ private fun LongFormTranslationConfigBar(
                     fontWeight = FontWeight.Bold,
                     color = Gold300,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ViralScriptPreConfigBar(
+    config: ViralScriptConfig,
+    enabled: Boolean,
+    onSelectTone: (ScriptNarrativeTone) -> Unit,
+    onToggleHookBoost: (Boolean) -> Unit,
+    onToggleOutro: (Boolean) -> Unit,
+    onBibleChange: (String) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        color = Obsidian950,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("viral_script_pre_config_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = enabled) { expanded = !expanded }
+                    .minimumInteractiveComponentSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.viral_upload_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = "${config.narrativeTone.shortLabel} (${config.narrativeTone.burmeseLabel})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold300,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        color = GoldTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.viral_upload_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Slate400,
+                    )
+                }
+            }
+
+            // Always show quick tone pills for 1-tap switching before recap generation
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ScriptNarrativeTone.entries.forEach { tone ->
+                    val selected = tone == config.narrativeTone
+                    Surface(
+                        color = if (selected) GoldTintDark else PurpleCardElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = enabled) { onSelectTone(tone) }
+                            .testTag("pre_tone_chip_${tone.name}"),
+                    ) {
+                        Text(
+                            text = "${tone.shortLabel} • ${tone.burmeseLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else Slate200,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.viral_upload_hook_boost),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = config.enableOpeningHookBoost,
+                            onCheckedChange = onToggleHookBoost,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = Gold400,
+                            ),
+                            modifier = Modifier.testTag("viral_hook_boost_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.viral_upload_outro_boost),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = config.includeCliffhangerOutro,
+                            onCheckedChange = onToggleOutro,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = Gold400,
+                            ),
+                            modifier = Modifier.testTag("viral_outro_boost_switch"),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = config.characterBibleNotes,
+                        onValueChange = onBibleChange,
+                        enabled = enabled,
+                        minLines = 1,
+                        maxLines = 3,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.viral_upload_bible_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.viral_upload_bible_placeholder),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                            )
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            focusedLabelColor = Gold400,
+                            unfocusedTextColor = PureWhite,
+                            focusedTextColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("viral_character_bible_input"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TurboSpeedConfigBar(
+    config: TurboPipelineConfig,
+    enabled: Boolean,
+    onSelectPreset: (RecapSpeedPreset) -> Unit,
+    onToggleVad: (Boolean) -> Unit,
+    onToggleFastCut: (Boolean) -> Unit,
+    onToggleParallelTts: (Boolean) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        color = Obsidian950,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (config.isParallelEnabled) EmeraldSuccessDark.copy(alpha = 0.55f) else PurpleBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("turbo_speed_config_bar"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = enabled) { expanded = !expanded }
+                    .minimumInteractiveComponentSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = EmeraldSuccessDark,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.turbo_speed_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.turbo_speed_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        color = if (config.isParallelEnabled) EmeraldTintDark else PurpleTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (config.isParallelEnabled) EmeraldSuccessDark.copy(alpha = 0.6f) else PurpleBorder,
+                        ),
+                    ) {
+                        Text(
+                            text = config.speedPreset.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (config.isParallelEnabled) EmeraldSuccessDark else Slate200,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Slate400,
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                RecapSpeedPreset.entries.forEach { preset ->
+                    val selected = preset == config.speedPreset
+                    Surface(
+                        color = if (selected) EmeraldTintDark else PurpleCardElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) EmeraldSuccessDark else PurpleBorder,
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = enabled) { onSelectPreset(preset) }
+                            .testTag("turbo_preset_${preset.name}"),
+                    ) {
+                        Text(
+                            text = "${preset.label} • ${preset.badge}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) EmeraldSuccessDark else Slate200,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.turbo_speed_vad_toggle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = config.enableVadSilenceSkip,
+                            onCheckedChange = onToggleVad,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = EmeraldSuccessDark,
+                            ),
+                            modifier = Modifier.testTag("turbo_vad_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.turbo_speed_fastcut_toggle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = config.enableFastKeyframeCut,
+                            onCheckedChange = onToggleFastCut,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = EmeraldSuccessDark,
+                            ),
+                            modifier = Modifier.testTag("turbo_fastcut_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.turbo_speed_parallel_tts_toggle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = config.enableParallelNeuralTts,
+                            onCheckedChange = onToggleParallelTts,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = EmeraldSuccessDark,
+                            ),
+                            modifier = Modifier.testTag("turbo_parallel_tts_switch"),
+                        )
+                    }
+                }
             }
         }
     }

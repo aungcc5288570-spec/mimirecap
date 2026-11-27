@@ -1,0 +1,314 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.CopyrightShieldConfig
+import com.example.model.CopyrightShieldPreset
+import com.example.model.ShieldColorTone
+import com.example.model.TimelineClip
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+data class ShieldShaderParams(
+    val mirrorHorizontal: Boolean,
+    val effectiveScale: Float,
+    val rotationRadians: Float,
+    val redGain: Float,
+    val greenGain: Float,
+    val blueGain: Float,
+    val brightnessShift: Float,
+    val contrastScale: Float,
+    val vignetteStrength: Float,
+)
+
+object CopyrightShieldEngine {
+
+    fun sanitizeConfig(config: CopyrightShieldConfig): CopyrightShieldConfig {
+        return config.copy(
+            microZoomScale = config.microZoomScale.coerceIn(1.00f, 1.20f),
+            subtleRotationDeg = config.subtleRotationDeg.coerceIn(-2.5f, 2.5f),
+            brightnessShift = config.brightnessShift.coerceIn(-0.14f, 0.14f),
+            contrastScale = config.contrastScale.coerceIn(0.85f, 1.22f),
+            vignetteStrength = config.vignetteStrength.coerceIn(0.0f, 0.50f),
+            sliceIntervalSec = config.sliceIntervalSec.coerceIn(3, 12),
+            bypassSpeedMultiplier = config.bypassSpeedMultiplier.coerceIn(1.00f, 1.20f),
+        )
+    }
+
+    fun applyPreset(preset: CopyrightShieldPreset): CopyrightShieldConfig {
+        return when (preset) {
+            CopyrightShieldPreset.OFF -> CopyrightShieldConfig(
+                enabled = false,
+                preset = CopyrightShieldPreset.OFF,
+            )
+            CopyrightShieldPreset.REELS_SAFE -> CopyrightShieldConfig(
+                enabled = true,
+                preset = CopyrightShieldPreset.REELS_SAFE,
+                mirrorHorizontal = false,
+                microZoomScale = 1.06f,
+                subtleRotationDeg = 0.0f,
+                colorTone = ShieldColorTone.CINEMA_WARM,
+                brightnessShift = 0.02f,
+                contrastScale = 1.06f,
+                vignetteStrength = 0.14f,
+                autoSliceEnabled = false,
+                sliceIntervalSec = 5,
+                bypassSpeedMultiplier = 1.05f,
+                alternateSpeedJitter = false,
+            )
+            CopyrightShieldPreset.LIGHT_SHIELD -> CopyrightShieldConfig(
+                enabled = true,
+                preset = CopyrightShieldPreset.LIGHT_SHIELD,
+                mirrorHorizontal = true,
+                microZoomScale = 1.05f,
+                subtleRotationDeg = 0.6f,
+                colorTone = ShieldColorTone.VIVID_POP,
+                brightnessShift = 0.01f,
+                contrastScale = 1.05f,
+                vignetteStrength = 0.10f,
+                autoSliceEnabled = false,
+                sliceIntervalSec = 6,
+                bypassSpeedMultiplier = 1.04f,
+                alternateSpeedJitter = false,
+            )
+            CopyrightShieldPreset.STRONG_SHIELD -> CopyrightShieldConfig(
+                enabled = true,
+                preset = CopyrightShieldPreset.STRONG_SHIELD,
+                mirrorHorizontal = true,
+                microZoomScale = 1.10f,
+                subtleRotationDeg = 1.2f,
+                colorTone = ShieldColorTone.CINEMA_WARM,
+                brightnessShift = 0.03f,
+                contrastScale = 1.09f,
+                vignetteStrength = 0.22f,
+                autoSliceEnabled = true,
+                sliceIntervalSec = 5,
+                bypassSpeedMultiplier = 1.08f,
+                alternateSpeedJitter = true,
+            )
+        }
+    }
+
+    /**
+     * Computes geometric zoom guaranteed to eliminate black corners caused by subtle rotation
+     * on standard 16:9 / 9:16 frames: |cos(theta)| + aspectMax * |sin(theta)| approximation.
+     */
+    fun computeEffectiveScale(config: CopyrightShieldConfig): Float {
+        val safe = sanitizeConfig(config)
+        val rad = abs(safe.subtleRotationDeg) * (PI / 180.0)
+        val rotationBoost = (cos(rad) + 1.85 * sin(rad)).toFloat().coerceAtLeast(1.0f)
+        return maxOf(safe.microZoomScale, rotationBoost).coerceIn(1.0f, 1.32f)
+    }
+
+    fun computeShaderParams(config: CopyrightShieldConfig): ShieldShaderParams {
+        val safe = sanitizeConfig(config)
+        val (rGain, gGain, bGain) = when (safe.colorTone) {
+            ShieldColorTone.ORIGINAL -> Triple(1.00f, 1.00f, 1.00f)
+            ShieldColorTone.CINEMA_WARM -> Triple(1.08f, 1.01f, 0.91f)
+            ShieldColorTone.COOL_NOIR -> Triple(0.92f, 0.99f, 1.10f)
+            ShieldColorTone.VIVID_POP -> Triple(1.04f, 1.04f, 1.04f)
+        }
+        val extraContrast = if (safe.colorTone == ShieldColorTone.VIVID_POP) 0.04f else 0f
+        return ShieldShaderParams(
+            mirrorHorizontal = safe.mirrorHorizontal,
+            effectiveScale = computeEffectiveScale(safe),
+            rotationRadians = (safe.subtleRotationDeg * (PI / 180.0)).toFloat(),
+            redGain = rGain,
+            greenGain = gGain,
+            blueGain = bGain,
+            brightnessShift = safe.brightnessShift,
+            contrastScale = (safe.contrastScale + extraContrast).coerceIn(0.85f, 1.28f),
+            vignetteStrength = safe.vignetteStrength,
+        )
+    }
+
+    /**
+     * Slices timeline clips into fixed [intervalSec] chunks and applies base speed + subtle alternating
+     * speed jitter (+0.03x / -0.02x) so audio-visual fingerprints break without hurting voice pacing.
+     */
+    fun sliceClipsForCopyrightBypass(
+        clips: List<TimelineClip>,
+        intervalSec: Int,
+        baseSpeed: Float,
+        alternateJitter: Boolean,
+        sliceIdPrefix: String = "shield_slice",
+    ): List<TimelineClip> {
+        if (clips.isEmpty()) return emptyList()
+        val chunkMs = intervalSec.coerceIn(3, 12) * 1000L
+        val safeBaseSpeed = baseSpeed.coerceIn(0.5f, 2.0f)
+        var sliceCounter = 0
+
+        return buildList {
+            for (clip in clips) {
+                val totalRaw = clip.rawDurationMs
+                if (totalRaw <= chunkMs + 450L) {
+                    val jitterOffset = if (alternateJitter) {
+                        if (sliceCounter % 2 == 0) 0.03f else -0.02f
+                    } else {
+                        0f
+                    }
+                    val targetSpeed = (clip.speed * safeBaseSpeed + jitterOffset).coerceIn(0.5f, 2.0f)
+                    add(
+                        clip.copy(
+                            id = "${sliceIdPrefix}_${++sliceCounter}",
+                            speed = targetSpeed,
+                        )
+                    )
+                    continue
+                }
+
+                var cursor = clip.sourceStartMs
+                var subPart = 1
+                while (cursor < clip.sourceEndMs) {
+                    val remaining = clip.sourceEndMs - cursor
+                    val step = if (remaining <= chunkMs + 600L) remaining else chunkMs
+                    val end = (cursor + step).coerceAtMost(clip.sourceEndMs)
+                    val jitterOffset = if (alternateJitter) {
+                        if (sliceCounter % 2 == 0) 0.03f else -0.02f
+                    } else {
+                        0f
+                    }
+                    val targetSpeed = (clip.speed * safeBaseSpeed + jitterOffset).coerceIn(0.5f, 2.0f)
+                    add(
+                        TimelineClip(
+                            id = "${sliceIdPrefix}_${++sliceCounter}",
+                            label = "${clip.label} • S$subPart",
+                            sourceUri = clip.sourceUri,
+                            sourceStartMs = cursor,
+                            sourceEndMs = end,
+                            speed = targetSpeed,
+                        )
+                    )
+                    subPart++
+                    cursor = end
+                }
+            }
+        }
+    }
+
+    fun estimateProtectionScore(config: CopyrightShieldConfig): Int {
+        if (!config.enabled) return 0
+        val safe = sanitizeConfig(config)
+        var score = 0
+        if (safe.mirrorHorizontal) score += 24
+        if (safe.microZoomScale >= 1.03f) {
+            score += ((safe.microZoomScale - 1.0f) * 180f).roundToInt().coerceIn(8, 20)
+        }
+        if (abs(safe.subtleRotationDeg) >= 0.3f) score += 12
+        if (safe.colorTone != ShieldColorTone.ORIGINAL ||
+            abs(safe.contrastScale - 1f) >= 0.03f ||
+            abs(safe.brightnessShift) >= 0.02f
+        ) {
+            score += 18
+        }
+        if (safe.vignetteStrength >= 0.06f) score += 8
+        if (safe.bypassSpeedMultiplier >= 1.03f || safe.alternateSpeedJitter) score += 12
+        if (safe.autoSliceEnabled) score += 10
+        return score.coerceIn(0, 100)
+    }
+}
+
+interface CopyrightShieldStore {
+    val state: StateFlow<CopyrightShieldConfig>
+    fun update(transform: (CopyrightShieldConfig) -> CopyrightShieldConfig)
+    fun applyPreset(preset: CopyrightShieldPreset)
+    fun resetDefault()
+}
+
+class SharedPreferencesCopyrightShieldStore(
+    context: Context,
+) : CopyrightShieldStore {
+
+    private val prefs = context.applicationContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE,
+    )
+
+    private val _state = MutableStateFlow(loadState())
+    override val state: StateFlow<CopyrightShieldConfig> = _state.asStateFlow()
+
+    override fun update(transform: (CopyrightShieldConfig) -> CopyrightShieldConfig) {
+        val next = CopyrightShieldEngine.sanitizeConfig(transform(_state.value))
+        persist(next)
+        _state.value = next
+    }
+
+    override fun applyPreset(preset: CopyrightShieldPreset) {
+        val next = CopyrightShieldEngine.applyPreset(preset)
+        persist(next)
+        _state.value = next
+    }
+
+    override fun resetDefault() {
+        val defaults = CopyrightShieldConfig()
+        persist(defaults)
+        _state.value = defaults
+    }
+
+    private fun persist(config: CopyrightShieldConfig) {
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, config.enabled)
+            .putString(KEY_PRESET, config.preset.name)
+            .putBoolean(KEY_MIRROR, config.mirrorHorizontal)
+            .putFloat(KEY_ZOOM, config.microZoomScale)
+            .putFloat(KEY_ROTATION, config.subtleRotationDeg)
+            .putString(KEY_COLOR_TONE, config.colorTone.name)
+            .putFloat(KEY_BRIGHTNESS, config.brightnessShift)
+            .putFloat(KEY_CONTRAST, config.contrastScale)
+            .putFloat(KEY_VIGNETTE, config.vignetteStrength)
+            .putBoolean(KEY_AUTO_SLICE, config.autoSliceEnabled)
+            .putInt(KEY_SLICE_SEC, config.sliceIntervalSec)
+            .putFloat(KEY_SPEED, config.bypassSpeedMultiplier)
+            .putBoolean(KEY_JITTER, config.alternateSpeedJitter)
+            .apply()
+    }
+
+    private fun loadState(): CopyrightShieldConfig {
+        val presetName = prefs.getString(KEY_PRESET, CopyrightShieldPreset.OFF.name)
+        val preset = CopyrightShieldPreset.entries.firstOrNull { it.name == presetName }
+            ?: CopyrightShieldPreset.OFF
+        val toneName = prefs.getString(KEY_COLOR_TONE, ShieldColorTone.ORIGINAL.name)
+        val tone = ShieldColorTone.entries.firstOrNull { it.name == toneName }
+            ?: ShieldColorTone.ORIGINAL
+
+        return CopyrightShieldEngine.sanitizeConfig(
+            CopyrightShieldConfig(
+                enabled = prefs.getBoolean(KEY_ENABLED, false),
+                preset = preset,
+                mirrorHorizontal = prefs.getBoolean(KEY_MIRROR, false),
+                microZoomScale = prefs.getFloat(KEY_ZOOM, 1.00f),
+                subtleRotationDeg = prefs.getFloat(KEY_ROTATION, 0.0f),
+                colorTone = tone,
+                brightnessShift = prefs.getFloat(KEY_BRIGHTNESS, 0.0f),
+                contrastScale = prefs.getFloat(KEY_CONTRAST, 1.00f),
+                vignetteStrength = prefs.getFloat(KEY_VIGNETTE, 0.0f),
+                autoSliceEnabled = prefs.getBoolean(KEY_AUTO_SLICE, false),
+                sliceIntervalSec = prefs.getInt(KEY_SLICE_SEC, 5),
+                bypassSpeedMultiplier = prefs.getFloat(KEY_SPEED, 1.00f),
+                alternateSpeedJitter = prefs.getBoolean(KEY_JITTER, false),
+            )
+        )
+    }
+
+    companion object {
+        private const val PREFS_NAME = "mini_recap_copyright_shield_prefs"
+        private const val KEY_ENABLED = "shield_enabled"
+        private const val KEY_PRESET = "shield_preset"
+        private const val KEY_MIRROR = "shield_mirror"
+        private const val KEY_ZOOM = "shield_zoom"
+        private const val KEY_ROTATION = "shield_rotation"
+        private const val KEY_COLOR_TONE = "shield_color_tone"
+        private const val KEY_BRIGHTNESS = "shield_brightness"
+        private const val KEY_CONTRAST = "shield_contrast"
+        private const val KEY_VIGNETTE = "shield_vignette"
+        private const val KEY_AUTO_SLICE = "shield_auto_slice"
+        private const val KEY_SLICE_SEC = "shield_slice_sec"
+        private const val KEY_SPEED = "shield_speed"
+        private const val KEY_JITTER = "shield_jitter"
+    }
+}

@@ -14,11 +14,19 @@ import com.example.model.RecapResult
 import com.example.model.SyncTimelineReport
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,6 +56,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
         result: RecapResult,
         config: AudioVideoSyncConfig,
         ttsSpeaker: TtsSpeaker,
+        allowParallelSynthesis: Boolean = false,
         onProgress: (String, Float) -> Unit,
     ): PreparedVoiceTimeline = withContext(ioDispatcher) {
         val workDir = File(appContext.cacheDir, "sync_audio").apply { mkdirs() }
@@ -56,25 +65,62 @@ class VideoAudioMuxer @JvmOverloads constructor(
         val measuredDurations = mutableMapOf<Int, Long>()
         val cues = result.srtCues
 
-        cues.forEachIndexed { idx, cue ->
-            val fraction = (idx.toFloat() / max(1, cues.size)) * 0.45f
-            onProgress("Synthesizing ${config.voiceProfile.shortBurmeseName} cue ${idx + 1}/${cues.size}", fraction)
-            val tempWav = File(workDir, "cue_${cue.index}.wav")
-            try {
-                val synthFile = ttsSpeaker.synthesizeCueToWav(
-                    text = cue.text,
-                    utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
-                    outFile = tempWav,
-                    profile = config.voiceProfile,
-                )
-                if (synthFile != null && synthFile.exists()) {
-                    runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
-                        rawCuePcms[cue.index] = pcm
-                        measuredDurations[cue.index] = pcm.durationMs
+        if (allowParallelSynthesis && cues.size > 1) {
+            val ttsSemaphore = Semaphore(4)
+            val mapMutex = Mutex()
+            val doneCounter = AtomicInteger(0)
+            onProgress("Synthesizing ${cues.size} cues (4x Parallel Cloud Voice)…", 0.04f)
+            coroutineScope {
+                cues.map { cue ->
+                    async {
+                        ttsSemaphore.withPermit {
+                            val tempWav = File(workDir, "cue_${cue.index}_${System.nanoTime()}.wav")
+                            try {
+                                val synthFile = ttsSpeaker.synthesizeCueToWav(
+                                    text = cue.text,
+                                    utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                                    outFile = tempWav,
+                                    profile = config.voiceProfile,
+                                )
+                                if (synthFile != null && synthFile.exists()) {
+                                    runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
+                                        mapMutex.withLock {
+                                            rawCuePcms[cue.index] = pcm
+                                            measuredDurations[cue.index] = pcm.durationMs
+                                        }
+                                    }
+                                }
+                            } finally {
+                                runCatching { tempWav.delete() }
+                            }
+                            val done = doneCounter.incrementAndGet()
+                            val fraction = (done.toFloat() / max(1, cues.size)) * 0.45f
+                            onProgress("Synthesizing ${config.voiceProfile.shortBurmeseName} cue $done/${cues.size} (4x Turbo)", fraction)
+                        }
                     }
+                }.awaitAll()
+            }
+        } else {
+            cues.forEachIndexed { idx, cue ->
+                val fraction = (idx.toFloat() / max(1, cues.size)) * 0.45f
+                onProgress("Synthesizing ${config.voiceProfile.shortBurmeseName} cue ${idx + 1}/${cues.size}", fraction)
+                val tempWav = File(workDir, "cue_${cue.index}.wav")
+                try {
+                    val synthFile = ttsSpeaker.synthesizeCueToWav(
+                        text = cue.text,
+                        utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                        outFile = tempWav,
+                        profile = config.voiceProfile,
+                    )
+                    if (synthFile != null && synthFile.exists()) {
+                        runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
+                            rawCuePcms[cue.index] = pcm
+                            measuredDurations[cue.index] = pcm.durationMs
+                        }
+                    }
+                } finally {
+                    runCatching { tempWav.delete() }
                 }
-            } finally {
-                runCatching { tempWav.delete() }
             }
         }
 
@@ -127,12 +173,14 @@ class VideoAudioMuxer @JvmOverloads constructor(
         result: RecapResult,
         config: AudioVideoSyncConfig,
         ttsSpeaker: TtsSpeaker,
+        allowParallelSynthesis: Boolean = false,
         onProgress: (String, Float) -> Unit,
     ): MuxOutputResult = withContext(ioDispatcher) {
         val prepared = prepareVoiceTimeline(
             result = result,
             config = config,
             ttsSpeaker = ttsSpeaker,
+            allowParallelSynthesis = allowParallelSynthesis,
             onProgress = onProgress,
         )
 

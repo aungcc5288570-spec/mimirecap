@@ -41,6 +41,20 @@ enum class GroqLlmModel(
     LLAMA_3_1_8B("llama-3.1-8b-instant", "Llama 3.1 8B Instant"),
 }
 
+enum class AssemblyKeySlotStatus {
+    EMPTY,
+    READY,
+    ACTIVE,
+    LIMIT_REACHED,
+}
+
+data class AssemblyKeySlot(
+    val slotIndex: Int,
+    val key: String = "",
+    val maskedPreview: String = "",
+    val status: AssemblyKeySlotStatus = AssemblyKeySlotStatus.EMPTY,
+)
+
 data class ApiKeyConfigState(
     val hasLocalKey: Boolean = false,
     val maskedPreview: String = "",
@@ -59,6 +73,8 @@ data class ApiKeyConfigState(
     val hasLocalAssemblyKey: Boolean = false,
     val assemblyMaskedPreview: String = "",
     val assemblySource: ApiKeySource = ApiKeySource.NONE,
+    val assemblySlots: List<AssemblyKeySlot> = List(TOTAL_ASSEMBLY_SLOTS) { AssemblyKeySlot(slotIndex = it) },
+    val activeAssemblySlotIndex: Int = 0,
 ) {
     val isConfigured: Boolean
         get() = activeSource != ApiKeySource.NONE
@@ -68,6 +84,21 @@ data class ApiKeyConfigState(
             AiProvider.GEMINI -> geminiSource != ApiKeySource.NONE
             AiProvider.GROQ -> groqSource != ApiKeySource.NONE
         }
+
+    val configuredAssemblySlotCount: Int
+        get() = assemblySlots.count { it.key.isNotBlank() }
+
+    val readyAssemblySlotCount: Int
+        get() = assemblySlots.count {
+            it.key.isNotBlank() && it.status != AssemblyKeySlotStatus.LIMIT_REACHED
+        }
+
+    val hasAnyLimitedAssemblySlot: Boolean
+        get() = assemblySlots.any { it.status == AssemblyKeySlotStatus.LIMIT_REACHED }
+
+    companion object {
+        const val TOTAL_ASSEMBLY_SLOTS = 6
+    }
 }
 
 /**
@@ -90,6 +121,19 @@ interface LocalApiKeyStore {
     fun getLocalAssemblyKey(): String = ""
     fun saveLocalAssemblyKey(rawKey: String) {}
     fun clearLocalAssemblyKey() {}
+    fun getOrderedActiveAssemblyKeys(): List<Pair<Int, String>> {
+        val single = getEffectiveAssemblyKey()?.trim().orEmpty()
+        return if (single.isNotEmpty()) listOf(0 to single) else emptyList()
+    }
+    fun saveAssemblyKeyAtSlot(slotIndex: Int, rawKey: String) {
+        if (slotIndex == 0) saveLocalAssemblyKey(rawKey)
+    }
+    fun clearAssemblyKeyAtSlot(slotIndex: Int) {
+        if (slotIndex == 0) clearLocalAssemblyKey()
+    }
+    fun selectActiveAssemblySlot(slotIndex: Int) {}
+    fun markAssemblyKeyLimited(slotIndex: Int) {}
+    fun resetAssemblyKeyLimits() {}
     fun selectProvider(provider: AiProvider)
     fun selectGeminiModel(model: GeminiModelOption)
     fun selectGroqWhisperModel(model: GroqWhisperModel)
@@ -160,27 +204,131 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     override fun getLocalAssemblyKey(): String {
-        return prefs.getString(KEY_ASSEMBLY_API, "").orEmpty().trim()
+        return readAssemblySlotKey(0)
     }
 
     override fun getEffectiveAssemblyKey(): String? {
-        val local = getLocalAssemblyKey()
-        if (local.isNotBlank()) return local
-        return validBuildConfigKeyOrNull(buildConfigAssemblyKey, PLACEHOLDER_ASSEMBLY_KEY)
+        return getOrderedActiveAssemblyKeys().firstOrNull()?.second
     }
 
     override fun saveLocalAssemblyKey(rawKey: String) {
-        val cleaned = rawKey.trim()
-        if (cleaned.isEmpty()) {
-            clearLocalAssemblyKey()
-            return
-        }
-        prefs.edit().putString(KEY_ASSEMBLY_API, cleaned).apply()
-        _state.value = computeState()
+        saveAssemblyKeyAtSlot(0, rawKey)
     }
 
     override fun clearLocalAssemblyKey() {
-        prefs.edit().remove(KEY_ASSEMBLY_API).apply()
+        clearAssemblyKeyAtSlot(0)
+    }
+
+    override fun getOrderedActiveAssemblyKeys(): List<Pair<Int, String>> {
+        val activeSlot = resolveActiveSlotIndex(
+            preferred = getStoredActiveAssemblySlot(),
+            limited = getLimitedAssemblySlotSet(),
+        )
+        val limited = getLimitedAssemblySlotSet()
+        val ordered = mutableListOf<Pair<Int, String>>()
+        val seenKeys = mutableSetOf<String>()
+
+        for (offset in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) {
+            val idx = (activeSlot + offset) % ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS
+            val key = readAssemblySlotKey(idx)
+            if (key.isNotBlank() && idx !in limited && seenKeys.add(key)) {
+                ordered += idx to key
+            }
+        }
+
+        val buildAssembly = validBuildConfigKeyOrNull(buildConfigAssemblyKey, PLACEHOLDER_ASSEMBLY_KEY)
+        if (buildAssembly != null && seenKeys.add(buildAssembly)) {
+            ordered += -1 to buildAssembly
+        }
+        return ordered
+    }
+
+    override fun saveAssemblyKeyAtSlot(slotIndex: Int, rawKey: String) {
+        if (slotIndex !in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) return
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) {
+            clearAssemblyKeyAtSlot(slotIndex)
+            return
+        }
+        val limited = getLimitedAssemblySlotSet().toMutableSet()
+        limited.remove(slotIndex)
+        val currentActive = getStoredActiveAssemblySlot()
+        val shouldSwitchActive = readAssemblySlotKey(currentActive).isBlank() || currentActive in limited
+
+        prefs.edit()
+            .putString(assemblyPrefKeyForSlot(slotIndex), cleaned)
+            .putStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, limited.map { it.toString() }.toSet())
+            .apply {
+                if (shouldSwitchActive) {
+                    putInt(KEY_ASSEMBLY_ACTIVE_SLOT, slotIndex)
+                }
+            }
+            .apply()
+        _state.value = computeState()
+    }
+
+    override fun clearAssemblyKeyAtSlot(slotIndex: Int) {
+        if (slotIndex !in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) return
+        val limited = getLimitedAssemblySlotSet().toMutableSet()
+        limited.remove(slotIndex)
+        val editor = prefs.edit()
+            .remove(assemblyPrefKeyForSlot(slotIndex))
+            .putStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, limited.map { it.toString() }.toSet())
+
+        val currentActive = getStoredActiveAssemblySlot()
+        if (currentActive == slotIndex) {
+            val fallbackSlot = (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+                .firstOrNull { it != slotIndex && readAssemblySlotKey(it).isNotBlank() && it !in limited }
+                ?: (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+                    .firstOrNull { it != slotIndex && readAssemblySlotKey(it).isNotBlank() }
+                ?: 0
+            editor.putInt(KEY_ASSEMBLY_ACTIVE_SLOT, fallbackSlot)
+        }
+        editor.apply()
+        _state.value = computeState()
+    }
+
+    override fun selectActiveAssemblySlot(slotIndex: Int) {
+        if (slotIndex !in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) return
+        if (readAssemblySlotKey(slotIndex).isBlank()) return
+        val limited = getLimitedAssemblySlotSet().toMutableSet()
+        limited.remove(slotIndex)
+        prefs.edit()
+            .putInt(KEY_ASSEMBLY_ACTIVE_SLOT, slotIndex)
+            .putStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, limited.map { it.toString() }.toSet())
+            .apply()
+        _state.value = computeState()
+    }
+
+    override fun markAssemblyKeyLimited(slotIndex: Int) {
+        if (slotIndex !in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) return
+        if (readAssemblySlotKey(slotIndex).isBlank()) return
+        val limited = getLimitedAssemblySlotSet().toMutableSet()
+        limited.add(slotIndex)
+
+        val nextReadySlot = (1 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+            .map { (slotIndex + it) % ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS }
+            .firstOrNull { idx -> readAssemblySlotKey(idx).isNotBlank() && idx !in limited }
+
+        prefs.edit()
+            .putStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, limited.map { it.toString() }.toSet())
+            .apply {
+                if (nextReadySlot != null) {
+                    putInt(KEY_ASSEMBLY_ACTIVE_SLOT, nextReadySlot)
+                }
+            }
+            .apply()
+        _state.value = computeState()
+    }
+
+    override fun resetAssemblyKeyLimits() {
+        val firstConfigured = (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+            .firstOrNull { readAssemblySlotKey(it).isNotBlank() }
+            ?: 0
+        prefs.edit()
+            .remove(KEY_ASSEMBLY_LIMITED_SLOTS)
+            .putInt(KEY_ASSEMBLY_ACTIVE_SLOT, firstConfigured)
+            .apply()
         _state.value = computeState()
     }
 
@@ -202,6 +350,39 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     override fun selectGroqLlmModel(model: GroqLlmModel) {
         prefs.edit().putString(KEY_GROQ_LLM_MODEL, model.name).apply()
         _state.value = computeState()
+    }
+
+    private fun readAssemblySlotKey(slotIndex: Int): String {
+        return prefs.getString(assemblyPrefKeyForSlot(slotIndex), "").orEmpty().trim()
+    }
+
+    private fun assemblyPrefKeyForSlot(slotIndex: Int): String {
+        return if (slotIndex == 0) KEY_ASSEMBLY_API else "${KEY_ASSEMBLY_SLOT_PREFIX}_$slotIndex"
+    }
+
+    private fun getStoredActiveAssemblySlot(): Int {
+        return prefs.getInt(KEY_ASSEMBLY_ACTIVE_SLOT, 0)
+            .coerceIn(0, ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS - 1)
+    }
+
+    private fun getLimitedAssemblySlotSet(): Set<Int> {
+        return prefs.getStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, emptySet())
+            .orEmpty()
+            .mapNotNull { it.toIntOrNull() }
+            .filter { it in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS }
+            .toSet()
+    }
+
+    private fun resolveActiveSlotIndex(preferred: Int, limited: Set<Int>): Int {
+        val preferredKey = readAssemblySlotKey(preferred)
+        if (preferredKey.isNotBlank() && preferred !in limited) return preferred
+        val firstReady = (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+            .firstOrNull { readAssemblySlotKey(it).isNotBlank() && it !in limited }
+        if (firstReady != null) return firstReady
+        if (preferredKey.isNotBlank()) return preferred
+        return (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS)
+            .firstOrNull { readAssemblySlotKey(it).isNotBlank() }
+            ?: 0
     }
 
     private fun computeState(): ApiKeyConfigState {
@@ -239,14 +420,39 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         }
         val activeGroq = localGroq.ifBlank { buildGroq.orEmpty() }
 
-        val localAssembly = getLocalAssemblyKey()
+        val limitedSlots = getLimitedAssemblySlotSet()
+        val activeAssemblySlot = resolveActiveSlotIndex(
+            preferred = getStoredActiveAssemblySlot(),
+            limited = limitedSlots,
+        )
+        val slotList = (0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS).map { idx ->
+            val key = readAssemblySlotKey(idx)
+            val status = when {
+                key.isBlank() -> AssemblyKeySlotStatus.EMPTY
+                idx in limitedSlots -> AssemblyKeySlotStatus.LIMIT_REACHED
+                idx == activeAssemblySlot -> AssemblyKeySlotStatus.ACTIVE
+                else -> AssemblyKeySlotStatus.READY
+            }
+            AssemblyKeySlot(
+                slotIndex = idx,
+                key = key,
+                maskedPreview = maskKey(key),
+                status = status,
+            )
+        }
+        val primaryLocalAssembly = slotList.firstOrNull()?.key.orEmpty()
+        val anyLocalAssemblyConfigured = slotList.any { it.key.isNotBlank() }
+        val activeLocalAssemblyKey = slotList.firstOrNull {
+            it.slotIndex == activeAssemblySlot && it.key.isNotBlank()
+        }?.key ?: slotList.firstOrNull { it.key.isNotBlank() }?.key.orEmpty()
+
         val buildAssembly = validBuildConfigKeyOrNull(buildConfigAssemblyKey, PLACEHOLDER_ASSEMBLY_KEY)
         val assemblySource = when {
-            localAssembly.isNotBlank() -> ApiKeySource.LOCAL_USER
+            anyLocalAssemblyConfigured -> ApiKeySource.LOCAL_USER
             buildAssembly != null -> ApiKeySource.BUILD_CONFIG
             else -> ApiKeySource.NONE
         }
-        val activeAssembly = localAssembly.ifBlank { buildAssembly.orEmpty() }
+        val activeAssembly = activeLocalAssemblyKey.ifBlank { buildAssembly.orEmpty() }
 
         val activeIsGroq = provider == AiProvider.GROQ
         return ApiKeyConfigState(
@@ -263,10 +469,12 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
             hasLocalGroqKey = localGroq.isNotBlank(),
             groqMaskedPreview = maskKey(activeGroq),
             groqSource = groqSource,
-            localAssemblyKey = localAssembly,
-            hasLocalAssemblyKey = localAssembly.isNotBlank(),
+            localAssemblyKey = primaryLocalAssembly,
+            hasLocalAssemblyKey = primaryLocalAssembly.isNotBlank(),
             assemblyMaskedPreview = maskKey(activeAssembly),
             assemblySource = assemblySource,
+            assemblySlots = slotList,
+            activeAssemblySlotIndex = activeAssemblySlot,
         )
     }
 
@@ -290,6 +498,9 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         private const val KEY_GEMINI_API = "gemini_api_key_local"
         private const val KEY_GROQ_API = "groq_api_key_local"
         private const val KEY_ASSEMBLY_API = "assembly_api_key_local"
+        private const val KEY_ASSEMBLY_SLOT_PREFIX = "assembly_api_key_slot"
+        private const val KEY_ASSEMBLY_ACTIVE_SLOT = "assembly_active_slot_index"
+        private const val KEY_ASSEMBLY_LIMITED_SLOTS = "assembly_limited_slots"
         private const val KEY_ACTIVE_PROVIDER = "ai_active_provider"
         private const val KEY_GEMINI_MODEL = "gemini_model_option"
         private const val KEY_GROQ_WHISPER_MODEL = "groq_whisper_model"

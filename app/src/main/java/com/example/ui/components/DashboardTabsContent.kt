@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -72,6 +74,8 @@ import com.example.R
 import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
+import com.example.data.AssemblyKeySlot
+import com.example.data.AssemblyKeySlotStatus
 import com.example.data.GeminiModelOption
 import com.example.data.GroqLlmModel
 import com.example.data.GroqWhisperModel
@@ -81,7 +85,11 @@ import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
+import com.example.model.ElevenLabsModelOption
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
 import com.example.model.ProjectDraft
+import com.example.model.VoiceCloneUiState
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
@@ -515,9 +523,34 @@ fun AccountTab(
     onClearGroqKey: () -> Unit = {},
     onSaveAssemblyKey: (String) -> Unit = {},
     onClearAssemblyKey: () -> Unit = {},
+    onSaveAssemblyKeySlot: (Int, String) -> Unit = { slotIdx, key ->
+        if (slotIdx == 0) onSaveAssemblyKey(key)
+    },
+    onClearAssemblyKeySlot: (Int) -> Unit = { slotIdx ->
+        if (slotIdx == 0) onClearAssemblyKey()
+    },
+    onSelectAssemblySlot: (Int) -> Unit = {},
+    onResetAssemblyLimits: () -> Unit = {},
     onToggleDisclaimer: (Boolean) -> Unit = {},
     onUpdateDisclaimerText: (String) -> Unit = {},
     onResetDisclaimer: () -> Unit = {},
+    neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
+    voiceCloneState: VoiceCloneUiState = VoiceCloneUiState.Idle,
+    onSelectNeuralVoiceEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSaveAzureVoiceCredentials: (String, String) -> Unit = { _, _ -> },
+    onClearAzureVoiceCredentials: () -> Unit = {},
+    onSaveElevenLabsKey: (String) -> Unit = {},
+    onClearElevenLabsKey: () -> Unit = {},
+    onSelectElevenLabsModel: (ElevenLabsModelOption) -> Unit = {},
+    onSelectElevenLabsVoice: (String) -> Unit = {},
+    onPickCloneAudioSample: (String) -> Unit = {},
+    onRemoveClonedVoice: (String) -> Unit = {},
+    onSaveFishCredentials: (String, String) -> Unit = { _, _ -> },
+    onClearFishCredentials: () -> Unit = {},
+    onSaveOpenAiTtsKey: (String) -> Unit = {},
+    onClearOpenAiTtsKey: () -> Unit = {},
+    onUpdateOpenAiActingStyle: (String) -> Unit = {},
+    onToggleNeuralAutoFallback: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val servers = listOf(
@@ -713,6 +746,31 @@ fun AccountTab(
             onClearGroqKey = onClearGroqKey,
             onSaveAssemblyKey = onSaveAssemblyKey,
             onClearAssemblyKey = onClearAssemblyKey,
+            onSaveAssemblyKeySlot = onSaveAssemblyKeySlot,
+            onClearAssemblyKeySlot = onClearAssemblyKeySlot,
+            onSelectAssemblySlot = onSelectAssemblySlot,
+            onResetAssemblyLimits = onResetAssemblyLimits,
+        )
+
+        // Human-Like AI Voice & Instant Voice Clone Studio Keys
+        NeuralVoiceAccountCard(
+            config = neuralVoiceConfig,
+            cloneState = voiceCloneState,
+            onSelectEngine = onSelectNeuralVoiceEngine,
+            onSaveAzureCredentials = onSaveAzureVoiceCredentials,
+            onClearAzureCredentials = onClearAzureVoiceCredentials,
+            onSaveElevenLabsKey = onSaveElevenLabsKey,
+            onClearElevenLabsKey = onClearElevenLabsKey,
+            onSelectElevenLabsModel = onSelectElevenLabsModel,
+            onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+            onPickCloneAudioSample = onPickCloneAudioSample,
+            onRemoveClonedVoice = onRemoveClonedVoice,
+            onSaveFishCredentials = onSaveFishCredentials,
+            onClearFishCredentials = onClearFishCredentials,
+            onSaveOpenAiKey = onSaveOpenAiTtsKey,
+            onClearOpenAiKey = onClearOpenAiTtsKey,
+            onUpdateOpenAiStyle = onUpdateOpenAiActingStyle,
+            onToggleAutoFallback = onToggleNeuralAutoFallback,
         )
 
         // Persistent Auto Disclaimer settings
@@ -772,25 +830,20 @@ private fun MultiProviderApiKeyCard(
     onClearGroqKey: () -> Unit,
     onSaveAssemblyKey: (String) -> Unit,
     onClearAssemblyKey: () -> Unit,
+    onSaveAssemblyKeySlot: (Int, String) -> Unit,
+    onClearAssemblyKeySlot: (Int) -> Unit,
+    onSelectAssemblySlot: (Int) -> Unit,
+    onResetAssemblyLimits: () -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var geminiDraft by remember { mutableStateOf("") }
     var revealGemini by remember { mutableStateOf(false) }
     var groqDraft by remember { mutableStateOf("") }
     var revealGroq by remember { mutableStateOf(false) }
-    var assemblyDraft by remember { mutableStateOf(apiKeyState.localAssemblyKey) }
-    var revealAssembly by remember { mutableStateOf(false) }
     var inlineFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-
-    LaunchedEffect(apiKeyState.localAssemblyKey) {
-        if (apiKeyState.localAssemblyKey.isNotEmpty() || assemblyDraft.isEmpty()) {
-            assemblyDraft = apiKeyState.localAssemblyKey
-        }
-    }
 
     val geminiSavedMsg = stringResource(R.string.ai_key_saved_inline_gemini)
     val groqSavedMsg = stringResource(R.string.ai_key_saved_inline_groq)
-    val assemblySavedMsg = stringResource(R.string.ai_key_saved_inline_assembly)
     val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
     val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
 
@@ -1139,40 +1192,443 @@ private fun MultiProviderApiKeyCard(
                 },
             )
 
-            // Dedicated local-first input card for ASSEMBLY_API_KEY (view, enter, save)
-            ProviderKeyEntryBox(
-                keyName = "Assembly Key (ASSEMBLY_API_KEY)",
-                isActiveProvider = false,
-                isConfigured = apiKeyState.assemblySource != ApiKeySource.NONE,
-                hasLocalKey = apiKeyState.hasLocalAssemblyKey,
-                maskedPreview = apiKeyState.assemblyMaskedPreview,
-                draft = assemblyDraft,
-                revealKey = revealAssembly,
-                placeholder = stringResource(R.string.ai_provider_assembly_hint),
-                inputTestTag = "local_assembly_api_key_input",
-                pasteTestTag = "local_assembly_key_paste_button",
-                saveTestTag = "local_assembly_key_save_button",
-                clearTestTag = "local_assembly_key_clear_button",
-                onDraftChange = { assemblyDraft = it },
-                onToggleReveal = { revealAssembly = !revealAssembly },
-                onPasteClick = {
-                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (clip.isNotEmpty()) {
-                        assemblyDraft = clip
-                    } else {
-                        inlineFeedback = clipboardEmptyMsg to false
-                    }
+            // Dedicated 6-Slot AssemblyAI Pool with Auto-Failover (Primary #1 + 5 Backup Keys)
+            AssemblyMultiKeyPoolSection(
+                apiKeyState = apiKeyState,
+                onSaveSlot = { slotIdx, key ->
+                    if (slotIdx == 0) onSaveAssemblyKey(key) else onSaveAssemblyKeySlot(slotIdx, key)
                 },
-                onSaveClick = {
-                    onSaveAssemblyKey(assemblyDraft)
-                    inlineFeedback = assemblySavedMsg to true
+                onClearSlot = { slotIdx ->
+                    if (slotIdx == 0) onClearAssemblyKey() else onClearAssemblyKeySlot(slotIdx)
                 },
-                onClearClick = {
-                    assemblyDraft = ""
-                    onClearAssemblyKey()
-                    inlineFeedback = keyClearedMsg to false
+                onSelectActiveSlot = onSelectAssemblySlot,
+                onResetLimits = onResetAssemblyLimits,
+                onFeedback = { msg, success -> inlineFeedback = msg to success },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssemblyMultiKeyPoolSection(
+    apiKeyState: ApiKeyConfigState,
+    onSaveSlot: (Int, String) -> Unit,
+    onClearSlot: (Int) -> Unit,
+    onSelectActiveSlot: (Int) -> Unit,
+    onResetLimits: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val clipboardManager = LocalClipboardManager.current
+    val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
+    val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
+    val limitsResetMsg = stringResource(R.string.msg_assembly_limits_reset)
+
+    val slots = apiKeyState.assemblySlots.ifEmpty {
+        List(ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS) { idx ->
+            AssemblyKeySlot(
+                slotIndex = idx,
+                key = if (idx == 0) apiKeyState.localAssemblyKey else "",
+                maskedPreview = if (idx == 0) apiKeyState.assemblyMaskedPreview else "",
+                status = if (idx == 0 && apiKeyState.hasLocalAssemblyKey) {
+                    AssemblyKeySlotStatus.ACTIVE
+                } else {
+                    AssemblyKeySlotStatus.EMPTY
                 },
             )
+        }
+    }
+
+    val readyCount = slots.count { it.key.isNotBlank() && it.status != AssemblyKeySlotStatus.LIMIT_REACHED }
+    val configuredCount = slots.count { it.key.isNotBlank() }
+    val hasLimited = slots.any { it.status == AssemblyKeySlotStatus.LIMIT_REACHED }
+
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (configuredCount > 0) Gold400.copy(alpha = 0.55f) else PurpleBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assembly_multi_key_pool_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.assembly_pool_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
+
+                Surface(
+                    color = if (readyCount > 0) EmeraldTintDark else PurpleCardElevated,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = if (configuredCount > 0) {
+                            "Key #${apiKeyState.activeAssemblySlotIndex + 1} • $readyCount/${slots.size} Ready"
+                        } else {
+                            "0/${slots.size} Set"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (readyCount > 0) EmeraldSuccessDark else Slate400,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("assembly_pool_summary_badge"),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.assembly_pool_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate400,
+            )
+
+            // Quick 6-Slot Status Selector & Limit Reset Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                slots.forEach { slot ->
+                    val (bgColor, borderColor, textColor) = when (slot.status) {
+                        AssemblyKeySlotStatus.ACTIVE -> Triple(GoldTintDark, Gold400, Gold300)
+                        AssemblyKeySlotStatus.READY -> Triple(EmeraldTintDark, EmeraldSuccessDark.copy(alpha = 0.6f), EmeraldSuccessDark)
+                        AssemblyKeySlotStatus.LIMIT_REACHED -> Triple(
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.error,
+                        )
+                        AssemblyKeySlotStatus.EMPTY -> Triple(PurpleCardSurface, PurpleBorder, Slate400)
+                    }
+                    Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = slot.key.isNotBlank()) {
+                                onSelectActiveSlot(slot.slotIndex)
+                            }
+                            .testTag("assembly_slot_pill_${slot.slotIndex + 1}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "#${slot.slotIndex + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = textColor,
+                            )
+                            Text(
+                                text = when (slot.status) {
+                                    AssemblyKeySlotStatus.ACTIVE -> "ACT"
+                                    AssemblyKeySlotStatus.READY -> "RDY"
+                                    AssemblyKeySlotStatus.LIMIT_REACHED -> "LMT"
+                                    AssemblyKeySlotStatus.EMPTY -> "—"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hasLimited) {
+                OutlinedButton(
+                    onClick = {
+                        onResetLimits()
+                        onFeedback(limitsResetMsg, true)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("assembly_reset_limits_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.assembly_pool_reset_limits_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PurpleBorder)
+
+            // All 6 AssemblyAI Key Input Boxes (Key #1 Primary + 5 Backup Key Fields)
+            slots.forEach { slot ->
+                val slotNum = slot.slotIndex + 1
+                var draft by remember(slot.slotIndex) { mutableStateOf(slot.key) }
+                var reveal by remember(slot.slotIndex) { mutableStateOf(false) }
+
+                LaunchedEffect(slot.key) {
+                    if (slot.key.isNotEmpty() || draft.isEmpty()) {
+                        draft = slot.key
+                    }
+                }
+
+                val slotLabel = if (slot.slotIndex == 0) {
+                    stringResource(R.string.assembly_slot_primary_label)
+                } else {
+                    stringResource(R.string.assembly_slot_backup_label, slotNum, slot.slotIndex)
+                }
+                val savedMsg = if (slot.slotIndex == 0) {
+                    stringResource(R.string.ai_key_saved_inline_assembly)
+                } else {
+                    stringResource(R.string.ai_key_saved_inline_assembly_slot, slotNum)
+                }
+                val hintText = if (slot.slotIndex == 0) {
+                    stringResource(R.string.ai_provider_assembly_hint)
+                } else {
+                    stringResource(R.string.ai_provider_assembly_slot_hint, slotNum)
+                }
+
+                val inputTag = if (slot.slotIndex == 0) "local_assembly_api_key_input" else "local_assembly_api_key_input_$slotNum"
+                val pasteTag = if (slot.slotIndex == 0) "local_assembly_key_paste_button" else "local_assembly_key_paste_button_$slotNum"
+                val saveTag = if (slot.slotIndex == 0) "local_assembly_key_save_button" else "local_assembly_key_save_button_$slotNum"
+                val clearTag = if (slot.slotIndex == 0) "local_assembly_key_clear_button" else "local_assembly_key_clear_button_$slotNum"
+
+                AssemblyKeySlotCard(
+                    slot = slot,
+                    slotLabel = slotLabel,
+                    placeholder = hintText,
+                    draft = draft,
+                    revealKey = reveal,
+                    inputTestTag = inputTag,
+                    pasteTestTag = pasteTag,
+                    saveTestTag = saveTag,
+                    clearTestTag = clearTag,
+                    onDraftChange = { draft = it },
+                    onToggleReveal = { reveal = !reveal },
+                    onPasteClick = {
+                        val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                        if (clip.isNotEmpty()) {
+                            draft = clip
+                        } else {
+                            onFeedback(clipboardEmptyMsg, false)
+                        }
+                    },
+                    onSaveClick = {
+                        onSaveSlot(slot.slotIndex, draft)
+                        onFeedback(savedMsg, true)
+                    },
+                    onClearClick = {
+                        draft = ""
+                        onClearSlot(slot.slotIndex)
+                        onFeedback(keyClearedMsg, false)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssemblyKeySlotCard(
+    slot: AssemblyKeySlot,
+    slotLabel: String,
+    placeholder: String,
+    draft: String,
+    revealKey: Boolean,
+    inputTestTag: String,
+    pasteTestTag: String,
+    saveTestTag: String,
+    clearTestTag: String,
+    onDraftChange: (String) -> Unit,
+    onToggleReveal: () -> Unit,
+    onPasteClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onClearClick: () -> Unit,
+) {
+    val (statusLabel, statusColor, cardBorderColor) = when (slot.status) {
+        AssemblyKeySlotStatus.ACTIVE -> Triple(
+            stringResource(R.string.assembly_status_active),
+            Gold300,
+            Gold400.copy(alpha = 0.75f),
+        )
+        AssemblyKeySlotStatus.READY -> Triple(
+            stringResource(R.string.assembly_status_ready),
+            EmeraldSuccessDark,
+            EmeraldSuccessDark.copy(alpha = 0.45f),
+        )
+        AssemblyKeySlotStatus.LIMIT_REACHED -> Triple(
+            stringResource(R.string.assembly_status_limit),
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
+        )
+        AssemblyKeySlotStatus.EMPTY -> Triple(
+            stringResource(R.string.assembly_status_empty),
+            Slate400,
+            PurpleBorder,
+        )
+    }
+
+    Surface(
+        color = PurpleCardSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(if (slot.status == AssemblyKeySlotStatus.ACTIVE) 1.2.dp else 1.dp, cardBorderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("assembly_slot_card_${slot.slotIndex + 1}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = slotLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (slot.key.isNotBlank()) "$statusLabel (${slot.maskedPreview})" else statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor,
+                )
+            }
+
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                singleLine = true,
+                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                placeholder = {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onPasteClick,
+                            modifier = Modifier.testTag(pasteTestTag),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = stringResource(R.string.ai_key_paste_cd),
+                                tint = PurpleAccent300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = onToggleReveal) {
+                            Icon(
+                                imageVector = if (revealKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (revealKey) "Hide $slotLabel" else "Show $slotLabel",
+                                tint = Gold400,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Gold400,
+                    unfocusedBorderColor = PurpleBorder,
+                    focusedTextColor = PureWhite,
+                    unfocusedTextColor = PureWhite,
+                    cursorColor = Gold400,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(inputTestTag),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onSaveClick,
+                    enabled = draft.isNotBlank(),
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold400,
+                        contentColor = Obsidian950,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag(saveTestTag),
+                ) {
+                    Text(
+                        text = stringResource(R.string.local_api_key_save),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                if (slot.key.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onClearClick,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, PurpleBorder),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag(clearTestTag),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.local_api_key_clear),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Slate400,
+                        )
+                    }
+                }
+            }
         }
     }
 }

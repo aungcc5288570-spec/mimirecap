@@ -12,9 +12,12 @@ import com.example.data.ApiKeyConfigState
 import com.example.data.AutoDisclaimerFormatter
 import com.example.data.AutoSocialKitGenerator
 import com.example.data.BgmStore
+import com.example.data.CopyrightShieldEngine
+import com.example.data.CopyrightShieldStore
 import com.example.data.DeviceMediaSaver
 import com.example.data.DisclaimerStore
 import com.example.data.ExternalSrtImporter
+import com.example.data.FastMp4KeyframeCutter
 import com.example.data.FileProjectDraftStore
 import com.example.data.GeminiModelOption
 import com.example.data.GeminiRecapAiRepository
@@ -28,6 +31,9 @@ import com.example.data.InlineScriptSrtEditorEngine
 import com.example.data.LocalApiKeyStore
 import com.example.data.LongFormRecapEngine
 import com.example.data.MiniRecapDatabase
+import com.example.data.NeuralHybridTtsSpeaker
+import com.example.data.NeuralVoiceEngine
+import com.example.data.NeuralVoiceStore
 import com.example.data.PcmWavUtils
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.ProjectDraftRepository
@@ -36,9 +42,14 @@ import com.example.data.RecapTtsController
 import com.example.data.RoomWatchlistRepository
 import com.example.data.SharedPreferencesApiKeyStore
 import com.example.data.SharedPreferencesBgmStore
+import com.example.data.SharedPreferencesCopyrightShieldStore
 import com.example.data.SharedPreferencesDisclaimerStore
 import com.example.data.SharedPreferencesHardsubMaskStore
+import com.example.data.SharedPreferencesNeuralVoiceStore
+import com.example.data.SharedPreferencesSmartFairUseStore
 import com.example.data.SharedPreferencesWatermarkStore
+import com.example.data.SmartFairUseEngine
+import com.example.data.SmartFairUseStore
 import com.example.data.SrtFormatter
 import com.example.data.SyncTimelinePlanner
 import com.example.data.ThumbnailCoverEngine
@@ -50,6 +61,7 @@ import com.example.data.VideoAudioMuxer
 import com.example.data.VideoInspectionResult
 import com.example.data.VideoMetadataReader
 import com.example.data.VideoPartSplitterEngine
+import com.example.data.ViralHookScriptEngine
 import com.example.data.WatchlistNoteEntity
 import com.example.data.WatchlistRepository
 import com.example.data.WatermarkStore
@@ -60,25 +72,36 @@ import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CanvasAspectRatio
+import com.example.model.ClonedVoiceEntry
 import com.example.model.ContentSegment
+import com.example.model.CopyrightShieldConfig
+import com.example.model.CopyrightShieldPreset
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
 import com.example.model.DeviceSaveState
+import com.example.model.ElevenLabsModelOption
 import com.example.model.EpisodeSplitterState
+import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.MuxExportState
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
 import com.example.model.PacingMismatchStrategy
 import com.example.model.ProcessingStage
 import com.example.model.ProjectDraft
 import com.example.model.RecapRequest
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
+import com.example.model.RecapSpeedPreset
 import com.example.model.RecapTimeWindow
 import com.example.model.RecapUiState
+import com.example.model.ScriptNarrativeTone
 import com.example.model.SelectedVideoInfo
+import com.example.model.SmartFairUseConfig
+import com.example.model.SmartFairUseReport
 import com.example.model.SocialKitUiState
 import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
@@ -91,7 +114,11 @@ import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
 import com.example.model.TimelineToolPanel
 import com.example.model.TtsPlaybackState
+import com.example.model.TurboPipelineConfig
 import com.example.model.UrlInspectionState
+import com.example.model.ViralScriptConfig
+import com.example.model.ViralScriptUiState
+import com.example.model.VoiceCloneUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -130,7 +157,22 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val watermarkStore: WatermarkStore = SharedPreferencesWatermarkStore(application),
     private val hardsubMaskStore: HardsubMaskStore = SharedPreferencesHardsubMaskStore(application),
     private val bgmStore: BgmStore = SharedPreferencesBgmStore(application),
+    private val copyrightShieldStore: CopyrightShieldStore = SharedPreferencesCopyrightShieldStore(application),
+    private val neuralVoiceStore: NeuralVoiceStore = SharedPreferencesNeuralVoiceStore(application),
+    private val neuralVoiceEngine: NeuralVoiceEngine = NeuralVoiceEngine(),
+    private val smartFairUseStore: SmartFairUseStore = SharedPreferencesSmartFairUseStore(application),
 ) : AndroidViewModel(application) {
+
+    private val activeTtsSpeaker: TtsSpeaker = if (ttsSpeaker is NeuralHybridTtsSpeaker) {
+        ttsSpeaker
+    } else {
+        NeuralHybridTtsSpeaker(
+            context = application,
+            fallbackTts = ttsSpeaker,
+            voiceStore = neuralVoiceStore,
+            neuralEngine = neuralVoiceEngine,
+        )
+    }
 
     private val geminiRepository: GeminiRecapAiRepository by lazy {
         GeminiRecapAiRepository(
@@ -138,6 +180,22 @@ class MiniRecapViewModel @JvmOverloads constructor(
             apiKeyProvider = { apiKeyStore.getEffectiveGeminiKey().orEmpty() },
             modelProvider = { apiKeyState.value.geminiModel },
             assemblyKeyProvider = { apiKeyStore.getEffectiveAssemblyKey().orEmpty() },
+            assemblyFailoverCandidatesProvider = { apiKeyStore.getOrderedActiveAssemblyKeys() },
+            onAssemblySlotLimitReached = { limitedSlot ->
+                if (limitedSlot >= 0) {
+                    apiKeyStore.markAssemblyKeyLimited(limitedSlot)
+                    val nextReady = apiKeyStore.getOrderedActiveAssemblyKeys().firstOrNull()?.first
+                    if (nextReady != null && nextReady >= 0 && nextReady != limitedSlot) {
+                        _snackbarEvents.tryEmit(
+                            application.getString(
+                                R.string.msg_assembly_key_auto_switched,
+                                limitedSlot + 1,
+                                nextReady + 1,
+                            )
+                        )
+                    }
+                }
+            },
         )
     }
     private val groqRepository: GroqRecapAiRepository by lazy {
@@ -200,7 +258,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _selectedVoice = MutableStateFlow(BurmeseVoiceProfile.THIHA)
     val selectedVoice: StateFlow<BurmeseVoiceProfile> = _selectedVoice.asStateFlow()
 
-    val ttsState: StateFlow<TtsPlaybackState> = ttsSpeaker.state
+    val ttsState: StateFlow<TtsPlaybackState> = activeTtsSpeaker.state
+
+    val neuralVoiceConfig: StateFlow<NeuralVoiceConfig> = neuralVoiceStore.state
+
+    private val _voiceCloneState = MutableStateFlow<VoiceCloneUiState>(VoiceCloneUiState.Idle)
+    val voiceCloneState: StateFlow<VoiceCloneUiState> = _voiceCloneState.asStateFlow()
 
     val apiKeyState: StateFlow<ApiKeyConfigState> = apiKeyStore.state
 
@@ -246,6 +309,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
         )
     )
     val timelineEditorState: StateFlow<TimelineEditorState> = _timelineEditorState.asStateFlow()
@@ -292,6 +356,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _episodeSplitterState = MutableStateFlow(EpisodeSplitterState())
     val episodeSplitterState: StateFlow<EpisodeSplitterState> = _episodeSplitterState.asStateFlow()
 
+    private val _viralScriptConfig = MutableStateFlow(ViralScriptConfig())
+    val viralScriptConfig: StateFlow<ViralScriptConfig> = _viralScriptConfig.asStateFlow()
+
+    private val _turboConfig = MutableStateFlow(TurboPipelineConfig())
+    val turboConfig: StateFlow<TurboPipelineConfig> = _turboConfig.asStateFlow()
+
+    private val _viralScriptState = MutableStateFlow<ViralScriptUiState>(ViralScriptUiState.Idle)
+    val viralScriptState: StateFlow<ViralScriptUiState> = _viralScriptState.asStateFlow()
+
+    private val _isRewritingFullScript = MutableStateFlow(false)
+    val isRewritingFullScript: StateFlow<Boolean> = _isRewritingFullScript.asStateFlow()
+
     val savedDrafts: StateFlow<List<ProjectDraft>> = draftRepository.drafts
 
     private val _importedSrt = MutableStateFlow<ImportedSrtDocument?>(null)
@@ -331,6 +407,38 @@ class MiniRecapViewModel @JvmOverloads constructor(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = null,
+    )
+
+    val smartFairUseConfig: StateFlow<SmartFairUseConfig> = smartFairUseStore.state
+
+    val smartFairUseReport: StateFlow<SmartFairUseReport> = combine(
+        smartFairUseStore.state,
+        _uiState,
+        disclaimerStore.state,
+        _syncConfig,
+        _timelineEditorState,
+    ) { fairCfg, ui, disc, sync, timeline ->
+        val recap = (ui as? RecapUiState.Success)?.result
+        SmartFairUseEngine.evaluateReport(
+            config = fairCfg,
+            recapResult = recap,
+            disclaimerConfig = disc,
+            syncConfig = sync,
+            shieldConfig = timeline.copyrightShield,
+            timelineClips = timeline.clips,
+            watermarkEnabled = timeline.watermarkConfig.enabled,
+            hardsubMaskEnabled = timeline.hardsubMask.enabled,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = SmartFairUseEngine.evaluateReport(
+            config = smartFairUseStore.state.value,
+            recapResult = null,
+            disclaimerConfig = disclaimerStore.state.value,
+            syncConfig = _syncConfig.value,
+            shieldConfig = copyrightShieldStore.state.value,
+        ),
     )
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -484,7 +592,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val doc = _importedSrt.value ?: return
         if (_uiState.value is RecapUiState.Processing) return
         val app = getApplication<Application>()
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         _measuredCueDurations.value = emptyMap()
@@ -520,6 +628,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             existingCues = finalResult.srtCues,
         )
         generateSocialKit()
+        analyzeViralHooksAndScript()
         scheduleDraftAutoSave(immediate = true)
         _snackbarEvents.tryEmit(app.getString(R.string.msg_srt_loaded_studio, doc.cues.size))
     }
@@ -554,7 +663,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun resumeProjectDraft(draft: ProjectDraft) {
         if (_uiState.value is RecapUiState.Processing) return
         val app = getApplication<Application>()
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         lastTriggeredCueIndex = null
@@ -608,6 +717,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
 
         _socialKitState.value = draft.socialKit?.let { SocialKitUiState.Ready(it) } ?: SocialKitUiState.Idle
+        if (restoredResult != null) {
+            analyzeViralHooksAndScript()
+        } else {
+            _viralScriptState.value = ViralScriptUiState.Idle
+        }
 
         val uriStr = draft.videoUriString
         if (!uriStr.isNullOrBlank()) {
@@ -730,18 +844,51 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun saveLocalAssemblyKey(rawKey: String) {
-        apiKeyStore.saveLocalAssemblyKey(rawKey)
-        val app = getApplication<Application>()
-        if (rawKey.isNotBlank()) {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_assembly_key_saved))
-        } else {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_assembly_key_cleared))
-        }
+        saveLocalAssemblyKeyAtSlot(0, rawKey)
     }
 
     fun clearLocalAssemblyKey() {
-        apiKeyStore.clearLocalAssemblyKey()
-        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_assembly_key_cleared))
+        clearLocalAssemblyKeyAtSlot(0)
+    }
+
+    fun saveLocalAssemblyKeyAtSlot(slotIndex: Int, rawKey: String) {
+        apiKeyStore.saveAssemblyKeyAtSlot(slotIndex, rawKey)
+        val app = getApplication<Application>()
+        if (rawKey.isNotBlank()) {
+            val msg = if (slotIndex == 0) {
+                app.getString(R.string.msg_assembly_key_saved)
+            } else {
+                app.getString(R.string.msg_assembly_key_slot_saved, slotIndex + 1)
+            }
+            _snackbarEvents.tryEmit(msg)
+        } else {
+            val msg = if (slotIndex == 0) {
+                app.getString(R.string.msg_assembly_key_cleared)
+            } else {
+                app.getString(R.string.msg_assembly_key_slot_cleared, slotIndex + 1)
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun clearLocalAssemblyKeyAtSlot(slotIndex: Int) {
+        apiKeyStore.clearAssemblyKeyAtSlot(slotIndex)
+        val app = getApplication<Application>()
+        val msg = if (slotIndex == 0) {
+            app.getString(R.string.msg_assembly_key_cleared)
+        } else {
+            app.getString(R.string.msg_assembly_key_slot_cleared, slotIndex + 1)
+        }
+        _snackbarEvents.tryEmit(msg)
+    }
+
+    fun selectActiveAssemblySlot(slotIndex: Int) {
+        apiKeyStore.selectActiveAssemblySlot(slotIndex)
+    }
+
+    fun resetAssemblyKeyLimits() {
+        apiKeyStore.resetAssemblyKeyLimits()
+        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_assembly_limits_reset))
     }
 
     fun selectAiProvider(provider: AiProvider) {
@@ -784,6 +931,71 @@ class MiniRecapViewModel @JvmOverloads constructor(
             _uiState.value = RecapUiState.Success(finalResult)
             _timelineEditorState.update { it.copy(subtitleCues = finalResult.srtCues) }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Smart Fair Use Guard & Auto-Optimizer
+    // -------------------------------------------------------------------------
+
+    fun selectFairUsePlatform(platform: FairUsePlatformTarget) {
+        smartFairUseStore.update { it.copy(platform = platform) }
+    }
+
+    fun updateFairUseWorkTitle(title: String) {
+        smartFairUseStore.update { it.copy(originalWorkTitle = title) }
+    }
+
+    fun updateFairUseCreator(creator: String) {
+        smartFairUseStore.update { it.copy(originalCreatorOrStudio = creator) }
+    }
+
+    fun applySmartDisclaimerToVideo(text: String) {
+        disclaimerStore.setEnabled(true)
+        disclaimerStore.updateText(text)
+        syncDisclaimerAcrossStates()
+        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_fairuse_applied))
+    }
+
+    fun applyOneTapSmartFairUseFix() {
+        val app = getApplication<Application>()
+        val cfg = smartFairUseStore.state.value
+        val recap = _rawSuccessResult ?: (_uiState.value as? RecapUiState.Success)?.result
+        val timeline = _timelineEditorState.value
+        val plan = SmartFairUseEngine.buildAutoFixPlan(
+            config = cfg,
+            currentShield = copyrightShieldStore.state.value,
+            currentSyncConfig = _syncConfig.value,
+            currentClips = timeline.clips,
+            recapResult = recap,
+        )
+
+        disclaimerStore.setEnabled(plan.disclaimerConfig.enabled)
+        disclaimerStore.updateText(plan.disclaimerConfig.text)
+        copyrightShieldStore.update { plan.shieldConfig }
+        _syncConfig.value = plan.syncConfig
+        _timelineEditorState.update { state ->
+            state.copy(
+                clips = plan.slicedClips,
+                selectedClipId = plan.slicedClips.firstOrNull()?.id ?: state.selectedClipId,
+                copyrightShield = plan.shieldConfig,
+                disclaimerConfig = plan.disclaimerConfig,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        syncDisclaimerAcrossStates()
+
+        val updatedReport = SmartFairUseEngine.evaluateReport(
+            config = cfg,
+            recapResult = recap,
+            disclaimerConfig = plan.disclaimerConfig,
+            syncConfig = plan.syncConfig,
+            shieldConfig = plan.shieldConfig,
+            timelineClips = plan.slicedClips,
+            watermarkEnabled = timeline.watermarkConfig.enabled,
+            hardsubMaskEnabled = timeline.hardsubMask.enabled,
+        )
+        _snackbarEvents.tryEmit(app.getString(R.string.msg_fairuse_optimized, updatedReport.overallScore))
     }
 
     // -------------------------------------------------------------------------
@@ -860,7 +1072,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _muxExportState.value = MuxExportState.Idle
         _audioOutputState.value = AudioOutputUiState.Idle
         _isTimelinePlaying.value = false
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         syncDisclaimerAcrossStates()
         val finalResult = (_uiState.value as? RecapUiState.Success)?.result
         if (finalResult != null) {
@@ -932,7 +1144,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _audioOutputState.value = AudioOutputUiState.Idle
         _isTimelinePlaying.value = false
         if (stopActiveTts) {
-            ttsSpeaker.stop()
+            activeTtsSpeaker.stop()
         }
         syncDisclaimerAcrossStates()
         val finalResult = (_uiState.value as? RecapUiState.Success)?.result
@@ -950,7 +1162,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun onVideoPicked(uri: Uri) {
         if (_uiState.value is RecapUiState.Processing) return
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         _muxExportState.value = MuxExportState.Idle
@@ -963,6 +1175,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _hasScriptEdits.value = false
         _rewritingCueIndex.value = null
         _socialKitState.value = SocialKitUiState.Idle
+        _viralScriptState.value = ViralScriptUiState.Idle
         viewModelScope.launch {
             _isInspectingVideo.value = true
             try {
@@ -1002,7 +1215,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun clearSelectedVideo() {
         if (_uiState.value is RecapUiState.Processing) return
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         _selectedVideo.value = null
@@ -1019,7 +1232,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (selectedWindowsOverride.isEmpty()) {
             pendingSplitterClips = emptyList()
         }
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false
         _playheadMs.value = 0L
         lastTriggeredCueIndex = null
@@ -1032,12 +1245,15 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _initialRawSuccessResult = null
         _editableCues.value = emptyList()
         _socialKitState.value = SocialKitUiState.Idle
+        _viralScriptState.value = ViralScriptUiState.Idle
 
         val app = getApplication<Application>()
         val currentTool = _activeTool.value ?: DashboardTool.RECAP
 
         val lang = _targetLanguage.value
         val chunkMinutes = _chunkWindowMinutes.value
+        val viralConfig = _viralScriptConfig.value
+        val turboCfg = _turboConfig.value
 
         val request: RecapRequest = when (_inputMode.value) {
             InputMode.FILE -> {
@@ -1052,6 +1268,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     targetLanguage = lang,
                     chunkWindowMinutes = chunkMinutes,
                     selectedWindows = selectedWindowsOverride,
+                    viralScriptConfig = viralConfig,
+                    turboConfig = turboCfg,
                 )
             }
             InputMode.URL -> {
@@ -1074,6 +1292,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     chunkWindowMinutes = chunkMinutes,
                     extractedMetadata = cachedMeta,
                     selectedWindows = selectedWindowsOverride,
+                    viralScriptConfig = viralConfig,
+                    turboConfig = turboCfg,
                 )
             }
             InputMode.TEXT -> {
@@ -1088,6 +1308,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     targetLanguage = lang,
                     chunkWindowMinutes = chunkMinutes,
                     selectedWindows = selectedWindowsOverride,
+                    viralScriptConfig = viralConfig,
+                    turboConfig = turboCfg,
                 )
             }
         }
@@ -1136,6 +1358,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     existingCues = finalResult.srtCues,
                 )
                 generateSocialKit()
+                analyzeViralHooksAndScript()
                 scheduleDraftAutoSave(immediate = true)
             } catch (e: CancellationException) {
                 throw e
@@ -1170,13 +1393,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun selectVoice(profile: BurmeseVoiceProfile) {
         if (_selectedVoice.value == profile) return
         _selectedVoice.value = profile
+        neuralVoiceStore.syncFromProfile(profile)
         _syncConfig.update { it.copy(voiceProfile = profile) }
         _syncedVoiceWavPath.value = null
         _muxExportState.value = MuxExportState.Idle
         if (ttsState.value.isSpeaking) {
             val paragraphs = resolvePlayableParagraphs()
             if (paragraphs.isNotEmpty()) {
-                ttsSpeaker.speakParagraphsTuned(
+                activeTtsSpeaker.speakParagraphsTuned(
                     paragraphs = paragraphs,
                     profile = profile,
                     speechRateMultiplier = _ttsSpeechRate.value,
@@ -1186,14 +1410,159 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun selectNeuralVoiceEngine(engine: NeuralVoiceEngineType) {
+        activeTtsSpeaker.stop()
+        neuralVoiceStore.selectEngine(engine)
+        _syncedVoiceWavPath.value = null
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun saveAzureVoiceCredentials(apiKey: String, region: String) {
+        neuralVoiceStore.saveAzureCredentials(apiKey, region)
+        if (apiKey.isNotBlank()) {
+            neuralVoiceStore.selectEngine(NeuralVoiceEngineType.AZURE_NEURAL_MM)
+        }
+    }
+
+    fun clearAzureVoiceCredentials() {
+        neuralVoiceStore.clearAzureCredentials()
+    }
+
+    fun selectAzureNeuralVoice(voiceName: String) {
+        neuralVoiceStore.selectAzureVoice(voiceName)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun saveElevenLabsApiKey(apiKey: String) {
+        neuralVoiceStore.saveElevenLabsKey(apiKey)
+        if (apiKey.isNotBlank()) {
+            neuralVoiceStore.selectEngine(NeuralVoiceEngineType.ELEVENLABS)
+        }
+    }
+
+    fun clearElevenLabsApiKey() {
+        neuralVoiceStore.clearElevenLabsKey()
+    }
+
+    fun selectElevenLabsModel(model: ElevenLabsModelOption) {
+        neuralVoiceStore.selectElevenLabsModel(model)
+    }
+
+    fun selectElevenLabsVoice(voiceId: String) {
+        neuralVoiceStore.selectElevenLabsVoice(voiceId)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun saveFishAudioCredentials(apiKey: String, referenceId: String) {
+        neuralVoiceStore.saveFishAudioCredentials(apiKey, referenceId)
+        if (apiKey.isNotBlank()) {
+            neuralVoiceStore.selectEngine(NeuralVoiceEngineType.FISH_AUDIO)
+        }
+    }
+
+    fun clearFishAudioCredentials() {
+        neuralVoiceStore.clearFishAudioCredentials()
+    }
+
+    fun selectFishReferenceId(referenceId: String) {
+        neuralVoiceStore.selectFishReferenceId(referenceId)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun saveOpenAiTtsKey(apiKey: String) {
+        neuralVoiceStore.saveOpenAiKey(apiKey)
+        if (apiKey.isNotBlank()) {
+            neuralVoiceStore.selectEngine(NeuralVoiceEngineType.OPENAI_TTS)
+        }
+    }
+
+    fun clearOpenAiTtsKey() {
+        neuralVoiceStore.clearOpenAiKey()
+    }
+
+    fun selectOpenAiTtsVoice(voice: String) {
+        neuralVoiceStore.selectOpenAiVoice(voice)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun updateOpenAiActingStyle(style: String) {
+        neuralVoiceStore.updateOpenAiActingStyle(style)
+    }
+
+    fun toggleNeuralAutoFallback(enabled: Boolean) {
+        neuralVoiceStore.setAutoFallbackToDevice(enabled)
+    }
+
+    fun removeClonedVoice(voiceId: String) {
+        neuralVoiceStore.removeClonedVoice(voiceId)
+    }
+
+    fun cloneVoiceFromAudioUri(uri: Uri, voiceName: String) {
+        if (_voiceCloneState.value is VoiceCloneUiState.Cloning) return
+        val app = getApplication<Application>()
+        val apiKey = neuralVoiceStore.state.value.elevenLabsKey.trim()
+        if (apiKey.isEmpty()) {
+            val msg = app.getString(R.string.nv_err_clone_need_key)
+            _voiceCloneState.value = VoiceCloneUiState.Error(msg)
+            _snackbarEvents.tryEmit(msg)
+            return
+        }
+
+        viewModelScope.launch {
+            _voiceCloneState.value = VoiceCloneUiState.Cloning(app.getString(R.string.nv_clone_in_progress))
+            runCatching {
+                val (bytes, mimeType, fileName) = withContext(Dispatchers.IO) {
+                    val mime = app.contentResolver.getType(uri).orEmpty().ifBlank { "audio/mpeg" }
+                    val maxBytes = 12 * 1024 * 1024
+                    val loaded = app.contentResolver.openInputStream(uri)?.use { stream ->
+                        val buffer = ByteArray(16_384)
+                        val out = ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                error(app.getString(R.string.nv_err_clone_file_too_large))
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray()
+                    } ?: error("Cannot read selected audio file")
+                    val ext = if (mime.contains("wav")) "wav" else "mp3"
+                    Triple(loaded, mime, "sample.$ext")
+                }
+
+                withContext(Dispatchers.IO) {
+                    neuralVoiceEngine.cloneVoiceWithElevenLabsBlocking(
+                        apiKey = apiKey,
+                        voiceName = voiceName,
+                        audioBytes = bytes,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                    )
+                }
+            }.onSuccess { clonedEntry: ClonedVoiceEntry ->
+                neuralVoiceStore.addClonedVoice(clonedEntry, setActive = true)
+                _voiceCloneState.value = VoiceCloneUiState.Success(clonedEntry)
+                _snackbarEvents.tryEmit(app.getString(R.string.nv_msg_clone_success, clonedEntry.name))
+            }.onFailure { e ->
+                Log.e(TAG, "ElevenLabs voice clone failed", e)
+                val msg = e.message ?: "Voice clone failed"
+                _voiceCloneState.value = VoiceCloneUiState.Error(msg)
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
     fun toggleListen() {
         if (ttsState.value.isSpeaking) {
-            ttsSpeaker.stop()
+            activeTtsSpeaker.stop()
             return
         }
         val paragraphs = resolvePlayableParagraphs()
         if (paragraphs.isEmpty()) return
-        ttsSpeaker.speakParagraphsTuned(
+        activeTtsSpeaker.speakParagraphsTuned(
             paragraphs = paragraphs,
             profile = _selectedVoice.value,
             speechRateMultiplier = _ttsSpeechRate.value,
@@ -1215,7 +1584,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             .filter { it.isNotEmpty() }
             .ifEmpty { listOfNotNull(rawText.trim().takeIf { it.isNotEmpty() }) }
         if (paragraphs.isEmpty()) return
-        ttsSpeaker.speakParagraphsTuned(
+        activeTtsSpeaker.speakParagraphsTuned(
             paragraphs = paragraphs,
             profile = _selectedVoice.value,
             speechRateMultiplier = _ttsSpeechRate.value,
@@ -1331,7 +1700,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     val segFile = File(outDir, "tts_seg_${idx}.wav")
                     try {
                         val synthesized = withContext(Dispatchers.IO) {
-                            ttsSpeaker.synthesizeCueToWavTuned(
+                            activeTtsSpeaker.synthesizeCueToWavTuned(
                                 text = line,
                                 utteranceId = "synth_audio_out_$idx",
                                 outFile = segFile,
@@ -1379,7 +1748,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 AudioOutputUiState.Ready(
                     wavFilePath = outWav.absolutePath,
                     durationMs = durationMs,
-                    voiceName = profile.shortBurmeseName,
+                    voiceName = neuralVoiceStore.state.value.activeVoiceLabel(profile),
                     sampleRate = sampleRate,
                     segmentCount = chunks.size,
                 )
@@ -1566,6 +1935,189 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Viral Recap Scriptwriter & Hook Reasoning AI
+    // -------------------------------------------------------------------------
+
+    fun selectViralNarrativeTone(tone: ScriptNarrativeTone) {
+        _viralScriptConfig.update { it.copy(narrativeTone = tone) }
+    }
+
+    fun toggleViralHookBoost(enabled: Boolean) {
+        _viralScriptConfig.update { it.copy(enableOpeningHookBoost = enabled) }
+    }
+
+    fun toggleViralOutroBoost(enabled: Boolean) {
+        _viralScriptConfig.update { it.copy(includeCliffhangerOutro = enabled) }
+    }
+
+    fun updateCharacterBibleNotes(notes: String) {
+        _viralScriptConfig.update { it.copy(characterBibleNotes = notes) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Ultra-Fast Video Recap Speed Pipeline Config
+    // -------------------------------------------------------------------------
+
+    fun selectSpeedPreset(preset: RecapSpeedPreset) {
+        _turboConfig.update { it.copy(speedPreset = preset) }
+    }
+
+    fun toggleVadSilenceSkip(enabled: Boolean) {
+        _turboConfig.update { it.copy(enableVadSilenceSkip = enabled) }
+    }
+
+    fun toggleFastKeyframeCut(enabled: Boolean) {
+        _turboConfig.update { it.copy(enableFastKeyframeCut = enabled) }
+        _episodeSplitterState.update { it.copy(enableFastKeyframeCut = enabled) }
+    }
+
+    fun toggleParallelNeuralTts(enabled: Boolean) {
+        _turboConfig.update { it.copy(enableParallelNeuralTts = enabled) }
+    }
+
+    fun analyzeViralHooksAndScript() {
+        if (_viralScriptState.value is ViralScriptUiState.Analyzing) return
+        val base = _rawSuccessResult ?: (_uiState.value as? RecapUiState.Success)?.result ?: return
+        val config = _viralScriptConfig.value
+
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val selectedProvider = apiKeyState.value.selectedProvider
+        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
+            (geminiKey.isEmpty() && groqKey.isNotEmpty())
+        val useGemini = !useGroq && geminiKey.isNotEmpty()
+
+        val offlineAnalysis = ViralHookScriptEngine.buildOfflineHookAnalysis(
+            sourceTitle = base.sourceTitle,
+            paragraphs = base.paragraphs,
+            config = config,
+            targetLanguage = base.targetLanguage,
+        )
+
+        if (!useGroq && !useGemini) {
+            _viralScriptState.value = ViralScriptUiState.Ready(offlineAnalysis)
+            return
+        }
+
+        val prompt = ViralHookScriptEngine.buildHookReasoningPrompt(
+            sourceTitle = base.sourceTitle,
+            scriptText = base.fullScript,
+            config = config,
+            targetLanguage = base.targetLanguage,
+        )
+
+        viewModelScope.launch {
+            _viralScriptState.value = ViralScriptUiState.Analyzing(config.narrativeTone.shortLabel)
+            runCatching {
+                val rawResponse = if (useGroq) {
+                    withContext(Dispatchers.IO) {
+                        groqRepository.completeWithGroqLlm(
+                            prompt = prompt,
+                            apiKey = groqKey,
+                            model = apiKeyState.value.groqLlmModel,
+                            targetLang = base.targetLanguage,
+                        )
+                    }
+                } else {
+                    geminiRepository.generateRawText(prompt)
+                }
+                ViralHookScriptEngine.parseHookAnalysisResponse(
+                    rawResponse = rawResponse,
+                    sourceTitle = base.sourceTitle,
+                    paragraphs = base.paragraphs,
+                    config = config,
+                    targetLanguage = base.targetLanguage,
+                )
+            }.onSuccess { analysis ->
+                _viralScriptState.value = ViralScriptUiState.Ready(analysis)
+            }.onFailure { e ->
+                Log.w(TAG, "AI Hook Reasoning fallback to local analysis", e)
+                _viralScriptState.value = ViralScriptUiState.Ready(offlineAnalysis)
+            }
+        }
+    }
+
+    fun applyOpeningHookToScript(hookText: String) {
+        val base = _rawSuccessResult ?: return
+        val updated = ViralHookScriptEngine.prependOrApplyOpeningHook(base, hookText)
+        applyInlineResultEdit(updated, stopActiveTts = true)
+        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_hook_applied))
+    }
+
+    fun appendCliffhangerOutroToScript(outroText: String) {
+        val base = _rawSuccessResult ?: return
+        val updated = ViralHookScriptEngine.appendCliffhangerOutro(base, outroText)
+        applyInlineResultEdit(updated, stopActiveTts = true)
+        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_outro_applied))
+    }
+
+    fun rewriteFullScriptWithTone() {
+        if (_isRewritingFullScript.value) return
+        val base = _rawSuccessResult ?: return
+        val app = getApplication<Application>()
+        val config = _viralScriptConfig.value
+
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val selectedProvider = apiKeyState.value.selectedProvider
+        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
+            (geminiKey.isEmpty() && groqKey.isNotEmpty())
+        val useGemini = !useGroq && geminiKey.isNotEmpty()
+
+        if (!useGroq && !useGemini) {
+            _snackbarEvents.tryEmit(app.getString(R.string.err_viral_rewrite_key_needed))
+            return
+        }
+
+        val prompt = ViralHookScriptEngine.buildFullScriptRewritePrompt(
+            sourceTitle = base.sourceTitle,
+            scriptText = base.fullScript,
+            config = config,
+            targetLanguage = base.targetLanguage,
+        )
+
+        viewModelScope.launch {
+            _isRewritingFullScript.value = true
+            runCatching {
+                val raw = if (useGroq) {
+                    withContext(Dispatchers.IO) {
+                        groqRepository.completeWithGroqLlm(
+                            prompt = prompt,
+                            apiKey = groqKey,
+                            model = apiKeyState.value.groqLlmModel,
+                            targetLang = base.targetLanguage,
+                        )
+                    }
+                } else {
+                    geminiRepository.generateRawText(prompt)
+                }
+                val doubleSplit = raw.split(Regex("""\n\s*\n+"""))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val paragraphs = if (doubleSplit.size >= 2) {
+                    doubleSplit
+                } else {
+                    raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                }
+                require(paragraphs.isNotEmpty()) { "Empty rewrite response" }
+                paragraphs
+            }.onSuccess { paragraphs ->
+                val updated = ViralHookScriptEngine.applyRewrittenParagraphs(base, paragraphs)
+                applyInlineResultEdit(updated, stopActiveTts = true)
+                _isRewritingFullScript.value = false
+                analyzeViralHooksAndScript()
+                _snackbarEvents.tryEmit(
+                    app.getString(R.string.msg_script_rewritten, config.narrativeTone.shortLabel)
+                )
+            }.onFailure { e ->
+                Log.e(TAG, "Full script tone rewrite failed", e)
+                _isRewritingFullScript.value = false
+                _snackbarEvents.tryEmit(e.message ?: app.getString(R.string.err_processing_failed))
+            }
+        }
+    }
+
     fun updatePacingStrategy(strategy: PacingMismatchStrategy) {
         _syncConfig.update { it.copy(pacingStrategy = strategy) }
         _muxExportState.value = MuxExportState.Idle
@@ -1604,7 +2156,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _isTimelinePlaying.value = playing
         if (!playing) {
             lastTriggeredCueIndex = null
-            ttsSpeaker.stop()
+            activeTtsSpeaker.stop()
         }
     }
 
@@ -1626,7 +2178,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (seg != null && seg.cueIndex != lastTriggeredCueIndex) {
             lastTriggeredCueIndex = seg.cueIndex
             val effectiveRate = _syncConfig.value.voiceProfile.defaultSpeechRate * seg.appliedPlaybackRate
-            ttsSpeaker.speakCueAligned(
+            activeTtsSpeaker.speakCueAligned(
                 text = seg.text,
                 utteranceId = "timeline_cue_${seg.cueIndex}",
                 profile = _syncConfig.value.voiceProfile,
@@ -1642,13 +2194,17 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (_muxExportState.value is MuxExportState.Preparing || _muxExportState.value is MuxExportState.Muxing) return
         val app = getApplication<Application>()
 
+        val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
+            neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
+
         viewModelScope.launch {
             _muxExportState.value = MuxExportState.Preparing("Synthesizing voice-over segments…", 0.1f)
             runCatching {
                 videoAudioMuxer.prepareVoiceTimeline(
                     result = result,
                     config = _syncConfig.value,
-                    ttsSpeaker = ttsSpeaker,
+                    ttsSpeaker = activeTtsSpeaker,
+                    allowParallelSynthesis = useParallelTts,
                     onProgress = { label, p ->
                         _muxExportState.value = MuxExportState.Preparing(label, p)
                     },
@@ -1679,6 +2235,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
             return
         }
         if (_muxExportState.value is MuxExportState.Preparing || _muxExportState.value is MuxExportState.Muxing) return
+        val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
+            neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
 
         viewModelScope.launch {
             _muxSaveState.value = DeviceSaveState.Idle
@@ -1688,7 +2246,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     sourceVideoUri = sourceVideo.uri,
                     result = result,
                     config = _syncConfig.value,
-                    ttsSpeaker = ttsSpeaker,
+                    ttsSpeaker = activeTtsSpeaker,
+                    allowParallelSynthesis = useParallelTts,
                     onProgress = { label, p ->
                         _muxExportState.value = MuxExportState.Muxing(label, p)
                     },
@@ -1897,7 +2456,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
 
         _isTimelinePlaying.value = false
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         _timelineEditorState.value = existing.copy(
             isOpen = true,
             sourceTitle = sourceTitle,
@@ -1914,6 +2473,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
             saveState = DeviceSaveState.Idle,
         )
     }
@@ -2220,6 +2780,69 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateCopyrightShield(transform: (CopyrightShieldConfig) -> CopyrightShieldConfig) {
+        copyrightShieldStore.update(transform)
+        val updated = copyrightShieldStore.state.value
+        _timelineEditorState.update {
+            it.copy(
+                copyrightShield = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun applyCopyrightShieldPreset(preset: CopyrightShieldPreset) {
+        copyrightShieldStore.applyPreset(preset)
+        val updated = copyrightShieldStore.state.value
+        _timelineEditorState.update {
+            it.copy(
+                copyrightShield = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun sliceTimelineClipsWithShield() {
+        val shield = copyrightShieldStore.state.value.let { current ->
+            if (current.enabled) current else current.copy(enabled = true)
+        }
+        copyrightShieldStore.update { shield }
+        val app = getApplication<Application>()
+        _timelineEditorState.update { state ->
+            val sliced = CopyrightShieldEngine.sliceClipsForCopyrightBypass(
+                clips = state.clips,
+                intervalSec = shield.sliceIntervalSec,
+                baseSpeed = shield.bypassSpeedMultiplier,
+                alternateJitter = shield.alternateSpeedJitter,
+            )
+            state.copy(
+                clips = sliced,
+                selectedClipId = sliced.firstOrNull()?.id,
+                playheadMs = 0L,
+                isPlaying = false,
+                copyrightShield = shield.copy(autoSliceEnabled = true),
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        val count = _timelineEditorState.value.clips.size
+        _snackbarEvents.tryEmit(app.getString(R.string.msg_shield_sliced, count))
+    }
+
+    fun resetCopyrightShield() {
+        copyrightShieldStore.resetDefault()
+        val updated = copyrightShieldStore.state.value
+        _timelineEditorState.update {
+            it.copy(
+                copyrightShield = updated,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
     fun exportTimelineVideo() {
         val current = _timelineEditorState.value
         val app = getApplication<Application>()
@@ -2243,6 +2866,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     watermarkConfig = watermarkStore.state.value,
                     hardsubMask = hardsubMaskStore.state.value,
                     bgmConfig = bgmStore.state.value,
+                    copyrightShield = copyrightShieldStore.state.value,
                 )
             }
             runCatching {
@@ -3087,7 +3711,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
         )
+
+        val canAttemptFastCut = state.enableFastKeyframeCut &&
+            _turboConfig.value.enableFastKeyframeCut &&
+            FastMp4KeyframeCutter.shouldUseFastCopyCut(cutState)
 
         viewModelScope.launch {
             _episodeSplitterState.update {
@@ -3095,11 +3724,30 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     isExportingCutParts = true,
                     cutExportProgress = 0.05f,
                     exportedCutFilePath = null,
+                    usedFastKeyframeCut = false,
                     saveState = DeviceSaveState.Idle,
                     errorMessage = null,
                 )
             }
+            var usedFastCut = false
             runCatching {
+                if (canAttemptFastCut) {
+                    val fastResult = runCatching {
+                        FastMp4KeyframeCutter.fastCutPartsToMp4(
+                            context = app,
+                            sourceUri = uri,
+                            clips = clips,
+                            onProgress = { p ->
+                                _episodeSplitterState.update { it.copy(cutExportProgress = p) }
+                            },
+                        )
+                    }
+                    if (fastResult.isSuccess) {
+                        usedFastCut = true
+                        return@runCatching fastResult.getOrThrow()
+                    }
+                    Log.w(TAG, "Fast keyframe cut fallback to Media3 exporter", fastResult.exceptionOrNull())
+                }
                 timelineVideoExporter.exportTimelineVideo(cutState) { p ->
                     _episodeSplitterState.update { it.copy(cutExportProgress = p) }
                 }
@@ -3109,14 +3757,22 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         isExportingCutParts = false,
                         cutExportProgress = 1f,
                         exportedCutFilePath = outFile.absolutePath,
+                        usedFastKeyframeCut = usedFastCut,
                     )
                 }
-                _snackbarEvents.tryEmit(app.getString(R.string.msg_splitter_mp4_ready))
+                _snackbarEvents.tryEmit(
+                    if (usedFastCut) {
+                        app.getString(R.string.msg_splitter_fastcut_ready)
+                    } else {
+                        app.getString(R.string.msg_splitter_mp4_ready)
+                    }
+                )
             }.onFailure { e ->
                 Log.e(TAG, "Part splitter MP4 export failed", e)
                 _episodeSplitterState.update {
                     it.copy(
                         isExportingCutParts = false,
+                        usedFastKeyframeCut = false,
                         errorMessage = e.message ?: app.getString(R.string.err_processing_failed),
                     )
                 }
@@ -3210,7 +3866,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun resetAll() {
         if (_uiState.value is RecapUiState.Processing) return
-        ttsSpeaker.stop()
+        activeTtsSpeaker.stop()
         thumbnailFrameJob?.cancel()
         splitterThumbJob?.cancel()
         pendingSplitterClips = emptyList()
@@ -3231,6 +3887,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _audioOutputState.value = AudioOutputUiState.Idle
         _geminiTextState.value = GeminiTextUiState.Idle
         _socialKitState.value = SocialKitUiState.Idle
+        _viralScriptState.value = ViralScriptUiState.Idle
+        _isRewritingFullScript.value = false
         _importedSrt.value = null
         currentDraftId = java.util.UUID.randomUUID().toString()
         _rawSuccessResult = null
@@ -3245,13 +3903,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
         )
         _uiState.value = RecapUiState.Idle
     }
 
     override fun onCleared() {
         super.onCleared()
-        ttsSpeaker.shutdown()
+        activeTtsSpeaker.shutdown()
     }
 
     private fun isValidHttpUrl(url: String): Boolean {

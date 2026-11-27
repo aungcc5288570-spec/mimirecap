@@ -1,0 +1,357 @@
+package com.example.data
+
+import android.content.Context
+import android.media.MediaPlayer
+import android.util.Log
+import com.example.R
+import com.example.model.BurmeseVoiceProfile
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
+import com.example.model.TtsPlaybackState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.coroutines.resume
+
+private const val HYBRID_TTS_TAG = "NeuralHybridTts"
+
+/**
+ * Decorator around [TtsSpeaker] that upgrades live speech playback, WAV generation,
+ * and Video-Audio Sync muxing to Neural AI Human Voices (Azure Burmese Neural, ElevenLabs + Cloned,
+ * Fish Audio, OpenAI gpt-4o-mini-tts) while gracefully falling back to Android device TTS when offline.
+ */
+class NeuralHybridTtsSpeaker(
+    context: Context,
+    private val fallbackTts: TtsSpeaker,
+    private val voiceStore: NeuralVoiceStore,
+    private val neuralEngine: NeuralVoiceEngine = NeuralVoiceEngine(),
+) : TtsSpeaker {
+
+    private val appContext = context.applicationContext
+    private val cacheDir = File(appContext.cacheDir, "neural_voice_cache").apply { mkdirs() }
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _cloudState = MutableStateFlow(TtsPlaybackState(isReady = true, hasBurmeseVoice = true))
+    private var cloudJob: Job? = null
+    private var activeMediaPlayer: MediaPlayer? = null
+
+    override val state: StateFlow<TtsPlaybackState> = combine(
+        fallbackTts.state,
+        _cloudState,
+        voiceStore.state,
+    ) { deviceState, cloudState, voiceCfg ->
+        val useCloud = voiceCfg.engine != NeuralVoiceEngineType.DEVICE_TTS && voiceCfg.isEngineReady(voiceCfg.engine)
+        when {
+            cloudState.isSpeaking -> cloudState
+            useCloud -> TtsPlaybackState(
+                isReady = true,
+                isUnavailable = false,
+                isSpeaking = false,
+                activeParagraphIndex = null,
+                totalParagraphs = 0,
+                hasBurmeseVoice = true,
+                statusNotice = cloudState.statusNotice,
+            )
+            else -> deviceState
+        }
+    }.stateIn(
+        scope = playbackScope,
+        started = SharingStarted.Eagerly,
+        initialValue = fallbackTts.state.value,
+    )
+
+    override fun speakParagraphs(paragraphs: List<String>, profile: BurmeseVoiceProfile) {
+        speakParagraphsTuned(paragraphs, profile, speechRateMultiplier = 1.0f, pitchMultiplier = 1.0f)
+    }
+
+    override fun speakParagraphsTuned(
+        paragraphs: List<String>,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ) {
+        val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+
+        val config = voiceStore.state.value
+        if (!shouldUseCloud(config)) {
+            stopCloudPlaybackOnly()
+            fallbackTts.speakParagraphsTuned(cleaned, profile, speechRateMultiplier, pitchMultiplier)
+            return
+        }
+
+        stop()
+        cloudJob = playbackScope.launch {
+            _cloudState.value = TtsPlaybackState(
+                isReady = true,
+                isSpeaking = true,
+                activeParagraphIndex = 0,
+                totalParagraphs = cleaned.size,
+                hasBurmeseVoice = true,
+                statusNotice = "${config.engine.displayName} • ${config.activeVoiceLabel(profile)}",
+            )
+
+            for (idx in cleaned.indices) {
+                val text = cleaned[idx]
+                _cloudState.value = _cloudState.value.copy(
+                    isSpeaking = true,
+                    activeParagraphIndex = idx,
+                    totalParagraphs = cleaned.size,
+                )
+
+                val synthResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
+                        neuralEngine.synthesizeToWavFileBlocking(
+                            text = text,
+                            outFile = tempWav,
+                            config = config,
+                            profile = profile,
+                            speechRate = speechRateMultiplier,
+                            pitch = pitchMultiplier,
+                            cacheDir = cacheDir,
+                        )
+                    }
+                }
+
+                val wavFile = synthResult.getOrNull()
+                if (wavFile == null) {
+                    val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
+                    Log.w(HYBRID_TTS_TAG, "Cloud neural playback failed: $errMsg")
+                    _cloudState.value = TtsPlaybackState(
+                        isReady = true,
+                        isSpeaking = false,
+                        activeParagraphIndex = null,
+                        statusNotice = if (config.autoFallbackToDevice) {
+                            appContext.getString(R.string.nv_fallback_notice, errMsg)
+                        } else {
+                            errMsg
+                        },
+                    )
+                    if (config.autoFallbackToDevice) {
+                        fallbackTts.speakParagraphsTuned(
+                            paragraphs = cleaned.drop(idx),
+                            profile = profile,
+                            speechRateMultiplier = speechRateMultiplier,
+                            pitchMultiplier = pitchMultiplier,
+                        )
+                    }
+                    return@launch
+                }
+
+                try {
+                    playWavFileSuspending(wavFile)
+                } finally {
+                    runCatching { wavFile.delete() }
+                }
+            }
+
+            _cloudState.value = TtsPlaybackState(
+                isReady = true,
+                isSpeaking = false,
+                activeParagraphIndex = null,
+                statusNotice = null,
+            )
+        }
+    }
+
+    override fun speakCueAligned(
+        text: String,
+        utteranceId: String,
+        profile: BurmeseVoiceProfile,
+        speechRateOverride: Float?,
+    ) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        val config = voiceStore.state.value
+        if (!shouldUseCloud(config)) {
+            fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+            return
+        }
+
+        stopCloudPlaybackOnly()
+        fallbackTts.stop()
+        cloudJob = playbackScope.launch {
+            val rate = speechRateOverride ?: 1.0f
+            val synthResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
+                    neuralEngine.synthesizeToWavFileBlocking(
+                        text = cleaned,
+                        outFile = tempWav,
+                        config = config,
+                        profile = profile,
+                        speechRate = rate,
+                        pitch = 1.0f,
+                        cacheDir = cacheDir,
+                    )
+                }
+            }
+            val wavFile = synthResult.getOrNull()
+            if (wavFile != null) {
+                try {
+                    playWavFileSuspending(wavFile)
+                } finally {
+                    runCatching { wavFile.delete() }
+                }
+            } else if (config.autoFallbackToDevice) {
+                fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+            }
+        }
+    }
+
+    override suspend fun synthesizeCueToWav(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+    ): File? = synthesizeCueToWavTuned(
+        text = text,
+        utteranceId = utteranceId,
+        outFile = outFile,
+        profile = profile,
+        speechRateMultiplier = 1.0f,
+        pitchMultiplier = 1.0f,
+    )
+
+    override suspend fun synthesizeCueToWavTuned(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ): File? {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return null
+
+        val config = voiceStore.state.value
+        if (!shouldUseCloud(config)) {
+            return fallbackTts.synthesizeCueToWavTuned(
+                text = cleaned,
+                utteranceId = utteranceId,
+                outFile = outFile,
+                profile = profile,
+                speechRateMultiplier = speechRateMultiplier,
+                pitchMultiplier = pitchMultiplier,
+            )
+        }
+
+        val cloudResult = withContext(Dispatchers.IO) {
+            runCatching {
+                neuralEngine.synthesizeToWavFileBlocking(
+                    text = cleaned,
+                    outFile = outFile,
+                    config = config,
+                    profile = profile,
+                    speechRate = speechRateMultiplier,
+                    pitch = pitchMultiplier,
+                    cacheDir = cacheDir,
+                )
+            }
+        }
+
+        val file = cloudResult.getOrNull()
+        if (file != null && file.exists() && file.length() > 44L) {
+            return file
+        }
+
+        val err = cloudResult.exceptionOrNull()?.message ?: "Cloud synthesis failed"
+        Log.w(HYBRID_TTS_TAG, "synthesizeCueToWavTuned failed ($err)")
+        if (config.autoFallbackToDevice) {
+            _cloudState.value = _cloudState.value.copy(
+                statusNotice = appContext.getString(R.string.nv_fallback_notice, err)
+            )
+            return fallbackTts.synthesizeCueToWavTuned(
+                text = cleaned,
+                utteranceId = utteranceId,
+                outFile = outFile,
+                profile = profile,
+                speechRateMultiplier = speechRateMultiplier,
+                pitchMultiplier = pitchMultiplier,
+            )
+        }
+        return null
+    }
+
+    private fun shouldUseCloud(config: NeuralVoiceConfig): Boolean {
+        return config.engine != NeuralVoiceEngineType.DEVICE_TTS && config.isEngineReady(config.engine)
+    }
+
+    private suspend fun playWavFileSuspending(wavFile: File) = suspendCancellableCoroutine<Unit> { cont ->
+        val player = MediaPlayer()
+        activeMediaPlayer = player
+        cont.invokeOnCancellation {
+            runCatching {
+                if (player.isPlaying) player.stop()
+                player.reset()
+                player.release()
+            }
+            if (activeMediaPlayer === player) {
+                activeMediaPlayer = null
+            }
+        }
+
+        runCatching {
+            player.setDataSource(wavFile.absolutePath)
+            player.setOnCompletionListener {
+                runCatching { it.release() }
+                if (activeMediaPlayer === it) activeMediaPlayer = null
+                if (cont.isActive) cont.resume(Unit)
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                runCatching { mp.release() }
+                if (activeMediaPlayer === mp) activeMediaPlayer = null
+                if (cont.isActive) cont.resume(Unit)
+                true
+            }
+            player.prepare()
+            player.start()
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            runCatching { player.release() }
+            if (activeMediaPlayer === player) activeMediaPlayer = null
+            if (cont.isActive) cont.resume(Unit)
+        }
+    }
+
+    private fun stopCloudPlaybackOnly() {
+        cloudJob?.cancel()
+        cloudJob = null
+        activeMediaPlayer?.let { player ->
+            runCatching {
+                if (player.isPlaying) player.stop()
+                player.reset()
+                player.release()
+            }
+        }
+        activeMediaPlayer = null
+        _cloudState.value = _cloudState.value.copy(
+            isSpeaking = false,
+            activeParagraphIndex = null,
+        )
+    }
+
+    override fun stop() {
+        stopCloudPlaybackOnly()
+        fallbackTts.stop()
+    }
+
+    override fun shutdown() {
+        stopCloudPlaybackOnly()
+        playbackScope.cancel()
+        fallbackTts.shutdown()
+    }
+}

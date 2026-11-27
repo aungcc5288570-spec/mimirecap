@@ -213,9 +213,24 @@
 
     <!-- Assembly Key Local Storage -->
     <string name="ai_provider_assembly_hint">AssemblyAI API Key ထည့်သွင်းပါ…</string>
+    <string name="ai_provider_assembly_slot_hint">AssemblyAI Key #%1$d ထည့်သွင်းပါ…</string>
     <string name="ai_key_saved_inline_assembly">✓ ASSEMBLY_API_KEY ကို စက်ထဲတွင် (Private Storage) သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="ai_key_saved_inline_assembly_slot">✓ Assembly Key #%1$d ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="msg_assembly_key_saved">Assembly Key ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_assembly_key_slot_saved">Assembly Key #%1$d ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="msg_assembly_key_cleared">Assembly Key ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="msg_assembly_key_slot_cleared">Assembly Key #%1$d ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="msg_assembly_key_auto_switched">Assembly Key #%1$d Limit ပြည့်သွား၍ Key #%2$d သို့ အလိုအလျောက် ပြောင်းလဲလိုက်ပါပြီ</string>
+    <string name="msg_assembly_limits_reset">Assembly Key အားလုံး၏ Limit Status ကို Reset လုပ်ပြီးပါပြီ</string>
+    <string name="assembly_pool_title">Assembly Key Pool (6 Slots • Auto-Failover)</string>
+    <string name="assembly_pool_subtitle">Key (၆) ခုအထိ ထည့်ထားနိုင်ပြီး တစ်ခု Limit ပြည့်သွားပါက နောက် Key များဖြင့် အလိုအလျောက် ဆက်လက်အလုပ်လုပ်ပေးမည်</string>
+    <string name="assembly_pool_reset_limits_btn">Reset Limits</string>
+    <string name="assembly_slot_primary_label">Assembly Key #1 (Primary)</string>
+    <string name="assembly_slot_backup_label">Assembly Key #%1$d (Backup #%2$d)</string>
+    <string name="assembly_status_active">ACTIVE</string>
+    <string name="assembly_status_ready">READY</string>
+    <string name="assembly_status_limit">LIMIT REACHED</string>
+    <string name="assembly_status_empty">NOT SET</string>
 
     <!-- Content Segments / Chapters Splitter -->
     <string name="segments_section_title">Segments &amp; Chapters Splitter</string>
@@ -450,4 +465,109 @@
     <string name="splitter_inspecting_source">ဗီဒီယို အချက်အလက် ဖတ်ယူစစ်ဆေးနေပါသည်…</string>
     <string name="err_splitter_no_part_selected">ကျေးဇူးပြု၍ အနည်းဆုံး အပိုင်း (၁) ပိုင်း ရွေးချယ်ပါ။</string>
     <string name="err_splitter_no_video_for_cut">MP4 ဖြတ်ထုတ်ရန် ဖုန်းထဲမှ ဗီဒီယိုဖိုင်ကို ဦးစွာရွေးချယ်ပါ။</string>
+
+    <!-- Anti-Copyright Shield Engine -->
+    <string name="timeline_tab_shield">Shield</string>
+    <string name="shield_panel_title">Anti-Copyright Shield</string>
+    <string name="shield_panel_subtitle">Content ID / Copyright Claim မမိစေရန် ဗီဒီယို Visual &amp; Timing ပြောင်းလဲကာကွယ်ခြင်း</string>
+    <string name="shield_presets_label">Quick Bypass Presets</string>
+    <string name="shield_mirror_label">Mirror Flip (ဘယ်ညာလှန်)</string>
+    <string name="shield_mirror_hint">Subtitle နှင့် Watermark မပြောင်းဘဲ ဗီဒီယိုကိုသာ လှန်ပေးမည်</string>
+    <string name="shield_zoom_label">Micro Auto-Zoom</string>
+    <string name="shield_tilt_label">Subtle Frame Tilt (Auto Corner-Crop)</string>
+    <string name="shield_color_tone_label">Cinema Color LUT Filter</string>
+    <string name="shield_brightness_label">Brightness Shift</string>
+    <string name="shield_contrast_label">Contrast Boost</string>
+    <string name="shield_vignette_label">Cinema Vignette Frame</string>
+    <string name="shield_speed_label">Bypass Speed Ramp</string>
+    <string name="shield_jitter_label" formatted="false">Alternate Slice Speed Jitter (+3% / -2%)</string>
+    <string name="shield_auto_slice_label">Auto-Slice Clips (%1$ds)</string>
+    <string name="shield_slice_interval_label">Slice Interval</string>
+    <string name="shield_slice_now_btn">Timeline Clips များကို %1$ds စီ ဖြတ်စီမည်</string>
+    <string name="shield_reset_btn">Reset Shield</string>
+    <string name="msg_shield_sliced">Shield Mode: Clips များကို %1$d ပိုင်းအဖြစ် ဖြတ်စီပြီးပါပြီ</string>
+
+    <!-- Viral Recap Scriptwriter & Hook Reasoning AI -->
+    <string name="viral_upload_title">Viral Scriptwriter &amp; Hook AI</string>
+    <string name="viral_upload_badge">3s Hook + Continuity</string>
+    <string name="viral_upload_tone_label">ဇာတ်ကြောင်းပြော Style ရွေးချယ်ရန်</string>
+    <string name="viral_upload_hook_boost">3s Viral Hook Boost (ပထမ ၃ စက္ကန့် ဆွဲဆောင်စာကြောင်း)</string>
+    <string name="viral_upload_outro_boost">Part 2 Cliffhanger Outro ထည့်မည်</string>
+    <string name="viral_upload_bible_label">Character Bible / Plot Notes (Optional)</string>
+    <string name="viral_upload_bible_placeholder">ဥပမာ - John (အဓိကဇာတ်ကောင်), Boss (ဗီလိန်), Twist မဖောက်ပါနဲ့</string>
+
+    <string name="viral_script_card_title">Viral Hook &amp; Script Doctor AI</string>
+    <string name="viral_script_card_subtitle">3s Opening Hooks • Character Consistency • Tone Rewriter</string>
+    <string name="viral_script_tone_label">Narrative Style / Tone</string>
+    <string name="viral_script_analyze_btn">Hooks စစ်ထုတ်မည်</string>
+    <string name="viral_script_analyzing">AI တွက်ချက်နေသည်…</string>
+    <string name="viral_script_rewrite_btn">Style အသစ်ပြန်ရေးမည်</string>
+    <string name="viral_script_rewriting">Script ပြန်ရေးနေသည်…</string>
+    <string name="viral_script_hooks_section_title">3-Second Viral Opening Hooks (၃ မျိုး)</string>
+    <string name="viral_script_apply_hook_btn">အစပိုဒ်တွင် ထည့်မည်</string>
+    <string name="viral_script_listen_btn">နားထောင်မည်</string>
+    <string name="viral_script_copy_btn">Copy</string>
+    <string name="viral_script_outro_title">Cliffhanger Ending / Part 2 CTA</string>
+    <string name="viral_script_append_outro_btn">အဆုံးတွင် ထည့်မည်</string>
+    <string name="viral_script_tips_title">Retention &amp; Pacing Tips</string>
+    <string name="msg_hook_applied">Viral Hook ကို ဇာတ်ညွှန်းအစပိုဒ်တွင် ထည့်သွင်းပြီး .srt ချိန်ညှိပြီးပါပြီ</string>
+    <string name="msg_outro_applied">Cliffhanger Outro ကို ဇာတ်ညွှန်းအဆုံးတွင် ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="msg_script_rewritten">%1$s Style ဖြင့် ဇာတ်ညွှန်းတစ်ခုလုံးကို အသစ်ပြန်ရေးပြီးပါပြီ</string>
+    <string name="err_viral_rewrite_key_needed">Style ပြန်ရေးရန် Account Tab တွင် Gemini သို့မဟုတ် Groq API Key ထည့်သွင်းပေးပါ။</string>
+
+    <!-- Human-Like Neural AI Voice & Voice Clone Engine -->
+    <string name="nv_section_title">Human AI Voice &amp; Voice Clone</string>
+    <string name="nv_section_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ / နိုင်ငံတကာ AI အသံနှင့် ကိုယ်ပိုင်အသံ Clone စနစ်</string>
+    <string name="nv_engine_selector_label">AI Voice Engine ရွေးချယ်ရန်</string>
+    <string name="nv_preset_selector_label">အသံ Character / Cloned Voice ရွေးရန်</string>
+    <string name="nv_account_card_title">Human AI Voice &amp; Voice Clone Keys</string>
+    <string name="nv_account_card_subtitle">Azure Burmese Neural (မြန်မာလူသံအစစ်), ElevenLabs Instant Clone, Fish Audio, OpenAI 4o TTS</string>
+    <string name="nv_azure_region_label">Azure Region (ဥပမာ southeastasia)</string>
+    <string name="nv_azure_key_hint">Azure Speech Subscription Key</string>
+    <string name="nv_elevenlabs_key_hint">ElevenLabs API Key (sk_…)</string>
+    <string name="nv_elevenlabs_model_label">ElevenLabs Speed / Quality</string>
+    <string name="nv_clone_studio_title">1-Tap Instant Voice Clone (ElevenLabs)</string>
+    <string name="nv_clone_studio_desc">၁၀–၃၀ စက္ကန့် အသံဖိုင် (.mp3/.wav/.m4a) တစ်ဖိုင်တည်းဖြင့် ကိုယ်ပိုင်အသံ Clone ဖန်တီးပါ</string>
+    <string name="nv_clone_name_label">Clone Voice နာမည်</string>
+    <string name="nv_clone_name_hint">ဥပမာ - My Recap Voice</string>
+    <string name="nv_clone_pick_btn">Pick Audio &amp; Clone</string>
+    <string name="nv_clone_in_progress">ElevenLabs ဖြင့် အသံ Clone ပြုလုပ်နေသည်…</string>
+    <string name="nv_cloned_list_label">Saved Cloned Voices (%1$d)</string>
+    <string name="nv_fish_key_hint">Fish Audio API Key</string>
+    <string name="nv_fish_ref_label">Fish Audio Reference Voice ID (Optional Custom Clone ID)</string>
+    <string name="nv_openai_key_hint">OpenAI API Key (sk-…)</string>
+    <string name="nv_openai_style_label">Voice Acting Emotion / Style Instruction</string>
+    <string name="nv_auto_fallback_label">Auto-Fallback to Device TTS (Offline / Key မရှိလျှင် ဖုန်းအသံဖြင့် ဖတ်မည်)</string>
+    <string name="nv_need_key_hint">Account Tab တွင် %1$s Key ထည့်သွင်းပါ</string>
+    <string name="nv_open_voice_keys_btn">Voice Key ထည့်ရန်</string>
+    <string name="nv_fallback_notice">Cloud Voice error — Device TTS သို့ ပြောင်းဖတ်ပေးပါသည် (%1$s)</string>
+    <string name="nv_msg_key_saved">%1$s Voice Key သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="nv_msg_clone_success">Voice Clone "%1$s" အောင်မြင်စွာ ဖန်တီးပြီး အသုံးပြုရန် ရွေးချယ်ပြီးပါပြီ</string>
+    <string name="nv_err_clone_need_key">Voice Clone လုပ်ရန် ElevenLabs API Key ဦးစွာ သိမ်းဆည်းပါ။</string>
+    <string name="nv_err_clone_file_too_large">အသံဖိုင် 12 MB ထက် မကျော်ရပါ (၁၀–၃၀ စက္ကန့် ဖိုင်သာ ရွေးပါ)။</string>
+
+    <!-- Ultra-Fast Video Recap Speed Pipeline -->
+    <string name="turbo_speed_title">Turbo Video Recap Speed Engine</string>
+    <string name="turbo_speed_subtitle">Parallel Multi-Part AI + VAD Silence Skip + Instant Keyframe Cut</string>
+    <string name="turbo_speed_vad_toggle">VAD Silence Skip (စကားမပြောတဲ့ အပိုင်းဖြတ်ပြီး Upload မြန်စေမည်)</string>
+    <string name="turbo_speed_fastcut_toggle">Zero-Reencode Instant Cut (Part ဖြတ်ရင် Re-encode မလုပ်ဘဲ စက္ကန့်ပိုင်းအတွင်း ထုတ်မည်)</string>
+    <string name="turbo_speed_parallel_tts_toggle">4x Parallel Cloud Voice Sync (Azure / ElevenLabs / OpenAI / Fish အသံ ၄ ကြောင်းပြိုင်ထုတ်မည်)</string>
+    <string name="splitter_fast_cut_toggle_label">Instant Keyframe Cut (Re-encode မလုပ်ဘဲ မြန်မြန်ဖြတ်မည်)</string>
+    <string name="splitter_fast_cut_badge">Instant Keyframe Copy</string>
+    <string name="msg_splitter_fastcut_ready">Instant Keyframe Cut ဖြင့် စက္ကန့်ပိုင်းအတွင်း MP4 ဖြတ်တောက်ပြီးပါပြီ</string>
+
+    <!-- Smart Fair Use Compliance & Optimizer -->
+    <string name="fairuse_card_title">Smart Fair Use Guard</string>
+    <string name="fairuse_card_subtitle">Transformative Audit • Clip Pacing • Claim-Safe Notice &amp; Dispute Copy</string>
+    <string name="fairuse_platform_label">Target Platform</string>
+    <string name="fairuse_autofix_btn">1-Tap Auto-Fix Smart Fair Use</string>
+    <string name="fairuse_optimized_badge">Transformative Ready</string>
+    <string name="fairuse_work_title_label">Original Film / Video Title (Optional)</string>
+    <string name="fairuse_work_title_hint">မူရင်း ဇာတ်ကား / ဗီဒီယို နာမည်</string>
+    <string name="fairuse_creator_label">Original Creator / Studio Credit (Optional)</string>
+    <string name="fairuse_creator_hint">ဥပမာ - Studio Name / Channel</string>
+    <string name="fairuse_apply_disclaimer_btn">Video Disclaimer ထဲထည့်မည်</string>
+    <string name="fairuse_copy_btn">Copy Text</string>
+    <string name="msg_fairuse_optimized">Smart Fair Use Safe Mode ဖွင့်ပြီးပါပြီ (Score: %1$d/100)</string>
+    <string name="msg_fairuse_applied">Smart Fair Use စာတန်းကို ဗီဒီယို Disclaimer ထဲ ထည့်သွင်းပြီးပါပြီ</string>
 </resources>

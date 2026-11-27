@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
@@ -104,6 +105,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
+import com.example.data.CopyrightShieldEngine
 import com.example.data.HardsubMaskPreset
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
@@ -111,8 +113,11 @@ import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.CanvasAspectRatio
+import com.example.model.CopyrightShieldConfig
+import com.example.model.CopyrightShieldPreset
 import com.example.model.DeviceSaveState
 import com.example.model.HardsubMaskConfig
+import com.example.model.ShieldColorTone
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
@@ -179,7 +184,13 @@ fun VideoTimelineEditorScreen(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    onUpdateCopyrightShield: ((CopyrightShieldConfig) -> CopyrightShieldConfig) -> Unit = {},
+    onApplyCopyrightShieldPreset: (CopyrightShieldPreset) -> Unit = {},
+    onSliceTimelineWithShield: () -> Unit = {},
+    onResetCopyrightShield: () -> Unit = {},
     onOpenThumbnailMaker: (Long) -> Unit = {},
+    smartFairUseScore: Int? = null,
+    onAutoFixSmartFairUse: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onClose)
 
@@ -672,6 +683,15 @@ fun VideoTimelineEditorScreen(
                             onClearCustomBgmFile = onClearBgmFile,
                             onResetBgm = onResetBgm,
                         )
+                        TimelineToolPanel.SHIELD -> TimelineCopyrightShieldPanel(
+                            config = state.copyrightShield,
+                            onUpdateShield = onUpdateCopyrightShield,
+                            onApplyPreset = onApplyCopyrightShieldPreset,
+                            onSliceTimelineClips = onSliceTimelineWithShield,
+                            onResetShield = onResetCopyrightShield,
+                            smartFairUseScore = smartFairUseScore,
+                            onAutoFixSmartFairUse = onAutoFixSmartFairUse,
+                        )
                     }
                 }
             }
@@ -797,17 +817,23 @@ private fun TimelinePreviewViewport(
                 .testTag("timeline_canvas_preview"),
             contentAlignment = Alignment.Center,
         ) {
-            // Video or Storyboard Surface with Crop + Zoom transform
+            // Video or Storyboard Surface with Crop + Zoom + Anti-Copyright Shield transform
             val cropCenterX = (crop.left + crop.right) / 2f
             val cropCenterY = (crop.top + crop.bottom) / 2f
             val cropScale = (1f / crop.widthFraction.coerceAtLeast(0.35f)) * crop.zoomScale
+            val shield = state.copyrightShield
+            val shieldZoom = if (shield.enabled) CopyrightShieldEngine.computeEffectiveScale(shield) else 1f
+            val finalScaleX = cropScale * shieldZoom * (if (shield.enabled && shield.mirrorHorizontal) -1f else 1f)
+            val finalScaleY = cropScale * shieldZoom
+            val shieldTiltDeg = if (shield.enabled) shield.subtleRotationDeg else 0f
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = cropScale
-                        scaleY = cropScale
+                        scaleX = finalScaleX
+                        scaleY = finalScaleY
+                        rotationZ = shieldTiltDeg
                         translationX = (0.5f - cropCenterX) * size.width * cropScale * 0.45f
                         translationY = (0.5f - cropCenterY) * size.height * cropScale * 0.45f
                     },
@@ -928,6 +954,37 @@ private fun TimelinePreviewViewport(
                             color = Slate400,
                         )
                     }
+                }
+            }
+
+            // Live Shield Color LUT Tint & Cinema Vignette (applied above video, below subtitles/watermark)
+            if (shield.enabled) {
+                val toneOverlay = when (shield.colorTone) {
+                    ShieldColorTone.ORIGINAL -> Color.Transparent
+                    ShieldColorTone.CINEMA_WARM -> Color(0x1CFF9B3D)
+                    ShieldColorTone.COOL_NOIR -> Color(0x1C38BDF8)
+                    ShieldColorTone.VIVID_POP -> Color(0x10FFFFFF)
+                }
+                if (toneOverlay != Color.Transparent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(toneOverlay),
+                    )
+                }
+                if (shield.vignetteStrength > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = (shield.vignetteStrength * 0.85f).coerceIn(0f, 0.75f)),
+                                    ),
+                                )
+                            ),
+                    )
                 }
             }
 
@@ -1183,6 +1240,13 @@ private fun TimelineToolSelectorBar(
             selected = activePanel == TimelineToolPanel.BGM,
             onClick = { onSelectPanel(TimelineToolPanel.BGM) },
             modifier = chipWidthModifier.testTag("timeline_tab_bgm"),
+        )
+        ToolPanelTabChip(
+            label = stringResource(R.string.timeline_tab_shield),
+            icon = Icons.Rounded.Security,
+            selected = activePanel == TimelineToolPanel.SHIELD,
+            onClick = { onSelectPanel(TimelineToolPanel.SHIELD) },
+            modifier = chipWidthModifier.testTag("timeline_tab_shield"),
         )
     }
 }

@@ -107,7 +107,28 @@ class TimelineVideoExporter(
             }
         }
 
-        val editedItems = validClips.map { clip ->
+        val shield = state.copyrightShield
+        val exportClips = if (shield.enabled) {
+            val alreadySliced = validClips.all { it.id.startsWith("shield_slice_") }
+            when {
+                alreadySliced -> validClips
+                shield.autoSliceEnabled -> CopyrightShieldEngine.sliceClipsForCopyrightBypass(
+                    clips = validClips,
+                    intervalSec = shield.sliceIntervalSec,
+                    baseSpeed = shield.bypassSpeedMultiplier,
+                    alternateJitter = shield.alternateSpeedJitter,
+                )
+                abs(shield.bypassSpeedMultiplier - 1.0f) > 0.01f -> validClips.map { clip ->
+                    clip.copy(speed = (clip.speed * shield.bypassSpeedMultiplier).coerceIn(0.5f, 2.0f))
+                }
+                else -> validClips
+            }
+        } else {
+            validClips
+        }
+        val effectiveTotalDurationMs = exportClips.sumOf { it.effectiveDurationMs }
+
+        val editedItems = exportClips.map { clip ->
             val mediaItem = MediaItem.Builder()
                 .setUri(clip.sourceUri!!)
                 .setClippingConfiguration(
@@ -145,6 +166,10 @@ class TimelineVideoExporter(
             )
         )
 
+        if (shield.enabled) {
+            compositionVideoEffects.add(CopyrightShieldGlEffect(shield))
+        }
+
         val mask = state.hardsubMask
         if (mask.enabled && (mask.mode == HardsubMaskMode.BLUR_MASK || mask.mode == HardsubMaskMode.MOSAIC_PIXEL)) {
             compositionVideoEffects.add(HardsubBlurGlEffect(mask))
@@ -152,7 +177,7 @@ class TimelineVideoExporter(
 
         val effectiveCues = AutoDisclaimerFormatter.appendToCues(
             cues = state.subtitleCues,
-            totalDurationMs = state.totalDurationMs,
+            totalDurationMs = effectiveTotalDurationMs,
             config = state.disclaimerConfig,
         )
 
@@ -213,7 +238,7 @@ class TimelineVideoExporter(
                     context = context,
                     renderedVideoFile = renderedTemp,
                     subtitleCues = effectiveCues,
-                    timelineDurationMs = state.totalDurationMs,
+                    timelineDurationMs = effectiveTotalDurationMs,
                     bgmConfig = state.bgmConfig,
                     outputFile = outputFile,
                 )

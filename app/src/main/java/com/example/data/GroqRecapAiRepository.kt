@@ -12,7 +12,13 @@ import com.example.model.RecapTargetLanguage
 import com.example.model.RecapTimeWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -133,6 +139,7 @@ class GroqRecapAiRepository(
         }
 
         val totalSteps = if (customWindows.isNotEmpty()) windows.size else maxOf(windows.size, textChunks.size).coerceAtLeast(1)
+        val viralConfig = ViralHookScriptEngine.extractConfig(request)
         val whisperModel = whisperModelProvider()
         val llmModel = llmModelProvider()
 
@@ -157,64 +164,158 @@ class GroqRecapAiRepository(
             }
         }
 
-        for (idx in 0 until totalSteps) {
-            val window = effectiveWindows[idx]
-            val baseProgress = 0.20f + ((idx.toFloat() / totalSteps.toFloat()) * 0.68f)
+        val turboConfig = VadAudioTrimmer.extractConfig(request)
+        val workers = if (totalSteps > 1) {
+            turboConfig.speedPreset.maxParallelWorkers.coerceIn(1, totalSteps)
+        } else {
+            1
+        }
 
-            var transcriptText: String? = textChunks.getOrNull(idx)
-            if (request is RecapRequest.LocalVideo) {
-                onProgressDetail(
-                    ProcessingStage.TRANSCRIBING,
-                    baseProgress,
-                    if (totalSteps > 1 || customWindows.isNotEmpty()) "Whisper Part ${idx + 1}/$totalSteps (${window.label})…" else null,
-                )
-                val wavFile = LongFormRecapEngine.extractWindowedMonoWav(
-                    context = context,
-                    videoUri = request.info.uri,
-                    startMs = window.startMs,
-                    endMs = window.endMs,
-                    targetSampleRate = 12_000,
-                )
-                if (wavFile != null && wavFile.exists() && wavFile.length() > 100L) {
-                    transcriptText = runCatching {
-                        transcribeWithWhisper(
-                            wavFile = wavFile,
-                            apiKey = activeKey,
-                            whisperModel = whisperModel,
-                        )
-                    }.onFailure { e ->
-                        Log.w(GROQ_TAG, "Groq Whisper chunk ${idx + 1} failed, falling back to window metadata", e)
-                    }.getOrNull()
-                    runCatching { wavFile.delete() }
-                }
+        // Stage A: Parallel Audio Extraction + VAD Silence Trim + Groq Whisper Transcription
+        val stageATranscripts = arrayOfNulls<String>(totalSteps)
+        for (idx in 0 until totalSteps) {
+            stageATranscripts[idx] = textChunks.getOrNull(idx)
+        }
+
+        if (request is RecapRequest.LocalVideo) {
+            val whisperSemaphore = Semaphore(workers)
+            val whisperDone = AtomicInteger(0)
+            val speedLabel = if (workers > 1) "${workers}x Turbo" else "1x Safe"
+            val vadLabel = if (turboConfig.enableVadSilenceSkip) " • VAD Trim" else ""
+            onProgressDetail(
+                ProcessingStage.TRANSCRIBING,
+                0.20f,
+                if (totalSteps > 1) "Whisper $totalSteps parts ($speedLabel$vadLabel)…" else "Transcribing audio…",
+            )
+            coroutineScope {
+                (0 until totalSteps).map { idx ->
+                    async {
+                        whisperSemaphore.withPermit {
+                            val window = effectiveWindows[idx]
+                            val wavFile = LongFormRecapEngine.extractWindowedMonoWav(
+                                context = context,
+                                videoUri = request.info.uri,
+                                startMs = window.startMs,
+                                endMs = window.endMs,
+                                targetSampleRate = 12_000,
+                                applyVadSilenceTrim = turboConfig.enableVadSilenceSkip,
+                            )
+                            if (wavFile != null && wavFile.exists() && wavFile.length() > 100L) {
+                                stageATranscripts[idx] = runCatching {
+                                    transcribeWithWhisper(
+                                        wavFile = wavFile,
+                                        apiKey = activeKey,
+                                        whisperModel = whisperModel,
+                                    )
+                                }.onFailure { e ->
+                                    Log.w(GROQ_TAG, "Groq Whisper chunk ${idx + 1} failed, falling back to window metadata", e)
+                                }.getOrNull()
+                                runCatching { wavFile.delete() }
+                            }
+                            val done = whisperDone.incrementAndGet()
+                            val pct = 0.20f + ((done.toFloat() / totalSteps.toFloat()) * 0.36f)
+                            onProgressDetail(
+                                ProcessingStage.TRANSCRIBING,
+                                pct,
+                                if (totalSteps > 1) "Whisper $done/$totalSteps ($speedLabel$vadLabel)…" else null,
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        // Stage B: Groq LLM Script Writing
+        val scriptResults = Array<List<String>?>(totalSteps) { null }
+        val startBProgress = if (request is RecapRequest.LocalVideo) 0.58f else 0.22f
+        val spanBProgress = 0.89f - startBProgress
+
+        fun parseGroqParagraphs(rawResponseText: String): List<String> {
+            val doubleNewlineSplit = rawResponseText.split(Regex("""\n\s*\n+"""))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return if (doubleNewlineSplit.size >= 2) {
+                doubleNewlineSplit
             } else {
+                val lineSplit = rawResponseText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                lineSplit.ifEmpty { listOf(rawResponseText) }
+            }
+        }
+
+        if (workers <= 1 || totalSteps <= 1) {
+            for (idx in 0 until totalSteps) {
+                val window = effectiveWindows[idx]
+                val baseProgress = startBProgress + ((idx.toFloat() / totalSteps.toFloat()) * spanBProgress)
                 onProgressDetail(
-                    ProcessingStage.TRANSCRIBING,
-                    baseProgress,
-                    if (totalSteps > 1 || customWindows.isNotEmpty()) "Preparing Part ${idx + 1}/$totalSteps (${window.label})…" else null,
+                    ProcessingStage.WRITING_BURMESE_SCRIPT,
+                    baseProgress.coerceAtMost(0.89f),
+                    if (totalSteps > 1 || customWindows.isNotEmpty()) {
+                        "Writing Part ${idx + 1}/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…"
+                    } else {
+                        "Writing ${viralConfig.narrativeTone.shortLabel} script → ${targetLang.label}…"
+                    },
+                )
+
+                val prompt = buildGroqPrompt(
+                    request = request,
+                    sourceTitle = sourceTitle,
+                    durationMs = effectiveDurationMs,
+                    toolUsed = toolUsed,
+                    targetLang = targetLang,
+                    window = window,
+                    transcript = stageATranscripts[idx],
+                    previousSummary = priorSummary,
+                )
+
+                val chunkParagraphs = try {
+                    val rawResponseText = completeWithGroqLlm(
+                        prompt = prompt,
+                        apiKey = activeKey,
+                        model = llmModel,
+                        targetLang = targetLang,
+                    )
+                    if (rawResponseText.isBlank()) {
+                        throw IllegalStateException("Groq returned an empty response")
+                    }
+                    successfulChunks++
+                    parseGroqParagraphs(rawResponseText)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.e(GROQ_TAG, "Groq chat completion failed on chunk ${idx + 1}", e)
+                    if (successfulChunks == 0 && (totalSteps == 1 || idx >= 1 || isFatalGroqError(e))) {
+                        throw e
+                    }
+                    fallbackParagraphs(sourceTitle, targetLang, window)
+                }
+                scriptResults[idx] = chunkParagraphs
+                priorSummary = ViralHookScriptEngine.extractContinuityMemory(
+                    previousMemory = priorSummary,
+                    chunkParagraphs = chunkParagraphs,
+                    userBibleNotes = viralConfig.characterBibleNotes,
                 )
             }
-
+        } else {
+            // Anchor Part 1 for character/tone continuity, then run remaining parts in parallel
             onProgressDetail(
                 ProcessingStage.WRITING_BURMESE_SCRIPT,
-                (baseProgress + 0.08f).coerceAtMost(0.89f),
-                if (totalSteps > 1 || customWindows.isNotEmpty()) "Translating Part ${idx + 1}/$totalSteps (${window.label}) → ${targetLang.code}…" else "Translating → ${targetLang.label}…",
+                startBProgress,
+                "Anchoring Part 1/$totalSteps (${workers}x Turbo)…",
             )
-
-            val prompt = buildGroqPrompt(
-                request = request,
-                sourceTitle = sourceTitle,
-                durationMs = effectiveDurationMs,
-                toolUsed = toolUsed,
-                targetLang = targetLang,
-                window = window,
-                transcript = transcriptText,
-                previousSummary = priorSummary,
-            )
-
-            val chunkParagraphs = try {
+            val firstWindow = effectiveWindows[0]
+            val firstParagraphs = try {
                 val rawResponseText = completeWithGroqLlm(
-                    prompt = prompt,
+                    prompt = buildGroqPrompt(
+                        request = request,
+                        sourceTitle = sourceTitle,
+                        durationMs = effectiveDurationMs,
+                        toolUsed = toolUsed,
+                        targetLang = targetLang,
+                        window = firstWindow,
+                        transcript = stageATranscripts[0],
+                        previousSummary = priorSummary,
+                    ),
                     apiKey = activeKey,
                     model = llmModel,
                     targetLang = targetLang,
@@ -222,29 +323,80 @@ class GroqRecapAiRepository(
                 if (rawResponseText.isBlank()) {
                     throw IllegalStateException("Groq returned an empty response")
                 }
-                val doubleNewlineSplit = rawResponseText.split(Regex("""\n\s*\n+"""))
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                val parsed = if (doubleNewlineSplit.size >= 2) {
-                    doubleNewlineSplit
-                } else {
-                    val lineSplit = rawResponseText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    lineSplit.ifEmpty { listOf(rawResponseText) }
-                }
                 successfulChunks++
-                parsed
+                parseGroqParagraphs(rawResponseText)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                Log.e(GROQ_TAG, "Groq chat completion failed on chunk ${idx + 1}", e)
-                if (successfulChunks == 0 && (totalSteps == 1 || idx >= 1 || isFatalGroqError(e))) {
-                    throw e
-                }
-                fallbackParagraphs(sourceTitle, targetLang, window)
+                Log.e(GROQ_TAG, "Groq anchor completion failed", e)
+                if (isFatalGroqError(e)) throw e
+                fallbackParagraphs(sourceTitle, targetLang, firstWindow)
             }
-            perWindowParagraphs += chunkParagraphs
-            priorSummary = chunkParagraphs.lastOrNull().orEmpty().take(320)
+            scriptResults[0] = firstParagraphs
+            val anchorContext = ViralHookScriptEngine.extractContinuityMemory(
+                previousMemory = priorSummary,
+                chunkParagraphs = firstParagraphs,
+                userBibleNotes = viralConfig.characterBibleNotes,
+            )
+
+            val llmSemaphore = Semaphore(workers)
+            val writtenCount = AtomicInteger(1)
+            val successCounter = AtomicInteger(successfulChunks)
+            coroutineScope {
+                (1 until totalSteps).map { idx ->
+                    async {
+                        llmSemaphore.withPermit {
+                            val window = effectiveWindows[idx]
+                            val prompt = buildGroqPrompt(
+                                request = request,
+                                sourceTitle = sourceTitle,
+                                durationMs = effectiveDurationMs,
+                                toolUsed = toolUsed,
+                                targetLang = targetLang,
+                                window = window,
+                                transcript = stageATranscripts[idx],
+                                previousSummary = anchorContext,
+                            )
+                            val chunkParagraphs = try {
+                                val rawResponseText = completeWithGroqLlm(
+                                    prompt = prompt,
+                                    apiKey = activeKey,
+                                    model = llmModel,
+                                    targetLang = targetLang,
+                                )
+                                if (rawResponseText.isBlank()) {
+                                    throw IllegalStateException("Groq returned an empty response")
+                                }
+                                successCounter.incrementAndGet()
+                                parseGroqParagraphs(rawResponseText)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                lastError = e
+                                Log.e(GROQ_TAG, "Groq parallel completion failed on chunk ${idx + 1}", e)
+                                if (isFatalGroqError(e) && successCounter.get() == 0) {
+                                    throw e
+                                }
+                                fallbackParagraphs(sourceTitle, targetLang, window)
+                            }
+                            scriptResults[idx] = chunkParagraphs
+                            val done = writtenCount.incrementAndGet()
+                            val pct = startBProgress + ((done.toFloat() / totalSteps.toFloat()) * spanBProgress)
+                            onProgressDetail(
+                                ProcessingStage.WRITING_BURMESE_SCRIPT,
+                                pct.coerceAtMost(0.89f),
+                                "Turbo Script $done/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            successfulChunks = successCounter.get()
+        }
+
+        for (idx in 0 until totalSteps) {
+            perWindowParagraphs += (scriptResults[idx] ?: fallbackParagraphs(sourceTitle, targetLang, effectiveWindows[idx]))
         }
 
         if (successfulChunks == 0) {
@@ -374,6 +526,13 @@ class GroqRecapAiRepository(
         val urlMeta = urlRequest?.extractedMetadata
         val durationStr = SrtFormatter.formatDurationReadable(durationMs)
         val isMultiPart = window.totalChunks > 1
+        val viralConfig = ViralHookScriptEngine.extractConfig(request)
+        val viralDirective = ViralHookScriptEngine.buildScriptDirective(
+            config = viralConfig,
+            targetLanguage = targetLang,
+            isFirstChunk = window.chunkIndex == 0,
+            isLastChunk = window.chunkIndex >= (window.totalChunks - 1).coerceAtLeast(0),
+        )
 
         return buildString {
             append("Task mode: ${toolUsed.title}. Source title: \"$sourceTitle\" (total duration $durationStr).\n")
@@ -381,11 +540,12 @@ class GroqRecapAiRepository(
                 append("Creator/Publisher: \"${urlMeta?.authorOrSite}\".\n")
             }
             append("Target language: ${targetLang.promptName}. ${targetLang.spokenRule}\n")
+            append("$viralDirective\n")
             if (isMultiPart) {
                 append("Part ${window.chunkIndex + 1} of ${window.totalChunks} covering timeline ${window.label}.\n")
             }
             if (previousSummary.isNotBlank()) {
-                append("Prior part continuity: \"$previousSummary\".\n")
+                append("Prior part continuity & character memory: \"$previousSummary\".\n")
             }
             if (!transcript.isNullOrBlank()) {
                 append("Extracted Audio/Caption transcript for this part:\n\"\"\"\n${transcript.take(8000)}\n\"\"\"\n")

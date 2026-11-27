@@ -1,0 +1,148 @@
+package com.example
+
+import com.example.data.ClonedVoiceSerializer
+import com.example.data.NeuralVoiceEngine
+import com.example.data.PcmWavUtils
+import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClonedVoiceEntry
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NeuralVoiceEngineTest {
+
+    @Test
+    fun buildAzureSsml_escapesXmlAndFormatsRateAndPitch() {
+        val ssml = NeuralVoiceEngine.buildAzureSsml(
+            text = "Hero & Villain <Fight> \"Now\" 'Go'",
+            voiceName = "my-MM-NilarNeural",
+            speechRate = 1.15f,
+            pitch = 0.90f,
+        )
+        assertTrue(ssml.contains("xml:lang=\"my-MM\""))
+        assertTrue(ssml.contains("<voice name=\"my-MM-NilarNeural\">"))
+        assertTrue(ssml.contains("rate=\"+15%\""))
+        assertTrue(ssml.contains("pitch=\"-10%\""))
+        assertTrue(ssml.contains("Hero &amp; Villain &lt;Fight&gt; &quot;Now&quot; &apos;Go&apos;"))
+    }
+
+    @Test
+    fun wrapRawPcmAsWavBytes_producesValid24kHzMonoPcmReadableByPcmWavUtils() {
+        // 480 samples (20ms at 24kHz) of alternating 16-bit PCM signal
+        val rawPcm = ByteArray(480 * 2) { idx ->
+            if (idx % 2 == 0) 0x34 else 0x12
+        }
+        val wavBytes = NeuralVoiceEngine.wrapRawPcmAsWavBytes(rawPcm, sampleRate = 24_000)
+
+        assertTrue(NeuralVoiceEngine.isValidPcmWavBytes(wavBytes))
+        val parsed = PcmWavUtils.parseWavPcm(wavBytes)
+        assertEquals(24_000, parsed.sampleRate)
+        assertEquals(480, parsed.samplesMono.size)
+        assertEquals(0x1234.toShort(), parsed.samplesMono[0])
+    }
+
+    @Test
+    fun elevenLabsPayloadAndClonedVoiceIdParsing_workCleanly() {
+        val jsonPayload = NeuralVoiceEngine.buildElevenLabsJsonPayload(
+            text = "Suspense \"twist\"\nin Part 2",
+            modelId = "eleven_flash_v2_5",
+        )
+        assertTrue(jsonPayload.contains("\"model_id\":\"eleven_flash_v2_5\""))
+        assertTrue(jsonPayload.contains("\"text\":\"Suspense \\\"twist\\\"\\nin Part 2\""))
+
+        val responseJson = """{"voice_id":"cln_9x8y7z6w","requires_verification":false}"""
+        val extractedId = NeuralVoiceEngine.parseElevenLabsClonedVoiceId(responseJson)
+        assertEquals("cln_9x8y7z6w", extractedId)
+    }
+
+    @Test
+    fun openAiAndFishPayloads_includeStyleInstructionsAndReferenceId() {
+        val openAiPayload = NeuralVoiceEngine.buildOpenAiTtsJsonPayload(
+            text = "The door creaks open.",
+            voice = "onyx",
+            styleInstructions = "Dramatic trailer voice",
+            speed = 1.12f,
+        )
+        assertTrue(openAiPayload.contains("\"model\":\"gpt-4o-mini-tts\""))
+        assertTrue(openAiPayload.contains("\"voice\":\"onyx\""))
+        assertTrue(openAiPayload.contains("\"instructions\":\"Dramatic trailer voice\""))
+        assertTrue(openAiPayload.contains("\"response_format\":\"pcm\""))
+        assertTrue(openAiPayload.contains("\"speed\":1.12"))
+
+        val fishPayload = NeuralVoiceEngine.buildFishAudioJsonPayload(
+            text = "Next episode!",
+            referenceId = "ref_12345",
+        )
+        assertTrue(fishPayload.contains("\"reference_id\":\"ref_12345\""))
+        assertTrue(fishPayload.contains("\"format\":\"wav\""))
+    }
+
+    @Test
+    fun clonedVoiceSerializer_andConfigReadiness_behaveConsistently() {
+        val entries = listOf(
+            ClonedVoiceEntry(
+                voiceId = "voice_abc",
+                name = "Boss | Narrator",
+                provider = NeuralVoiceEngineType.ELEVENLABS,
+                createdAtMs = 1_700_000_000L,
+            ),
+            ClonedVoiceEntry(
+                voiceId = "fish_xyz",
+                name = "Drama Tone",
+                provider = NeuralVoiceEngineType.FISH_AUDIO,
+                createdAtMs = 1_700_000_500L,
+            ),
+        )
+        val serialized = ClonedVoiceSerializer.serialize(entries)
+        val restored = ClonedVoiceSerializer.deserialize(serialized)
+        assertEquals(2, restored.size)
+        assertEquals("voice_abc", restored[0].voiceId)
+        assertEquals("Boss   Narrator", restored[0].name)
+        assertEquals(NeuralVoiceEngineType.FISH_AUDIO, restored[1].provider)
+
+        val cfg = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.ELEVENLABS,
+            elevenLabsKey = "sk_test_123",
+            elevenLabsVoiceId = "voice_abc",
+            clonedVoices = restored,
+        )
+        assertTrue(cfg.isEngineReady(NeuralVoiceEngineType.DEVICE_TTS))
+        assertTrue(cfg.isEngineReady(NeuralVoiceEngineType.ELEVENLABS))
+        assertFalse(cfg.isEngineReady(NeuralVoiceEngineType.AZURE_NEURAL_MM))
+        assertEquals("Boss   Narrator (Clone)", cfg.activeVoiceLabel(BurmeseVoiceProfile.THIHA))
+    }
+
+    @Test
+    fun computeCacheKey_isDeterministicAndSensitiveToVoiceOrTextChanges() {
+        val k1 = NeuralVoiceEngine.computeCacheKey(
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            voiceId = "my-MM-NilarNeural",
+            modelId = "azure-neural",
+            speechRate = 1.0f,
+            pitch = 1.0f,
+            text = "မင်္ဂလာပါ",
+        )
+        val k2 = NeuralVoiceEngine.computeCacheKey(
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            voiceId = "my-MM-NilarNeural",
+            modelId = "azure-neural",
+            speechRate = 1.0f,
+            pitch = 1.0f,
+            text = "မင်္ဂလာပါ",
+        )
+        val k3 = NeuralVoiceEngine.computeCacheKey(
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            voiceId = "my-MM-ThihaNeural",
+            modelId = "azure-neural",
+            speechRate = 1.0f,
+            pitch = 1.0f,
+            text = "မင်္ဂလာပါ",
+        )
+        assertEquals(k1, k2)
+        assertNotEquals(k1, k3)
+    }
+}
