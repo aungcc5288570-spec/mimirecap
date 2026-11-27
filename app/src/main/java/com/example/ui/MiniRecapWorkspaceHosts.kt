@@ -179,6 +179,8 @@ internal fun ResultSectionHost(
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
     val smartFairUseConfig by viewModel.smartFairUseConfig.collectAsStateWithLifecycle()
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
+    val autoHighlightConfig by viewModel.autoHighlightConfig.collectAsStateWithLifecycle()
+    val autoHighlightState by viewModel.autoHighlightState.collectAsStateWithLifecycle()
 
     val createSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
@@ -338,6 +340,13 @@ internal fun ResultSectionHost(
         onUpdateFairUseCreator = viewModel::updateFairUseCreator,
         onAutoFixSmartFairUse = viewModel::applyOneTapSmartFairUseFix,
         onApplySmartDisclaimer = viewModel::applySmartDisclaimerToVideo,
+        autoHighlightConfig = autoHighlightConfig,
+        autoHighlightState = autoHighlightState,
+        onSelectHighlightClipLength = viewModel::selectHighlightClipLength,
+        onScanHighlights = viewModel::scanHighlightsAndClimaxes,
+        onToggleHighlightSelection = viewModel::toggleHighlightSelection,
+        onJumpToHighlight = viewModel::jumpToHighlightMoment,
+        onSendHighlightsToTimeline = viewModel::openSelectedHighlightsInTimelineEditor,
     )
 }
 

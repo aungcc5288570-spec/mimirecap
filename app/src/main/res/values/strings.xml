@@ -570,4 +570,22 @@
     <string name="fairuse_copy_btn">Copy Text</string>
     <string name="msg_fairuse_optimized">Smart Fair Use Safe Mode ဖွင့်ပြီးပါပြီ (Score: %1$d/100)</string>
     <string name="msg_fairuse_applied">Smart Fair Use စာတန်းကို ဗီဒီယို Disclaimer ထဲ ထည့်သွင်းပြီးပါပြီ</string>
+
+    <!-- Auto Highlight & Climax Finder -->
+    <string name="highlight_card_title">Auto Highlight &amp; Climax Finder</string>
+    <string name="highlight_card_subtitle">အသံလှိုင်းအမြင့်ဆုံး Action &amp; Plot-Twist အခန်းများကို Auto ရှာဖွေပေးမည်</string>
+    <string name="highlight_clip_length_label">Target Clip Length</string>
+    <string name="highlight_scan_btn">Scan Climax &amp; Action Peaks</string>
+    <string name="highlight_rescan_btn">Re-Scan Highlights</string>
+    <string name="highlight_empty_tip">ဗီဒီယိုထဲမှ Action၊ Plot-Twist နှင့် Climax အခန်းကောင်းများကို အလိုအလျောက် ရှာဖွေပြီး Timeline Editor သို့ တိုက်ရိုက်ပို့နိုင်ပါသည်။</string>
+    <string name="highlight_send_timeline_btn">Send (%1$d) to Timeline</string>
+    <string name="highlight_copy_chapters_btn">Copy Chapters</string>
+    <string name="highlight_jump_btn">Jump / Preview</string>
+    <string name="highlight_audio_wave_badge">Audio + Script Scan (%1$d zones)</string>
+    <string name="highlight_script_only_badge">Script Peak Analysis</string>
+    <string name="msg_highlights_found">အကောင်းဆုံး Highlight %1$d ခန်း ရှာဖွေတွေ့ရှိပြီးပါပြီ</string>
+    <string name="msg_highlights_sent_timeline">ရွေးချယ်ထားသော Highlight %1$d ခန်းကို Timeline Editor ထဲသို့ ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="msg_highlight_jumped">Highlight #%1$d နေရာ (%2$s) သို့ ရွှေ့ပြီးပါပြီ</string>
+    <string name="err_highlight_no_selection">Timeline ထဲသို့ ပို့ရန် Highlight အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ။</string>
 </resources>
+

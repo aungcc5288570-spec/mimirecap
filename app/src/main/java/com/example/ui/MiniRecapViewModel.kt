@@ -10,6 +10,7 @@ import com.example.R
 import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.AutoDisclaimerFormatter
+import com.example.data.AutoHighlightEngine
 import com.example.data.AutoSocialKitGenerator
 import com.example.data.BgmStore
 import com.example.data.CopyrightShieldEngine
@@ -69,6 +70,8 @@ import com.example.model.AppLanguage
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
+import com.example.model.AutoHighlightConfig
+import com.example.model.AutoHighlightUiState
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CanvasAspectRatio
@@ -84,6 +87,8 @@ import com.example.model.EpisodeSplitterState
 import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
+import com.example.model.HighlightClipLength
+import com.example.model.HighlightMoment
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.MuxExportState
@@ -367,6 +372,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private val _isRewritingFullScript = MutableStateFlow(false)
     val isRewritingFullScript: StateFlow<Boolean> = _isRewritingFullScript.asStateFlow()
+
+    private val _autoHighlightConfig = MutableStateFlow(AutoHighlightConfig())
+    val autoHighlightConfig: StateFlow<AutoHighlightConfig> = _autoHighlightConfig.asStateFlow()
+
+    private val _autoHighlightState = MutableStateFlow<AutoHighlightUiState>(AutoHighlightUiState.Idle)
+    val autoHighlightState: StateFlow<AutoHighlightUiState> = _autoHighlightState.asStateFlow()
 
     val savedDrafts: StateFlow<List<ProjectDraft>> = draftRepository.drafts
 
@@ -3889,6 +3900,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _socialKitState.value = SocialKitUiState.Idle
         _viralScriptState.value = ViralScriptUiState.Idle
         _isRewritingFullScript.value = false
+        _autoHighlightState.value = AutoHighlightUiState.Idle
         _importedSrt.value = null
         currentDraftId = java.util.UUID.randomUUID().toString()
         _rawSuccessResult = null
@@ -3911,6 +3923,144 @@ class MiniRecapViewModel @JvmOverloads constructor(
     override fun onCleared() {
         super.onCleared()
         activeTtsSpeaker.shutdown()
+    }
+
+    fun selectHighlightClipLength(length: HighlightClipLength) {
+        _autoHighlightConfig.update { it.copy(clipLength = length) }
+        if (_autoHighlightState.value is AutoHighlightUiState.Ready) {
+            scanHighlightsAndClimaxes()
+        }
+    }
+
+    fun scanHighlightsAndClimaxes() {
+        val app = getApplication<Application>()
+        val result = (_uiState.value as? RecapUiState.Success)?.result
+        val pickedVideo = _selectedVideo.value
+        val config = _autoHighlightConfig.value
+
+        val cues = syncReport.value?.syncedCues
+            ?: result?.srtCues
+            ?: emptyList()
+        val paragraphs = result?.paragraphs ?: emptyList()
+        val durationMs = (pickedVideo?.durationMs
+            ?: result?.durationMs
+            ?: cues.lastOrNull()?.endMs
+            ?: 60_000L).coerceAtLeast(15_000L)
+
+        viewModelScope.launch {
+            _autoHighlightState.value = AutoHighlightUiState.Scanning(
+                progress = 0.25f,
+                message = "Audio Peak နှင့် Climax အခန်းများကို စစ်ဆေးနေသည်...",
+            )
+
+            val audioBuckets = if (pickedVideo != null) {
+                withContext(Dispatchers.IO) {
+                    AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                        context = app,
+                        videoUri = pickedVideo.uri,
+                        durationMsHint = durationMs,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+
+            _autoHighlightState.value = AutoHighlightUiState.Scanning(
+                progress = 0.75f,
+                message = "Plot-Twist နှင့် Action Peak များကို အဆင့်သတ်မှတ်နေသည်...",
+            )
+
+            val moments = withContext(Dispatchers.Default) {
+                AutoHighlightEngine.detectHighlights(
+                    cues = cues,
+                    paragraphs = paragraphs,
+                    totalDurationMs = durationMs,
+                    audioBuckets = audioBuckets,
+                    clipLength = config.clipLength,
+                    maxCount = config.maxHighlights,
+                )
+            }
+
+            _autoHighlightState.value = AutoHighlightUiState.Ready(
+                moments = moments,
+                scannedAudioBuckets = audioBuckets.size,
+                usedAudioWaveAnalysis = audioBuckets.isNotEmpty(),
+            )
+            _snackbarEvents.tryEmit(app.getString(R.string.msg_highlights_found, moments.size))
+        }
+    }
+
+    fun toggleHighlightSelection(highlightId: String) {
+        val current = _autoHighlightState.value as? AutoHighlightUiState.Ready ?: return
+        _autoHighlightState.value = current.copy(
+            moments = current.moments.map { m ->
+                if (m.id == highlightId) m.copy(isSelected = !m.isSelected) else m
+            }
+        )
+    }
+
+    fun jumpToHighlightMoment(moment: HighlightMoment) {
+        val app = getApplication<Application>()
+        _playheadMs.value = moment.startMs.coerceAtLeast(0L)
+        if (moment.matchedCueText.isNotBlank()) {
+            speakCustomText(moment.matchedCueText)
+        }
+        val ts = SrtFormatter.formatDurationReadable(moment.startMs)
+        _snackbarEvents.tryEmit(app.getString(R.string.msg_highlight_jumped, moment.rank, ts))
+    }
+
+    fun openSelectedHighlightsInTimelineEditor() {
+        val app = getApplication<Application>()
+        val ready = _autoHighlightState.value as? AutoHighlightUiState.Ready ?: return
+        val selectedMoments = ready.moments.filter { it.isSelected }
+        if (selectedMoments.isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.err_highlight_no_selection))
+            return
+        }
+
+        val pickedVideo = _selectedVideo.value
+        val successResult = (_uiState.value as? RecapUiState.Success)?.result
+        val sourceCues = syncReport.value?.syncedCues
+            ?: successResult?.srtCues
+            ?: defaultEditorSampleCues()
+        val sourceTitle = pickedVideo?.displayName
+            ?: successResult?.sourceTitle
+            ?: "Mini Recap Highlights"
+
+        val highlightClips = AutoHighlightEngine.buildTimelineClipsFromHighlights(
+            sourceUri = pickedVideo?.uri,
+            moments = selectedMoments,
+        )
+        val rebasedCues = AutoHighlightEngine.rebaseCuesForSelectedHighlights(
+            cues = sourceCues,
+            selectedMoments = selectedMoments,
+        )
+
+        _isTimelinePlaying.value = false
+        activeTtsSpeaker.stop()
+        pendingSplitterClips = emptyList()
+        nextClipSequence = highlightClips.size + 1
+
+        _timelineEditorState.update { existing ->
+            existing.copy(
+                isOpen = true,
+                sourceTitle = sourceTitle,
+                clips = highlightClips,
+                selectedClipId = highlightClips.firstOrNull()?.id,
+                playheadMs = 0L,
+                isPlaying = false,
+                subtitleCues = rebasedCues,
+                exportedFilePath = null,
+                exportError = null,
+                disclaimerConfig = disclaimerStore.state.value,
+                watermarkConfig = watermarkStore.state.value,
+                hardsubMask = hardsubMaskStore.state.value,
+                bgmConfig = bgmStore.state.value,
+                copyrightShield = copyrightShieldStore.state.value,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+        _snackbarEvents.tryEmit(app.getString(R.string.msg_highlights_sent_timeline, selectedMoments.size))
     }
 
     private fun isValidHttpUrl(url: String): Boolean {

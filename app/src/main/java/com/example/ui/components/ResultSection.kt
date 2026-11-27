@@ -76,6 +76,8 @@ import com.example.data.SrtFormatter
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
+import com.example.model.AutoHighlightConfig
+import com.example.model.AutoHighlightUiState
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ContentSegment
@@ -83,6 +85,8 @@ import com.example.model.DeviceSaveState
 import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
+import com.example.model.HighlightClipLength
+import com.example.model.HighlightMoment
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -240,6 +244,13 @@ fun ResultSection(
     onUpdateFairUseCreator: (String) -> Unit = {},
     onAutoFixSmartFairUse: () -> Unit = {},
     onApplySmartDisclaimer: (String) -> Unit = {},
+    autoHighlightConfig: AutoHighlightConfig = AutoHighlightConfig(),
+    autoHighlightState: AutoHighlightUiState = AutoHighlightUiState.Idle,
+    onSelectHighlightClipLength: (HighlightClipLength) -> Unit = {},
+    onScanHighlights: () -> Unit = {},
+    onToggleHighlightSelection: (String) -> Unit = {},
+    onJumpToHighlight: (HighlightMoment) -> Unit = {},
+    onSendHighlightsToTimeline: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -811,6 +822,18 @@ fun ResultSection(
                         )
                     }
                 }
+
+                // Auto Highlight & Climax Finder
+                AutoHighlightCard(
+                    config = autoHighlightConfig,
+                    state = autoHighlightState,
+                    onSelectClipLength = onSelectHighlightClipLength,
+                    onScanClick = onScanHighlights,
+                    onToggleHighlightSelection = onToggleHighlightSelection,
+                    onJumpToHighlight = onJumpToHighlight,
+                    onSendToTimelineEditor = onSendHighlightsToTimeline,
+                    onCopyChapters = onCopyScript,
+                )
 
                 // Smart Fair Use Compliance Audit & 1-Tap Auto-Fix
                 if (smartFairUseReport.criteria.isNotEmpty()) {
