@@ -2,11 +2,13 @@ name: Build Debug APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
   workflow_dispatch:
 
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
 jobs:
   build:
@@ -24,15 +26,7 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          fi
-
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       - name: Decode debug keystore
         run: |
@@ -43,10 +37,10 @@ jobs:
       - name: Build Debug APK
         run: |
           if [ -f ./gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug --no-daemon --stacktrace
           fi
 
       - name: Upload Debug APK
