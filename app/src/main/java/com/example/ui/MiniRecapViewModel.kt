@@ -87,6 +87,7 @@ import com.example.model.EpisodeSplitterState
 import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
+import com.example.model.GeminiTtsModelOption
 import com.example.model.HighlightClipLength
 import com.example.model.HighlightMoment
 import com.example.model.ImportedSrtDocument
@@ -94,6 +95,7 @@ import com.example.model.InputMode
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePreset
 import com.example.model.PacingMismatchStrategy
 import com.example.model.ProcessingStage
 import com.example.model.ProjectDraft
@@ -177,6 +179,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
             voiceStore = neuralVoiceStore,
             neuralEngine = neuralVoiceEngine,
         )
+    }
+
+    init {
+        neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
     }
 
     private val geminiRepository: GeminiRecapAiRepository by lazy {
@@ -826,6 +832,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun saveLocalApiKey(rawKey: String) {
         apiKeyStore.saveLocalApiKey(rawKey)
+        syncNeuralGeminiKeyFromStore()
         val app = getApplication<Application>()
         if (rawKey.isNotBlank()) {
             _snackbarEvents.tryEmit(app.getString(R.string.msg_api_key_saved))
@@ -836,6 +843,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun clearLocalApiKey() {
         apiKeyStore.clearLocalApiKey()
+        syncNeuralGeminiKeyFromStore()
         _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_api_key_cleared))
     }
 
@@ -1421,11 +1429,76 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun syncNeuralGeminiKeyFromStore() {
+        neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
+    }
+
     fun selectNeuralVoiceEngine(engine: NeuralVoiceEngineType) {
         activeTtsSpeaker.stop()
+        syncNeuralGeminiKeyFromStore()
         neuralVoiceStore.selectEngine(engine)
         _syncedVoiceWavPath.value = null
         _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun selectGeminiTtsModel(model: GeminiTtsModelOption) {
+        neuralVoiceStore.selectGeminiTtsModel(model)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun selectGeminiNeuralVoice(voiceName: String) {
+        neuralVoiceStore.selectGeminiVoice(voiceName)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun updateGeminiVoiceActingStyle(style: String) {
+        neuralVoiceStore.updateGeminiActingStyle(style)
+        _syncedVoiceWavPath.value = null
+    }
+
+    fun previewVoiceSample(
+        sampleTextOverride: String? = null,
+        presetOverride: NeuralVoicePreset? = null,
+    ) {
+        syncNeuralGeminiKeyFromStore()
+        val app = getApplication<Application>()
+
+        if (presetOverride != null) {
+            activeTtsSpeaker.stop()
+            neuralVoiceStore.selectEngine(presetOverride.engine)
+            when (presetOverride.engine) {
+                NeuralVoiceEngineType.GEMINI_TTS -> neuralVoiceStore.selectGeminiVoice(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.AZURE_NEURAL_MM -> neuralVoiceStore.selectAzureVoice(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.ELEVENLABS -> neuralVoiceStore.selectElevenLabsVoice(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.FISH_AUDIO -> neuralVoiceStore.selectFishReferenceId(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.OPENAI_TTS -> neuralVoiceStore.selectOpenAiVoice(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.DEVICE_TTS -> Unit
+            }
+            _syncedVoiceWavPath.value = null
+        } else if (ttsState.value.isSpeaking) {
+            activeTtsSpeaker.stop()
+            return
+        }
+
+        val cfg = neuralVoiceStore.state.value
+        if (cfg.engine != NeuralVoiceEngineType.DEVICE_TTS && !cfg.isEngineReady(cfg.engine)) {
+            _snackbarEvents.tryEmit(app.getString(R.string.nv_need_key_hint, cfg.engine.displayName))
+            return
+        }
+
+        val sample = sampleTextOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: app.getString(R.string.nv_preview_default_sample)
+
+        activeTtsSpeaker.speakParagraphsTuned(
+            paragraphs = listOf(sample),
+            profile = _selectedVoice.value,
+            speechRateMultiplier = _ttsSpeechRate.value,
+            pitchMultiplier = _ttsPitch.value,
+        )
+    }
+
+    fun stopVoicePreview() {
+        activeTtsSpeaker.stop()
     }
 
     fun saveAzureVoiceCredentials(apiKey: String, region: String) {

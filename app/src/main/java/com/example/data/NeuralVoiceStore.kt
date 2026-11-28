@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ClonedVoiceEntry
 import com.example.model.ElevenLabsModelOption
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,10 @@ interface NeuralVoiceStore {
     val state: StateFlow<NeuralVoiceConfig>
     fun selectEngine(engine: NeuralVoiceEngineType)
     fun syncFromProfile(profile: BurmeseVoiceProfile)
+    fun syncGeminiApiKey(apiKey: String)
+    fun selectGeminiTtsModel(model: GeminiTtsModelOption)
+    fun selectGeminiVoice(voiceName: String)
+    fun updateGeminiActingStyle(style: String)
     fun saveAzureCredentials(apiKey: String, region: String)
     fun clearAzureCredentials()
     fun selectAzureVoice(voiceName: String)
@@ -76,6 +81,8 @@ class SharedPreferencesNeuralVoiceStore(
         Context.MODE_PRIVATE,
     )
 
+    private var syncedGeminiApiKey: String = ""
+
     private val _state = MutableStateFlow(loadConfig())
     override val state: StateFlow<NeuralVoiceConfig> = _state.asStateFlow()
 
@@ -85,6 +92,9 @@ class SharedPreferencesNeuralVoiceStore(
     }
 
     override fun syncFromProfile(profile: BurmeseVoiceProfile) {
+        val editor = prefs.edit()
+        var changed = false
+
         val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
         val shouldSwitchAzure = currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE ||
             currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE ||
@@ -95,9 +105,52 @@ class SharedPreferencesNeuralVoiceStore(
             } else {
                 NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
             }
-            prefs.edit().putString(KEY_AZURE_VOICE, mapped).apply()
+            editor.putString(KEY_AZURE_VOICE, mapped)
+            changed = true
+        }
+
+        val currentGemini = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE).orEmpty()
+        val shouldSwitchGemini = currentGemini == NeuralVoiceConfig.DEFAULT_GEMINI_VOICE ||
+            currentGemini == NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE ||
+            currentGemini.isBlank()
+        if (shouldSwitchGemini) {
+            val mappedGemini = if (profile == BurmeseVoiceProfile.NILA) {
+                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
+            }
+            editor.putString(KEY_GEMINI_VOICE, mappedGemini)
+            changed = true
+        }
+
+        if (changed) {
+            editor.apply()
             _state.value = loadConfig()
         }
+    }
+
+    override fun syncGeminiApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        if (cleaned == syncedGeminiApiKey) return
+        syncedGeminiApiKey = cleaned
+        _state.value = loadConfig()
+    }
+
+    override fun selectGeminiTtsModel(model: GeminiTtsModelOption) {
+        prefs.edit().putString(KEY_GEMINI_TTS_MODEL, model.name).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectGeminiVoice(voiceName: String) {
+        val cleaned = voiceName.trim()
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_GEMINI_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun updateGeminiActingStyle(style: String) {
+        prefs.edit().putString(KEY_GEMINI_STYLE, style.trim()).apply()
+        _state.value = loadConfig()
     }
 
     override fun saveAzureCredentials(apiKey: String, region: String) {
@@ -238,12 +291,22 @@ class SharedPreferencesNeuralVoiceStore(
             ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
             ?: NeuralVoiceEngineType.DEVICE_TTS
 
+        val geminiModel = prefs.getString(KEY_GEMINI_TTS_MODEL, null)
+            ?.let { runCatching { GeminiTtsModelOption.valueOf(it) }.getOrNull() }
+            ?: GeminiTtsModelOption.FLASH_2_5_TTS
+
         val elevenModel = prefs.getString(KEY_ELEVENLABS_MODEL, null)
             ?.let { runCatching { ElevenLabsModelOption.valueOf(it) }.getOrNull() }
             ?: ElevenLabsModelOption.FLASH_V2_5
 
         return NeuralVoiceConfig(
             engine = engine,
+            geminiApiKey = syncedGeminiApiKey,
+            geminiTtsModel = geminiModel,
+            geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE },
+            geminiActingStyle = prefs.getString(KEY_GEMINI_STYLE, NeuralVoiceConfig.DEFAULT_GEMINI_STYLE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_STYLE },
             azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim(),
             azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION },
@@ -269,6 +332,9 @@ class SharedPreferencesNeuralVoiceStore(
     companion object {
         private const val PREFS_NAME = "mini_recap_neural_voice_prefs"
         private const val KEY_ENGINE = "nv_engine"
+        private const val KEY_GEMINI_TTS_MODEL = "nv_gemini_tts_model"
+        private const val KEY_GEMINI_VOICE = "nv_gemini_voice"
+        private const val KEY_GEMINI_STYLE = "nv_gemini_style"
         private const val KEY_AZURE_KEY = "nv_azure_key"
         private const val KEY_AZURE_REGION = "nv_azure_region"
         private const val KEY_AZURE_VOICE = "nv_azure_voice"

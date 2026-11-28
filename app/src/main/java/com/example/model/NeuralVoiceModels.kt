@@ -10,6 +10,11 @@ enum class NeuralVoiceEngineType(
         badge = "Offline • Free",
         requiresKey = false,
     ),
+    GEMINI_TTS(
+        displayName = "Gemini Native AI",
+        badge = "Expressive • Uses Gemini Key",
+        requiresKey = true,
+    ),
     AZURE_NEURAL_MM(
         displayName = "Azure Neural MM",
         badge = "မြန်မာ လူသံအစစ်",
@@ -29,6 +34,20 @@ enum class NeuralVoiceEngineType(
         displayName = "OpenAI 4o TTS",
         badge = "Acting Emotion",
         requiresKey = true,
+    ),
+}
+
+enum class GeminiTtsModelOption(
+    val modelId: String,
+    val displayName: String,
+) {
+    FLASH_2_5_TTS(
+        modelId = "gemini-2.5-flash-preview-tts",
+        displayName = "Gemini 2.5 Flash TTS (Fast)",
+    ),
+    PRO_2_5_TTS(
+        modelId = "gemini-2.5-pro-preview-tts",
+        displayName = "Gemini 2.5 Pro TTS (Studio)",
     ),
 }
 
@@ -71,6 +90,152 @@ sealed interface VoiceCloneUiState {
 
 object NeuralVoicePresets {
     val all: List<NeuralVoicePreset> = listOf(
+        // Gemini Native AI Voices (2.5 Flash / Pro TTS)
+        NeuralVoicePreset(
+            id = "gemini_charon",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Charon (Cinema)",
+            subtitle = "Deep Informative Thriller Narrator",
+            isFemale = false,
+            voiceIdOrName = "Charon",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_enceladus",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Enceladus (Drama)",
+            subtitle = "Breathy Intense Storyteller",
+            isFemale = false,
+            voiceIdOrName = "Enceladus",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_fenrir",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Fenrir (Action)",
+            subtitle = "Bold Punchy Action & Anime Recap",
+            isFemale = false,
+            voiceIdOrName = "Fenrir",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_puck",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Puck (Upbeat)",
+            subtitle = "Lively Energetic Hook Narrator",
+            isFemale = false,
+            voiceIdOrName = "Puck",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_kore",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Kore (Firm Female)",
+            subtitle = "Clear Confident Recap Narrator",
+            isFemale = true,
+            voiceIdOrName = "Kore",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_zephyr",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Zephyr (Bright)",
+            subtitle = "Modern K-Drama & Series Voice",
+            isFemale = true,
+            voiceIdOrName = "Zephyr",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_aoede",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Aoede (Warm)",
+            subtitle = "Smooth Conversational Storyteller",
+            isFemale = true,
+            voiceIdOrName = "Aoede",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_sulafat",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Sulafat (Emotion)",
+            subtitle = "Rich Emotional Romance Voice",
+            isFemale = true,
+            voiceIdOrName = "Sulafat",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_algenib",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Algenib (Horror)",
+            subtitle = "Gravelly Thriller & Mystery",
+            isFemale = false,
+            voiceIdOrName = "Algenib",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_orus",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Orus (Crime)",
+            subtitle = "Firm Detective & Suspense",
+            isFemale = false,
+            voiceIdOrName = "Orus",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_alnilam",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Alnilam (Sci-Fi)",
+            subtitle = "Bold Trailer & Action Voice",
+            isFemale = false,
+            voiceIdOrName = "Alnilam",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_umbriel",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Umbriel (Chill)",
+            subtitle = "Easy-Going Long Story",
+            isFemale = false,
+            voiceIdOrName = "Umbriel",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_algieba",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Algieba (Smooth)",
+            subtitle = "Deep Smooth Narrator",
+            isFemale = false,
+            voiceIdOrName = "Algieba",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_rasalgethi",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Rasalgethi (Doc)",
+            subtitle = "Clear Documentary Recap",
+            isFemale = false,
+            voiceIdOrName = "Rasalgethi",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_leda",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Leda (Anime)",
+            subtitle = "Youthful Lively Voice",
+            isFemale = true,
+            voiceIdOrName = "Leda",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_gacrux",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Gacrux (Mature)",
+            subtitle = "Steady Family & K-Drama",
+            isFemale = true,
+            voiceIdOrName = "Gacrux",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_despina",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Despina (Romance)",
+            subtitle = "Soft Smooth Storyteller",
+            isFemale = true,
+            voiceIdOrName = "Despina",
+        ),
+        NeuralVoicePreset(
+            id = "gemini_vindemiatrix",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Vindemiatrix (Gentle)",
+            subtitle = "Emotional Drama Voice",
+            isFemale = true,
+            voiceIdOrName = "Vindemiatrix",
+        ),
+
         // Azure Burmese Neural + Multilingual Cinema Narrators
         NeuralVoicePreset(
             id = "azure_mm_thiha",
@@ -199,6 +364,10 @@ object NeuralVoicePresets {
 
 data class NeuralVoiceConfig(
     val engine: NeuralVoiceEngineType = NeuralVoiceEngineType.DEVICE_TTS,
+    val geminiApiKey: String = "",
+    val geminiTtsModel: GeminiTtsModelOption = GeminiTtsModelOption.FLASH_2_5_TTS,
+    val geminiVoiceName: String = DEFAULT_GEMINI_VOICE,
+    val geminiActingStyle: String = DEFAULT_GEMINI_STYLE,
     val azureKey: String = "",
     val azureRegion: String = DEFAULT_AZURE_REGION,
     val azureVoiceName: String = DEFAULT_AZURE_VOICE_MALE,
@@ -213,6 +382,9 @@ data class NeuralVoiceConfig(
     val clonedVoices: List<ClonedVoiceEntry> = emptyList(),
     val autoFallbackToDevice: Boolean = true,
 ) {
+    val hasGeminiKey: Boolean
+        get() = geminiApiKey.isNotBlank()
+
     val hasAzureKey: Boolean
         get() = azureKey.isNotBlank() && azureRegion.isNotBlank()
 
@@ -227,6 +399,7 @@ data class NeuralVoiceConfig(
 
     fun isEngineReady(target: NeuralVoiceEngineType): Boolean = when (target) {
         NeuralVoiceEngineType.DEVICE_TTS -> true
+        NeuralVoiceEngineType.GEMINI_TTS -> hasGeminiKey
         NeuralVoiceEngineType.AZURE_NEURAL_MM -> hasAzureKey
         NeuralVoiceEngineType.ELEVENLABS -> hasElevenLabsKey
         NeuralVoiceEngineType.FISH_AUDIO -> hasFishKey
@@ -235,6 +408,10 @@ data class NeuralVoiceConfig(
 
     fun activeVoiceLabel(profile: BurmeseVoiceProfile): String = when (engine) {
         NeuralVoiceEngineType.DEVICE_TTS -> "${profile.shortBurmeseName} (Device)"
+        NeuralVoiceEngineType.GEMINI_TTS -> {
+            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS)
+                .firstOrNull { it.voiceIdOrName == geminiVoiceName }?.label ?: geminiVoiceName
+        }
         NeuralVoiceEngineType.AZURE_NEURAL_MM -> {
             NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.AZURE_NEURAL_MM)
                 .firstOrNull { it.voiceIdOrName == azureVoiceName }?.label ?: azureVoiceName
@@ -258,6 +435,10 @@ data class NeuralVoiceConfig(
     }
 
     companion object {
+        const val DEFAULT_GEMINI_VOICE = "Charon"
+        const val DEFAULT_GEMINI_VOICE_FEMALE = "Kore"
+        const val DEFAULT_GEMINI_STYLE =
+            "Narrate in natural, expressive Burmese movie recap style with engaging pacing and clear emotion."
         const val DEFAULT_AZURE_REGION = "southeastasia"
         const val DEFAULT_AZURE_VOICE_MALE = "my-MM-ThihaNeural"
         const val DEFAULT_AZURE_VOICE_FEMALE = "my-MM-NilarNeural"

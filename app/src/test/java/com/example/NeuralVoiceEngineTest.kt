@@ -7,6 +7,7 @@ import com.example.model.BurmeseVoiceProfile
 import com.example.model.ClonedVoiceEntry
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -144,5 +145,52 @@ class NeuralVoiceEngineTest {
         )
         assertEquals(k1, k2)
         assertNotEquals(k1, k3)
+    }
+
+    @Test
+    fun geminiTtsPayloadAndInlineAudioParsing_produceValidWavAndRespectActingStyle() {
+        val payload = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
+            text = "ဇာတ်လမ်းစပြီ \"မိုးသောက်\"",
+            voiceName = "Charon",
+            actingStyle = "Dramatic thriller narrator",
+        )
+        assertTrue(payload.contains("\"responseModalities\":[\"AUDIO\"]"))
+        assertTrue(payload.contains("\"voiceName\":\"Charon\""))
+        assertTrue(payload.contains("Dramatic thriller narrator:"))
+
+        // Encode 4 bytes of 16-bit LE PCM ("12 34 56 78" -> Base64 "EjRWeA==")
+        val fakeJson = """{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"EjRWeA=="}}]}}]}"""
+        val (sampleRate, rawPcm) = NeuralVoiceEngine.parseGeminiTtsAudioPayload(fakeJson)
+        assertEquals(24_000, sampleRate)
+        assertEquals(4, rawPcm.size)
+        assertEquals(0x12.toByte(), rawPcm[0])
+        assertEquals(0x78.toByte(), rawPcm[3])
+
+        val wavBytes = NeuralVoiceEngine.wrapRawPcmAsWavBytes(rawPcm, sampleRate)
+        assertTrue(NeuralVoiceEngine.isValidPcmWavBytes(wavBytes))
+        val parsed = PcmWavUtils.parseWavPcm(wavBytes)
+        assertEquals(24_000, parsed.sampleRate)
+        assertEquals(2, parsed.samplesMono.size)
+    }
+
+    @Test
+    fun geminiTtsConfigReadiness_andVoiceLabels_workCorrectly() {
+        val missingKey = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            geminiApiKey = "",
+            geminiVoiceName = "Kore",
+        )
+        assertFalse(missingKey.isEngineReady(NeuralVoiceEngineType.GEMINI_TTS))
+
+        val readyConfig = missingKey.copy(geminiApiKey = "AIzaSyTestKeyValue")
+        assertTrue(readyConfig.isEngineReady(NeuralVoiceEngineType.GEMINI_TTS))
+        assertEquals("Kore (Firm Female)", readyConfig.activeVoiceLabel(BurmeseVoiceProfile.NILA))
+        assertEquals("gemini-2.5-flash-preview-tts", NeuralVoiceEngine.resolveActiveModelId(readyConfig))
+
+        val geminiPresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS)
+        assertEquals(18, geminiPresets.size)
+        assertEquals(18, geminiPresets.map { it.voiceIdOrName }.distinct().size)
+        assertTrue(geminiPresets.any { it.voiceIdOrName == "Algenib" })
+        assertTrue(geminiPresets.any { it.voiceIdOrName == "Leda" })
     }
 }

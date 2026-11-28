@@ -46,6 +46,11 @@ class NeuralVoiceEngine(
 
         val activeVoiceId = resolveActiveVoiceId(config, profile)
         val modelId = resolveActiveModelId(config)
+        val extraVariant = when (config.engine) {
+            NeuralVoiceEngineType.GEMINI_TTS -> config.geminiActingStyle.trim()
+            NeuralVoiceEngineType.OPENAI_TTS -> config.openAiActingStyle.trim()
+            else -> ""
+        }
         val cacheKey = computeCacheKey(
             engine = config.engine,
             voiceId = activeVoiceId,
@@ -53,6 +58,7 @@ class NeuralVoiceEngine(
             speechRate = speechRate,
             pitch = pitch,
             text = cleaned,
+            extraVariant = extraVariant,
         )
 
         val cachedFile = cacheDir?.let { File(it, "nv_$cacheKey.wav") }
@@ -63,6 +69,13 @@ class NeuralVoiceEngine(
         }
 
         val synthBytes = when (config.engine) {
+            NeuralVoiceEngineType.GEMINI_TTS -> synthesizeGeminiWavBytes(
+                text = cleaned,
+                apiKey = config.geminiApiKey.trim(),
+                modelId = modelId,
+                voiceName = activeVoiceId,
+                actingStyle = config.geminiActingStyle,
+            )
             NeuralVoiceEngineType.AZURE_NEURAL_MM -> synthesizeAzureWavBytes(
                 text = cleaned,
                 apiKey = config.azureKey.trim(),
@@ -148,6 +161,42 @@ class NeuralVoiceEngine(
                 name = cleanedName,
                 provider = NeuralVoiceEngineType.ELEVENLABS,
             )
+        }
+    }
+
+    private fun synthesizeGeminiWavBytes(
+        text: String,
+        apiKey: String,
+        modelId: String,
+        voiceName: String,
+        actingStyle: String,
+    ): ByteArray {
+        require(apiKey.isNotEmpty()) { "Gemini API key required" }
+        val safeModel = modelId.ifBlank { NeuralVoiceConfig().geminiTtsModel.modelId }
+        val payload = buildGeminiTtsJsonPayload(
+            text = text,
+            voiceName = voiceName,
+            actingStyle = actingStyle,
+        )
+        val url = "$GEMINI_API_BASE/$safeModel:generateContent?key=$apiKey"
+        val request = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val bodyText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gemini TTS error (${response.code}): ${extractErrorMessage(bodyText)}")
+            }
+            val (sampleRate, decodedAudio) = parseGeminiTtsAudioPayload(bodyText)
+            require(decodedAudio.size >= 4) { "Gemini TTS returned empty audio stream" }
+            return if (isValidPcmWavBytes(decodedAudio)) {
+                decodedAudio
+            } else {
+                wrapRawPcmAsWavBytes(decodedAudio, sampleRate)
+            }
         }
     }
 
@@ -273,6 +322,7 @@ class NeuralVoiceEngine(
     companion object {
         const val NEURAL_PCM_SAMPLE_RATE = 24_000
         const val AZURE_PCM_WAV_FORMAT = "riff-24khz-16bit-mono-pcm"
+        const val GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
         const val ELEVENLABS_VOICE_ADD_URL = "https://api.elevenlabs.io/v1/voices/add"
         const val FISH_AUDIO_TTS_URL = "https://api.fish.audio/v1/tts"
         const val OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech"
@@ -282,6 +332,13 @@ class NeuralVoiceEngine(
             profile: BurmeseVoiceProfile,
         ): String = when (config.engine) {
             NeuralVoiceEngineType.DEVICE_TTS -> profile.name
+            NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName.ifBlank {
+                if (profile == BurmeseVoiceProfile.NILA) {
+                    NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
+                } else {
+                    NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
+                }
+            }
             NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName.ifBlank {
                 if (profile == BurmeseVoiceProfile.NILA) {
                     NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
@@ -299,6 +356,7 @@ class NeuralVoiceEngine(
 
         fun resolveActiveModelId(config: NeuralVoiceConfig): String = when (config.engine) {
             NeuralVoiceEngineType.DEVICE_TTS -> "device"
+            NeuralVoiceEngineType.GEMINI_TTS -> config.geminiTtsModel.modelId
             NeuralVoiceEngineType.AZURE_NEURAL_MM -> "azure-neural"
             NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsModel.modelId
             NeuralVoiceEngineType.FISH_AUDIO -> "fish-speech-1.5"
@@ -413,6 +471,72 @@ class NeuralVoiceEngine(
             return """{"model":"gpt-4o-mini-tts","input":"$safeText","voice":"$safeVoice","instructions":"$safeInstr","response_format":"pcm","speed":$safeSpeed}"""
         }
 
+        fun buildGeminiTtsJsonPayload(
+            text: String,
+            voiceName: String,
+            actingStyle: String = "",
+        ): String {
+            val cleanedText = text.trim()
+            val cleanedStyle = actingStyle.trim()
+            val composedPrompt = if (cleanedStyle.isNotEmpty()) {
+                "$cleanedStyle: $cleanedText"
+            } else {
+                cleanedText
+            }
+            val safePrompt = escapeJsonString(composedPrompt)
+            val safeVoice = escapeJsonString(voiceName.trim().ifEmpty { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE })
+            return """{"contents":[{"parts":[{"text":"$safePrompt"}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"$safeVoice"}}}}}"""
+        }
+
+        fun parseGeminiTtsAudioPayload(jsonBody: String): Pair<Int, ByteArray> {
+            val mimeMatch = Regex(""""mimeType"\s*:\s*"([^"]+)"""").find(jsonBody)?.groupValues?.getOrNull(1).orEmpty()
+            val rateMatch = Regex("""rate=(\d+)""").find(mimeMatch)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val sampleRate = rateMatch?.takeIf { it in 8_000..96_000 } ?: NEURAL_PCM_SAMPLE_RATE
+
+            val dataB64 = Regex(""""data"\s*:\s*"([A-Za-z0-9+/=_\-\s]+)"""")
+                .find(jsonBody)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.filterNot { it.isWhitespace() }
+                .orEmpty()
+
+            require(dataB64.isNotEmpty()) {
+                val errHint = extractErrorMessage(jsonBody)
+                "Gemini TTS returned no inline audio data ($errHint)"
+            }
+            return sampleRate to decodeBase64PureKotlin(dataB64)
+        }
+
+        fun decodeBase64PureKotlin(encoded: String): ByteArray {
+            val clean = encoded.trim()
+                .replace('-', '+')
+                .replace('_', '/')
+                .filterNot { it.isWhitespace() }
+            if (clean.isEmpty()) return ByteArray(0)
+
+            val out = java.io.ByteArrayOutputStream((clean.length * 3) / 4)
+            var buffer = 0
+            var bitsCollected = 0
+            for (ch in clean) {
+                if (ch == '=') break
+                val value = when (ch) {
+                    in 'A'..'Z' -> ch.code - 'A'.code
+                    in 'a'..'z' -> ch.code - 'a'.code + 26
+                    in '0'..'9' -> ch.code - '0'.code + 52
+                    '+' -> 62
+                    '/' -> 63
+                    else -> continue
+                }
+                buffer = (buffer shl 6) or value
+                bitsCollected += 6
+                if (bitsCollected >= 8) {
+                    bitsCollected -= 8
+                    out.write((buffer ushr bitsCollected) and 0xFF)
+                }
+            }
+            return out.toByteArray()
+        }
+
         fun parseElevenLabsClonedVoiceId(jsonBody: String): String? {
             val regex = Regex(""""voice_id"\s*:\s*"([^"]+)"""")
             return regex.find(jsonBody)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
@@ -475,8 +599,9 @@ class NeuralVoiceEngine(
             speechRate: Float,
             pitch: Float,
             text: String,
+            extraVariant: String = "",
         ): String {
-            val raw = "${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$text"
+            val raw = "${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }

@@ -587,5 +587,20 @@
     <string name="msg_highlights_sent_timeline">ရွေးချယ်ထားသော Highlight %1$d ခန်းကို Timeline Editor ထဲသို့ ထည့်သွင်းပြီးပါပြီ</string>
     <string name="msg_highlight_jumped">Highlight #%1$d နေရာ (%2$s) သို့ ရွှေ့ပြီးပါပြီ</string>
     <string name="err_highlight_no_selection">Timeline ထဲသို့ ပို့ရန် Highlight အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ။</string>
+
+    <!-- Gemini Native AI Voices & Pre-Recap Voice Preview -->
+    <string name="nv_gemini_box_title">0. Gemini Native AI Voices (No Extra Key Needed)</string>
+    <string name="nv_gemini_model_label">Gemini TTS Model</string>
+    <string name="nv_gemini_style_label">Voice Acting Direction (မြန်မာ Recap လေသံ / Mood)</string>
+    <string name="nv_gemini_key_linked_hint">Account Tab ထဲမှ လက်ရှိ Gemini API Key ကို တိုက်ရိုက် ချိတ်ဆက်သုံးစွဲနေပါသည် (Key အသစ် ထပ်ထည့်ရန်မလိုပါ)</string>
+    <string name="nv_gemini_key_missing_hint">Gemini Native AI အသံသုံးရန် Account Tab တွင် Gemini API Key ထည့်သွင်းပါ</string>
+    <string name="nv_preview_btn">Sample နားထောင်မည်</string>
+    <string name="nv_preview_stop_btn">ရပ်မည်</string>
+    <string name="nv_preview_playing">အသံစမ်းသပ်ဖွင့်နေသည်…</string>
+    <string name="nv_preview_default_sample">ဒီဇာတ်ကားရဲ့ အစမှာတော့ မထင်မှတ်ထားတဲ့ လျှို့ဝှက်ချက်တစ်ခု ပေါ်ပေါက်လာပါတယ်။</string>
+    <string name="prerecap_voice_title">Recap မလုပ်ခင် AI အသံရွေးချယ် &amp; နားထောင်ရန်</string>
+    <string name="prerecap_voice_subtitle">Gemini Native AI, Azure, ElevenLabs, OpenAI နှင့် ဖုန်းအသံများကို အစမ်းနားထောင်ပြီးမှ Recap စတင်နိုင်ပါသည်</string>
+    <string name="prerecap_voice_sample_label">အစမ်းနားထောင်မည့် စာသား (ပြင်ဆင်နိုင်သည်)</string>
+    <string name="prerecap_voice_speed_label">မြန်နှုန်း %.2fx</string>
 </resources>
 

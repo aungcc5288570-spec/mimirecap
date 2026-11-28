@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,12 +21,17 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +69,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ElevenLabsModelOption
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePreset
 import com.example.model.NeuralVoicePresets
+import com.example.model.TtsPlaybackState
 import com.example.model.VoiceCloneUiState
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
@@ -85,6 +95,7 @@ import com.example.ui.theme.PurpleCardSurface
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +108,9 @@ fun NeuralVoiceQuickBar(
     onSelectFishReferenceId: (String) -> Unit,
     onSelectOpenAiVoice: (String) -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onSelectGeminiVoice: (String) -> Unit = {},
+    isPreviewSpeaking: Boolean = false,
+    onPreviewVoice: () -> Unit = {},
 ) {
     Surface(
         color = Obsidian900,
@@ -262,6 +276,7 @@ fun NeuralVoiceQuickBar(
 
                     presets.forEach { preset ->
                         val currentId = when (config.engine) {
+                            NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName
                             NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName
                             NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
                             NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
@@ -278,6 +293,7 @@ fun NeuralVoiceQuickBar(
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     when (config.engine) {
+                                        NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
@@ -331,6 +347,518 @@ fun NeuralVoiceQuickBar(
                     }
                 }
             }
+
+            OutlinedButton(
+                onClick = onPreviewVoice,
+                border = BorderStroke(1.dp, if (isPreviewSpeaking) CrimsonErrorDark else Gold400.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("nv_quick_preview_button"),
+            ) {
+                Icon(
+                    imageVector = if (isPreviewSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = if (isPreviewSpeaking) CrimsonErrorDark else Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isPreviewSpeaking) {
+                        stringResource(R.string.nv_preview_stop_btn)
+                    } else {
+                        stringResource(R.string.nv_preview_btn)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isPreviewSpeaking) CrimsonErrorDark else Gold300,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PreRecapVoicePreviewCard(
+    config: NeuralVoiceConfig,
+    selectedProfile: BurmeseVoiceProfile,
+    ttsState: TtsPlaybackState,
+    speechRate: Float,
+    enabled: Boolean,
+    onSelectVoiceProfile: (BurmeseVoiceProfile) -> Unit,
+    onSelectEngine: (NeuralVoiceEngineType) -> Unit,
+    onSelectGeminiModel: (GeminiTtsModelOption) -> Unit,
+    onSelectGeminiVoice: (String) -> Unit,
+    onSelectAzureVoice: (String) -> Unit,
+    onSelectElevenLabsVoice: (String) -> Unit,
+    onSelectFishReferenceId: (String) -> Unit,
+    onSelectOpenAiVoice: (String) -> Unit,
+    onSpeechRateChange: (Float) -> Unit,
+    onPreviewSample: (String, NeuralVoicePreset?) -> Unit,
+    onStopPreview: () -> Unit,
+    onOpenVoiceSettings: () -> Unit,
+) {
+    val defaultSample = stringResource(R.string.nv_preview_default_sample)
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var sampleDraft by rememberSaveable { mutableStateOf(defaultSample) }
+    val isSpeaking = ttsState.isSpeaking
+
+    Surface(
+        color = Obsidian950,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, if (expanded) Gold400.copy(alpha = 0.6f) else PurpleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pre_recap_voice_preview_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.prerecap_voice_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = "${config.engine.displayName} • ${config.activeVoiceLabel(selectedProfile)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (config.isEngineReady(config.engine)) EmeraldSuccessDark else Gold300,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Surface(
+                        color = if (isSpeaking) CrimsonTintDark else GoldTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, if (isSpeaking) CrimsonErrorDark else Gold400),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = enabled) {
+                                if (isSpeaking) {
+                                    onStopPreview()
+                                } else {
+                                    onPreviewSample(sampleDraft, null)
+                                }
+                            }
+                            .testTag("prerecap_quick_play_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(
+                                    if (isSpeaking) R.string.nv_preview_stop_btn else R.string.nv_preview_btn
+                                ),
+                                tint = if (isSpeaking) CrimsonErrorDark else Gold300,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (isSpeaking) "Stop" else "Listen",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSpeaking) CrimsonErrorDark else Gold300,
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = { expanded = !expanded }) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = Slate400,
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.prerecap_voice_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+
+                    // Base Burmese Voice Gender / Profile (Thiha vs Nila)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            BurmeseVoiceProfile.THIHA to stringResource(R.string.voice_thiha_name),
+                            BurmeseVoiceProfile.NILA to stringResource(R.string.voice_nila_name),
+                        ).forEach { (profile, label) ->
+                            val picked = selectedProfile == profile
+                            Surface(
+                                color = if (picked) PurpleTintDark else PurpleCardSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (picked) PurpleAccent400 else PurpleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(enabled = enabled) { onSelectVoiceProfile(profile) },
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (picked) PureWhite else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Engine Selector Chips
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NeuralVoiceEngineType.entries.forEach { engine ->
+                            val selected = config.engine == engine
+                            val ready = config.isEngineReady(engine)
+                            Surface(
+                                color = if (selected) GoldTintDark else PurpleCardSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (selected) 1.3.dp else 1.dp,
+                                    color = if (selected) Gold400 else PurpleBorder,
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(enabled = enabled) { onSelectEngine(engine) }
+                                    .testTag("prerecap_engine_${engine.name}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = engine.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Gold300 else PureWhite,
+                                    )
+                                    Text(
+                                        text = if (engine == NeuralVoiceEngineType.DEVICE_TTS || ready) {
+                                            engine.badge
+                                        } else {
+                                            "Key Needed"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            engine == NeuralVoiceEngineType.DEVICE_TTS -> Slate400
+                                            ready -> EmeraldSuccessDark
+                                            else -> Gold300
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Gemini TTS Model toggle when Gemini Native AI is active
+                    if (config.engine == NeuralVoiceEngineType.GEMINI_TTS) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GeminiTtsModelOption.entries.forEach { option ->
+                                val picked = config.geminiTtsModel == option
+                                Surface(
+                                    color = if (picked) GoldTintDark else PurpleCardElevated,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(enabled = enabled) { onSelectGeminiModel(option) },
+                                ) {
+                                    Text(
+                                        text = option.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (picked) Gold300 else Slate200,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Voice Character Presets (tap selects + previews immediately!)
+                    if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) {
+                        val presets = remember(config.engine) { NeuralVoicePresets.presetsFor(config.engine) }
+                        val clonedForEngine = remember(config.engine, config.clonedVoices) {
+                            config.clonedVoices.filter { it.provider == config.engine }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            clonedForEngine.forEach { clone ->
+                                val activeId = when (config.engine) {
+                                    NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
+                                    NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
+                                    else -> ""
+                                }
+                                val picked = activeId == clone.voiceId
+                                Surface(
+                                    color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, if (picked) Gold400 else PurpleAccent400),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(enabled = enabled) {
+                                            when (config.engine) {
+                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
+                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
+                                                else -> Unit
+                                            }
+                                            onPreviewSample(sampleDraft, null)
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Gold400,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "${clone.name} (Clone)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (picked) Gold300 else PureWhite,
+                                        )
+                                    }
+                                }
+                            }
+
+                            presets.forEach { preset ->
+                                val currentId = when (config.engine) {
+                                    NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName
+                                    NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName
+                                    NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
+                                    NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
+                                    NeuralVoiceEngineType.OPENAI_TTS -> config.openAiVoice
+                                    NeuralVoiceEngineType.DEVICE_TTS -> ""
+                                }
+                                val picked = currentId == preset.voiceIdOrName
+                                Surface(
+                                    color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(enabled = enabled) {
+                                            when (preset.engine) {
+                                                NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                            }
+                                            onPreviewSample(sampleDraft, preset)
+                                        }
+                                        .testTag("prerecap_preset_${preset.id}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = if (picked) Gold400 else PurpleAccent300,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (picked) PureWhite else Slate200,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!config.isEngineReady(config.engine)) {
+                            Surface(
+                                color = GoldTintDark,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.nv_need_key_hint, config.engine.displayName),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Gold300,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = onOpenVoiceSettings) {
+                                        Text(
+                                            text = stringResource(R.string.nv_open_voice_keys_btn),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Gold400,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Speed Chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, stringResource(R.string.prerecap_voice_speed_label), speechRate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                        listOf(0.85f, 1.0f, 1.15f, 1.30f).forEach { rateOpt ->
+                            val picked = kotlin.math.abs(speechRate - rateOpt) < 0.04f
+                            Surface(
+                                color = if (picked) GoldTintDark else PurpleCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(enabled = enabled) { onSpeechRateChange(rateOpt) },
+                            ) {
+                                Text(
+                                    text = "${rateOpt}x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (picked) Gold300 else Slate200,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // Sample Burmese Sentence + Listen Button
+                    OutlinedTextField(
+                        value = sampleDraft,
+                        onValueChange = { sampleDraft = it },
+                        enabled = enabled,
+                        minLines = 2,
+                        maxLines = 3,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.prerecap_voice_sample_label),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                            cursorColor = Gold400,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("prerecap_voice_sample_input"),
+                    )
+
+                    Button(
+                        onClick = {
+                            if (isSpeaking) {
+                                onStopPreview()
+                            } else {
+                                onPreviewSample(sampleDraft, null)
+                            }
+                        },
+                        enabled = enabled,
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSpeaking) CrimsonErrorDark else PurpleAccent500,
+                            contentColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("prerecap_voice_play_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSpeaking) {
+                                stringResource(R.string.nv_preview_stop_btn)
+                            } else {
+                                stringResource(R.string.nv_preview_btn)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -355,6 +883,11 @@ fun NeuralVoiceAccountCard(
     onClearOpenAiKey: () -> Unit,
     onUpdateOpenAiStyle: (String) -> Unit,
     onToggleAutoFallback: (Boolean) -> Unit,
+    onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
+    onSelectGeminiVoice: (String) -> Unit = {},
+    onUpdateGeminiActingStyle: (String) -> Unit = {},
+    isPreviewSpeaking: Boolean = false,
+    onPreviewVoice: () -> Unit = {},
 ) {
     val clipboardManager = LocalClipboardManager.current
     var azureKeyDraft by remember { mutableStateOf(config.azureKey) }
@@ -369,12 +902,17 @@ fun NeuralVoiceAccountCard(
     var fishRefDraft by remember { mutableStateOf(config.fishReferenceId) }
     var revealFish by remember { mutableStateOf(false) }
 
+    var geminiStyleDraft by remember { mutableStateOf(config.geminiActingStyle) }
+
     var openAiKeyDraft by remember { mutableStateOf(config.openAiKey) }
     var openAiStyleDraft by remember { mutableStateOf(config.openAiActingStyle) }
     var revealOpenAi by remember { mutableStateOf(false) }
 
     var inlineNotice by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(config.geminiActingStyle) {
+        geminiStyleDraft = config.geminiActingStyle
+    }
     LaunchedEffect(config.azureKey, config.azureRegion) {
         if (config.azureKey.isNotEmpty() || azureKeyDraft.isEmpty()) azureKeyDraft = config.azureKey
         azureRegionDraft = config.azureRegion
@@ -539,7 +1077,181 @@ fun NeuralVoiceAccountCard(
                 }
             }
 
+            // Test Current Voice Right in Account Studio
+            Button(
+                onClick = onPreviewVoice,
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPreviewSpeaking) CrimsonErrorDark else PurpleAccent500,
+                    contentColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("account_nv_preview_button"),
+            ) {
+                Icon(
+                    imageVector = if (isPreviewSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isPreviewSpeaking) {
+                        stringResource(R.string.nv_preview_stop_btn)
+                    } else {
+                        "${stringResource(R.string.nv_preview_btn)} (${config.engine.displayName})"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
             HorizontalDivider(color = PurpleBorder)
+
+            // 0) Gemini Native AI Voices (Zero extra key required when Gemini Key exists)
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (config.hasGeminiKey) EmeraldSuccessDark.copy(alpha = 0.55f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("nv_gemini_studio_box"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.nv_gemini_box_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        Text(
+                            text = if (config.hasGeminiKey) "Linked ✓" else "Key Needed",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (config.hasGeminiKey) EmeraldSuccessDark else Gold300,
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(
+                            if (config.hasGeminiKey) R.string.nv_gemini_key_linked_hint else R.string.nv_gemini_key_missing_hint
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (config.hasGeminiKey) EmeraldSuccessDark else Slate400,
+                    )
+
+                    Text(
+                        text = stringResource(R.string.nv_gemini_model_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate400,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GeminiTtsModelOption.entries.forEach { option ->
+                            val picked = config.geminiTtsModel == option
+                            Surface(
+                                color = if (picked) GoldTintDark else PurpleCardElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onSelectGeminiTtsModel(option) },
+                            ) {
+                                Text(
+                                    text = option.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (picked) Gold300 else Slate200,
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS).forEach { preset ->
+                            val picked = config.geminiVoiceName == preset.voiceIdOrName
+                            Surface(
+                                color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        onSelectGeminiVoice(preset.voiceIdOrName)
+                                        onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
+                                    }
+                                    .testTag("account_gemini_voice_${preset.id}"),
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (picked) Gold300 else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = geminiStyleDraft,
+                        onValueChange = {
+                            geminiStyleDraft = it
+                            onUpdateGeminiActingStyle(it)
+                        },
+                        minLines = 2,
+                        maxLines = 3,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.nv_gemini_style_label),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("nv_gemini_style_input"),
+                    )
+                }
+            }
 
             // 1) Azure Speech Burmese Neural Credentials
             VoiceKeyCredentialBox(

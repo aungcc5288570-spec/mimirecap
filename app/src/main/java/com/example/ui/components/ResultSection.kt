@@ -233,10 +233,12 @@ fun ResultSection(
     onAppendCliffhangerOutro: (String) -> Unit = {},
     neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
     onSelectElevenLabsVoice: (String) -> Unit = {},
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
+    onPreviewVoiceSample: () -> Unit = {},
     smartFairUseConfig: SmartFairUseConfig = SmartFairUseConfig(),
     smartFairUseReport: SmartFairUseReport = SmartFairUseReport(),
     onSelectFairUsePlatform: (FairUsePlatformTarget) -> Unit = {},
@@ -364,10 +366,12 @@ fun ResultSection(
                     onGenerateAudioWav = onGenerateAudioWav,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
                     onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectGeminiVoice = onSelectGeminiVoice,
                     onSelectAzureVoice = onSelectAzureVoice,
                     onSelectElevenLabsVoice = onSelectElevenLabsVoice,
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
+                    onPreviewVoiceSample = onPreviewVoiceSample,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
             } else {
@@ -436,10 +440,12 @@ fun ResultSection(
                     onGenerateAudioWav = onGenerateAudioWav,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
                     onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectGeminiVoice = onSelectGeminiVoice,
                     onSelectAzureVoice = onSelectAzureVoice,
                     onSelectElevenLabsVoice = onSelectElevenLabsVoice,
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
+                    onPreviewVoiceSample = onPreviewVoiceSample,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
 
@@ -947,10 +953,12 @@ private fun TtsListenPanel(
     onGenerateAudioWav: () -> Unit,
     onSaveAudioWav: () -> Unit,
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
     onSelectElevenLabsVoice: (String) -> Unit = {},
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
+    onPreviewVoiceSample: () -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
 ) {
     Surface(
@@ -1034,6 +1042,9 @@ private fun TtsListenPanel(
                 onSelectFishReferenceId = onSelectFishReferenceId,
                 onSelectOpenAiVoice = onSelectOpenAiVoice,
                 onOpenVoiceSettings = onOpenVoiceSettings,
+                onSelectGeminiVoice = onSelectGeminiVoice,
+                isPreviewSpeaking = ttsState.isSpeaking,
+                onPreviewVoice = onPreviewVoiceSample,
             )
 
             // Speech Rate & Voice Pitch Controls

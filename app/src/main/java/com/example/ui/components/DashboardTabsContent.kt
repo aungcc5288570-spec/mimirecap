@@ -86,6 +86,7 @@ import com.example.model.BurmeseVoiceProfile
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
 import com.example.model.ElevenLabsModelOption
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.ProjectDraft
@@ -551,6 +552,11 @@ fun AccountTab(
     onClearOpenAiTtsKey: () -> Unit = {},
     onUpdateOpenAiActingStyle: (String) -> Unit = {},
     onToggleNeuralAutoFallback: (Boolean) -> Unit = {},
+    onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
+    onSelectGeminiVoice: (String) -> Unit = {},
+    onUpdateGeminiActingStyle: (String) -> Unit = {},
+    isPreviewSpeaking: Boolean = false,
+    onPreviewVoice: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val servers = listOf(
@@ -771,6 +777,11 @@ fun AccountTab(
             onClearOpenAiKey = onClearOpenAiTtsKey,
             onUpdateOpenAiStyle = onUpdateOpenAiActingStyle,
             onToggleAutoFallback = onToggleNeuralAutoFallback,
+            onSelectGeminiTtsModel = onSelectGeminiTtsModel,
+            onSelectGeminiVoice = onSelectGeminiVoice,
+            onUpdateGeminiActingStyle = onUpdateGeminiActingStyle,
+            isPreviewSpeaking = isPreviewSpeaking,
+            onPreviewVoice = onPreviewVoice,
         )
 
         // Persistent Auto Disclaimer settings

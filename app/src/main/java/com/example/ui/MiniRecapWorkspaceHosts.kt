@@ -60,6 +60,10 @@ internal fun UploadSectionHost(
     val importedSrt by viewModel.importedSrt.collectAsStateWithLifecycle()
     val viralScriptConfig by viewModel.viralScriptConfig.collectAsStateWithLifecycle()
     val turboConfig by viewModel.turboConfig.collectAsStateWithLifecycle()
+    val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
+    val selectedVoice by viewModel.selectedVoice.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val ttsSpeechRate by viewModel.ttsSpeechRate.collectAsStateWithLifecycle()
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -129,6 +133,22 @@ internal fun UploadSectionHost(
         onToggleVadSilenceSkip = viewModel::toggleVadSilenceSkip,
         onToggleFastKeyframeCut = viewModel::toggleFastKeyframeCut,
         onToggleParallelNeuralTts = viewModel::toggleParallelNeuralTts,
+        neuralVoiceConfig = neuralVoiceConfig,
+        selectedVoiceProfile = selectedVoice,
+        ttsState = ttsState,
+        ttsSpeechRate = ttsSpeechRate,
+        onSelectVoiceProfile = viewModel::selectVoice,
+        onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
+        onSelectGeminiTtsModel = viewModel::selectGeminiTtsModel,
+        onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
+        onSelectAzureVoice = viewModel::selectAzureNeuralVoice,
+        onSelectElevenLabsVoice = viewModel::selectElevenLabsVoice,
+        onSelectFishReferenceId = viewModel::selectFishReferenceId,
+        onSelectOpenAiVoice = viewModel::selectOpenAiTtsVoice,
+        onTtsSpeechRateChange = viewModel::updateTtsSpeechRate,
+        onPreviewVoiceSample = viewModel::previewVoiceSample,
+        onStopVoicePreview = viewModel::stopVoicePreview,
+        onOpenVoiceSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
     )
 
     ProcessingSection(uiState = uiState)
@@ -329,10 +349,12 @@ internal fun ResultSectionHost(
         onAppendCliffhangerOutro = viewModel::appendCliffhangerOutroToScript,
         neuralVoiceConfig = neuralVoiceConfig,
         onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
+        onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onSelectAzureVoice = viewModel::selectAzureNeuralVoice,
         onSelectElevenLabsVoice = viewModel::selectElevenLabsVoice,
         onSelectFishReferenceId = viewModel::selectFishReferenceId,
         onSelectOpenAiVoice = viewModel::selectOpenAiTtsVoice,
+        onPreviewVoiceSample = { viewModel.previewVoiceSample() },
         smartFairUseConfig = smartFairUseConfig,
         smartFairUseReport = smartFairUseReport,
         onSelectFairUsePlatform = viewModel::selectFairUsePlatform,
@@ -362,6 +384,7 @@ internal fun AccountTabHost(
     val disclaimerConfig by viewModel.disclaimerConfig.collectAsStateWithLifecycle()
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
     val voiceCloneState by viewModel.voiceCloneState.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
 
     var pendingCloneVoiceName by rememberSaveable { mutableStateOf("My Recap Voice") }
     val pickCloneVoiceSampleLauncher = rememberLauncherForActivityResult(
@@ -420,6 +443,11 @@ internal fun AccountTabHost(
         onClearOpenAiTtsKey = viewModel::clearOpenAiTtsKey,
         onUpdateOpenAiActingStyle = viewModel::updateOpenAiActingStyle,
         onToggleNeuralAutoFallback = viewModel::toggleNeuralAutoFallback,
+        onSelectGeminiTtsModel = viewModel::selectGeminiTtsModel,
+        onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
+        onUpdateGeminiActingStyle = viewModel::updateGeminiVoiceActingStyle,
+        isPreviewSpeaking = ttsState.isSpeaking,
+        onPreviewVoice = { viewModel.previewVoiceSample() },
     )
 }
 

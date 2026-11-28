@@ -78,13 +78,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SrtFormatter
+import com.example.model.BurmeseVoiceProfile
 import com.example.model.ExtractedUrlMetadata
+import com.example.model.GeminiTtsModelOption
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
+import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePreset
 import com.example.model.RecapTargetLanguage
 import com.example.model.RecapSpeedPreset
 import com.example.model.ScriptNarrativeTone
 import com.example.model.SelectedVideoInfo
+import com.example.model.TtsPlaybackState
 import com.example.model.TurboPipelineConfig
 import com.example.model.UrlInspectionState
 import com.example.model.ViralScriptConfig
@@ -145,6 +151,22 @@ fun UploadSection(
     onToggleVadSilenceSkip: (Boolean) -> Unit = {},
     onToggleFastKeyframeCut: (Boolean) -> Unit = {},
     onToggleParallelNeuralTts: (Boolean) -> Unit = {},
+    neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
+    selectedVoiceProfile: BurmeseVoiceProfile = BurmeseVoiceProfile.THIHA,
+    ttsState: TtsPlaybackState = TtsPlaybackState(),
+    ttsSpeechRate: Float = 1.0f,
+    onSelectVoiceProfile: (BurmeseVoiceProfile) -> Unit = {},
+    onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
+    onSelectGeminiVoice: (String) -> Unit = {},
+    onSelectAzureVoice: (String) -> Unit = {},
+    onSelectElevenLabsVoice: (String) -> Unit = {},
+    onSelectFishReferenceId: (String) -> Unit = {},
+    onSelectOpenAiVoice: (String) -> Unit = {},
+    onTtsSpeechRateChange: (Float) -> Unit = {},
+    onPreviewVoiceSample: (String, NeuralVoicePreset?) -> Unit = { _, _ -> },
+    onStopVoicePreview: () -> Unit = {},
+    onOpenVoiceSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -235,6 +257,26 @@ fun UploadSection(
                 onToggleVad = onToggleVadSilenceSkip,
                 onToggleFastCut = onToggleFastKeyframeCut,
                 onToggleParallelTts = onToggleParallelNeuralTts,
+            )
+
+            PreRecapVoicePreviewCard(
+                config = neuralVoiceConfig,
+                selectedProfile = selectedVoiceProfile,
+                ttsState = ttsState,
+                speechRate = ttsSpeechRate,
+                enabled = !isProcessing,
+                onSelectVoiceProfile = onSelectVoiceProfile,
+                onSelectEngine = onSelectNeuralEngine,
+                onSelectGeminiModel = onSelectGeminiTtsModel,
+                onSelectGeminiVoice = onSelectGeminiVoice,
+                onSelectAzureVoice = onSelectAzureVoice,
+                onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                onSelectFishReferenceId = onSelectFishReferenceId,
+                onSelectOpenAiVoice = onSelectOpenAiVoice,
+                onSpeechRateChange = onTtsSpeechRateChange,
+                onPreviewSample = onPreviewVoiceSample,
+                onStopPreview = onStopVoicePreview,
+                onOpenVoiceSettings = onOpenVoiceSettings,
             )
 
             AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
