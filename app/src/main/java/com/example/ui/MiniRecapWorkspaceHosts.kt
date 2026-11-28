@@ -4,16 +4,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ApkInstallLaunchResult
+import com.example.data.AppUpdateManager
 import com.example.model.AppLanguage
+import com.example.model.AppUpdateUiState
 import com.example.model.DashboardTab
 import com.example.model.ProjectDraft
 import com.example.model.RecapUiState
 import com.example.ui.components.AccountTab
+import com.example.ui.components.AppUpdateModalDialog
 import com.example.ui.components.DashboardHomeSection
 import com.example.ui.components.EpisodeSplitterScreen
 import com.example.ui.components.ProcessingSection
@@ -21,6 +28,7 @@ import com.example.ui.components.ResultSection
 import com.example.ui.components.ThumbnailMakerScreen
 import com.example.ui.components.UploadSection
 import com.example.ui.components.VideoTimelineEditorScreen
+import java.io.File
 
 @Composable
 internal fun DashboardHomeHost(
@@ -385,6 +393,7 @@ internal fun AccountTabHost(
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
     val voiceCloneState by viewModel.voiceCloneState.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
     var pendingCloneVoiceName by rememberSaveable { mutableStateOf("My Recap Voice") }
     val pickCloneVoiceSampleLauncher = rememberLauncherForActivityResult(
@@ -448,6 +457,8 @@ internal fun AccountTabHost(
         onUpdateGeminiActingStyle = viewModel::updateGeminiVoiceActingStyle,
         isPreviewSpeaking = ttsState.isSpeaking,
         onPreviewVoice = { viewModel.previewVoiceSample() },
+        isCheckingUpdate = appUpdateState is AppUpdateUiState.Checking,
+        onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
     )
 }
 
@@ -459,6 +470,31 @@ internal fun FullScreenOverlaysHost(
     val thumbnailMakerState by viewModel.thumbnailMakerState.collectAsStateWithLifecycle()
     val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var autoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
+
+    val triggerApkInstall = { apkPath: String ->
+        when (val result = AppUpdateManager.launchApkInstaller(context, File(apkPath))) {
+            ApkInstallLaunchResult.LaunchedInstaller -> Unit
+            ApkInstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                viewModel.notifyUnknownSourcesPermissionNeeded()
+            }
+            is ApkInstallLaunchResult.Failed -> {
+                viewModel.notifyApkInstallError(result.message)
+            }
+        }
+    }
+
+    LaunchedEffect(appUpdateState) {
+        val ready = appUpdateState as? AppUpdateUiState.ReadyToInstall
+        if (ready == null) {
+            autoLaunchedApkPath = null
+        } else if (autoLaunchedApkPath != ready.apkFilePath) {
+            autoLaunchedApkPath = ready.apkFilePath
+            triggerApkInstall(ready.apkFilePath)
+        }
+    }
 
     val createTimelineMp4Launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
@@ -622,4 +658,11 @@ internal fun FullScreenOverlaysHost(
             onToggleFastKeyframeCut = viewModel::toggleFastKeyframeCut,
         )
     }
+
+    AppUpdateModalDialog(
+        state = appUpdateState,
+        onStartUpdate = viewModel::startAppUpdateDownload,
+        onInstallDownloadedApk = { apkPath -> triggerApkInstall(apkPath) },
+        onDismiss = viewModel::dismissAppUpdateDialog,
+    )
 }

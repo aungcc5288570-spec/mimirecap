@@ -6,9 +6,11 @@ import android.util.Log
 import android.util.Patterns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
+import com.example.data.AppUpdateManager
 import com.example.data.AutoDisclaimerFormatter
 import com.example.data.AutoHighlightEngine
 import com.example.data.AutoSocialKitGenerator
@@ -67,6 +69,8 @@ import com.example.data.WatchlistNoteEntity
 import com.example.data.WatchlistRepository
 import com.example.data.WatermarkStore
 import com.example.model.AppLanguage
+import com.example.model.AppUpdateReleaseInfo
+import com.example.model.AppUpdateUiState
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
@@ -181,9 +185,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         )
     }
 
-    init {
-        neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
-    }
+    private val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager() }
 
     private val geminiRepository: GeminiRecapAiRepository by lazy {
         GeminiRecapAiRepository(
@@ -390,10 +392,15 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _importedSrt = MutableStateFlow<ImportedSrtDocument?>(null)
     val importedSrt: StateFlow<ImportedSrtDocument?> = _importedSrt.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
     private var currentDraftId: String = java.util.UUID.randomUUID().toString()
     private var autoSaveJob: Job? = null
     private var thumbnailFrameJob: Job? = null
     private var splitterThumbJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var pendingSplitterClips: List<TimelineClip> = emptyList()
 
     private var nextClipSequence = 2
@@ -476,6 +483,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = false,
     )
+
+    init {
+        neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
+        checkForAppUpdate(manual = false)
+    }
 
     fun selectTab(tab: DashboardTab) {
         _selectedTab.value = tab
@@ -4134,6 +4146,114 @@ class MiniRecapViewModel @JvmOverloads constructor(
             )
         }
         _snackbarEvents.tryEmit(app.getString(R.string.msg_highlights_sent_timeline, selectedMoments.size))
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        val currentState = _appUpdateState.value
+        if (currentState is AppUpdateUiState.Downloading) return
+        if (!manual && currentState is AppUpdateUiState.Available) return
+
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch(Dispatchers.IO) {
+            if (manual) {
+                _appUpdateState.value = AppUpdateUiState.Checking
+            }
+            val latestRelease = runCatching {
+                appUpdateManager.checkLatestReleaseBlocking(
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                )
+            }.getOrNull()
+
+            if (latestRelease != null) {
+                _appUpdateState.value = AppUpdateUiState.Available(latestRelease)
+            } else {
+                if (_appUpdateState.value is AppUpdateUiState.Checking) {
+                    _appUpdateState.value = AppUpdateUiState.Idle
+                }
+                if (manual) {
+                    val app = getApplication<Application>()
+                    _snackbarEvents.tryEmit(
+                        app.getString(R.string.update_up_to_date_msg, "v${BuildConfig.VERSION_NAME}")
+                    )
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload(release: AppUpdateReleaseInfo) {
+        if (_appUpdateState.value is AppUpdateUiState.Downloading) return
+        val app = getApplication<Application>()
+        updateDownloadJob?.cancel()
+        _appUpdateState.value = AppUpdateUiState.Downloading(
+            release = release,
+            progressPercent = 0,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes,
+        )
+
+        updateDownloadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val apkFile = appUpdateManager.downloadApkBlocking(
+                    release = release,
+                    cacheDir = app.cacheDir,
+                    onProgress = { percent, downloaded, total ->
+                        _appUpdateState.value = AppUpdateUiState.Downloading(
+                            release = release,
+                            progressPercent = percent,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                        )
+                    },
+                )
+                _appUpdateState.value = AppUpdateUiState.ReadyToInstall(
+                    release = release,
+                    apkFilePath = apkFile.absolutePath,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "APK update download failed", e)
+                _appUpdateState.value = AppUpdateUiState.Error(
+                    release = release,
+                    message = e.message ?: "APK download failed",
+                )
+            }
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        val release = when (val current = _appUpdateState.value) {
+            is AppUpdateUiState.Available -> current.release
+            is AppUpdateUiState.Downloading -> current.release
+            is AppUpdateUiState.ReadyToInstall -> current.release
+            is AppUpdateUiState.Error -> current.release
+            else -> null
+        }
+        _appUpdateState.value = if (release != null) {
+            AppUpdateUiState.Dismissed(release)
+        } else {
+            AppUpdateUiState.Idle
+        }
+    }
+
+    fun notifyUnknownSourcesPermissionNeeded() {
+        val app = getApplication<Application>()
+        _snackbarEvents.tryEmit(app.getString(R.string.update_perm_hint))
+    }
+
+    fun notifyApkInstallError(message: String) {
+        val current = _appUpdateState.value
+        val release = when (current) {
+            is AppUpdateUiState.ReadyToInstall -> current.release
+            is AppUpdateUiState.Error -> current.release
+            else -> return
+        }
+        _appUpdateState.value = AppUpdateUiState.Error(
+            release = release,
+            message = message,
+        )
     }
 
     private fun isValidHttpUrl(url: String): Boolean {

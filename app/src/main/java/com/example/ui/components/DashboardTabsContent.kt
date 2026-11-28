@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
@@ -557,6 +558,8 @@ fun AccountTab(
     onUpdateGeminiActingStyle: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val servers = listOf(
@@ -821,6 +824,65 @@ fun AccountTab(
                         text = stringResource(R.string.account_privacy_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate400,
+                    )
+                }
+            }
+        }
+
+        // App Version & In-App Auto Update Check
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardSurface,
+            border = BorderStroke(1.dp, PurpleBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("account_app_update_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = if (isCheckingUpdate) {
+                            stringResource(R.string.update_checking_msg)
+                        } else {
+                            stringResource(R.string.update_direct_install_note)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                OutlinedButton(
+                    onClick = onCheckForUpdate,
+                    enabled = !isCheckingUpdate,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("check_app_update_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.update_check_btn),
+                        tint = Gold300,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.update_check_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Gold300,
                     )
                 }
             }

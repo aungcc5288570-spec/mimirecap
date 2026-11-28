@@ -602,5 +602,22 @@
     <string name="prerecap_voice_subtitle">Gemini Native AI, Azure, ElevenLabs, OpenAI နှင့် ဖုန်းအသံများကို အစမ်းနားထောင်ပြီးမှ Recap စတင်နိုင်ပါသည်</string>
     <string name="prerecap_voice_sample_label">အစမ်းနားထောင်မည့် စာသား (ပြင်ဆင်နိုင်သည်)</string>
     <string name="prerecap_voice_speed_label">မြန်နှုန်း %.2fx</string>
+
+    <!-- In-App Auto Update -->
+    <string name="update_dialog_title">🚀 Version အသစ် ရရှိနေပါပြီ (%1$s)</string>
+    <string name="update_dialog_subtitle">Mini Recap %1$s ထွက်ရှိပါပြီ။</string>
+    <string name="update_whats_new_header">အသစ်ပါဝင်ချက်များ:</string>
+    <string name="update_whats_new_fallback">စွမ်းဆောင်ရည် မြှင့်တင်မှုများနှင့် Error ပြင်ဆင်ချက်များ ပါဝင်ပါသည်။</string>
+    <string name="update_direct_install_note">App ထဲမှပင် တိုက်ရိုက် ဒေါင်းလုဒ်ရယူ၍ Install ပြုလုပ်နိုင်ပါသည်</string>
+    <string name="update_btn_now">⚡ ယခု UPDATE ပြုလုပ်မည်</string>
+    <string name="update_btn_retry">⚡ ထပ်မံကြိုးစားမည်</string>
+    <string name="update_btn_install_now">📦 Package Installer ဖွင့်မည်</string>
+    <string name="update_btn_later">နောက်မှ</string>
+    <string name="update_downloading_pct">ဒေါင်းလုဒ်ဆွဲနေသည်… %1$d%%</string>
+    <string name="update_ready_install_hint">APK ဒေါင်းလုဒ် ပြီးဆုံးပါပြီ — Install ဖွင့်မပေးပါက ခလုတ်ကို ထပ်နှိပ်ပါ</string>
+    <string name="update_perm_hint">Install Unknown Apps ခွင့်ပြုချက် ဖွင့်ပေးပြီးနောက် Package Installer ဖွင့်မည် ကို နှိပ်ပါ</string>
+    <string name="update_check_btn">Update စစ်ဆေးမည်</string>
+    <string name="update_checking_msg">Version အသစ် စစ်ဆေးနေသည်…</string>
+    <string name="update_up_to_date_msg">နောက်ဆုံးထွက် Version (%1$s) ကို အသုံးပြုနေပါသည်</string>
 </resources>
 
