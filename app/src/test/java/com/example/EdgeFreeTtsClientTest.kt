@@ -86,4 +86,55 @@ class EdgeFreeTtsClientTest {
         assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("my-MM-NilarNeural", "မင်္ဂလာပါ"))
         assertEquals("th", EdgeFreeTtsClient.mapVoiceToGoogleLang("th-TH-PremwadeeNeural", "สวัสดี"))
     }
+
+    @Test
+    fun normalizeSpeechTextForNaturalPronunciation_cleansMarkdownEmojisAndAddsBurmesePauses() {
+        val raw = "## 🎬 **အပိုင်း (၁)** 🚀\n- မင်္ဂလာပါ။နီလာပါ၊အားလုံးကောင်းကြလား✨"
+        val cleaned = EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(raw)
+
+        assertFalse(cleaned.contains("##"))
+        assertFalse(cleaned.contains("**"))
+        assertFalse(cleaned.contains("🎬"))
+        assertFalse(cleaned.contains("🚀"))
+        assertTrue(cleaned.contains("အပိုင်း (၁)"))
+        assertTrue(cleaned.contains("မင်္ဂလာပါ။ နီလာပါ၊ အားလုံးကောင်းကြလား"))
+    }
+
+    @Test
+    fun splitTextForFreeTts_neverSplitsInsideMyanmarSyllablesOrCombiningMarks() {
+        // Long unspaced Burmese syllable sequence where naive index slicing would chop combining vowels/medials
+        val repeatedSyllables = "ကျောင်းသားများကြိုးစားကြ".repeat(12)
+        val chunks = EdgeFreeTtsClient.splitTextForFreeTts(repeatedSyllables, maxChars = 45)
+
+        assertTrue(chunks.size > 2)
+        assertEquals(repeatedSyllables, chunks.joinToString(""))
+        chunks.forEach { chunk ->
+            val firstChar = chunk.first()
+            val lastChar = chunk.last()
+            assertFalse(
+                "Chunk must not start with Myanmar dependent combining mark: $chunk",
+                firstChar in '\u102B'..'\u103E',
+            )
+            assertFalse(
+                "Chunk must not end on stacked virama: $chunk",
+                lastChar == '\u1039',
+            )
+        }
+    }
+
+    @Test
+    fun resolveEdgeVoiceForText_routesMyanmarTextToNativeMyMmNeuralVoice() {
+        assertEquals(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "ဒီဇာတ်ကားအရမ်းမိုက်တယ်"),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AvaMultilingualNeural", "မင်္ဂလာပါရှင်"),
+        )
+        assertEquals(
+            "en-US-AndrewMultilingualNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans"),
+        )
+    }
 }

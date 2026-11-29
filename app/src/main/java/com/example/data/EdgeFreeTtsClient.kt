@@ -42,8 +42,9 @@ class EdgeFreeTtsClient(
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
-        val resolvedVoice = resolveEdgeVoiceForText(voiceName, cleaned)
-        val chunks = splitTextForFreeTts(cleaned, maxChars = 420)
+        val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
+        val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
+        val chunks = splitTextForFreeTts(spokenText, maxChars = 420)
         val combinedMp3 = ByteArrayOutputStream()
         var lastError: Throwable? = null
 
@@ -99,12 +100,13 @@ class EdgeFreeTtsClient(
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
-        val resolvedVoice = resolveEdgeVoiceForText(voiceName, cleaned)
+        val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
+        val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
         val cacheKey = computeEdgeCacheKey(
             voiceId = resolvedVoice,
             speechRate = speechRate,
             pitch = pitch,
-            text = cleaned,
+            text = spokenText,
         )
         val cachedMp3 = cacheDir?.let { File(it, "edge_$cacheKey.mp3") }
         if (cachedMp3 != null && cachedMp3.exists() && cachedMp3.length() > 128L) {
@@ -114,7 +116,7 @@ class EdgeFreeTtsClient(
         }
 
         val mp3Bytes = synthesizeToMp3BytesBlocking(
-            text = cleaned,
+            text = spokenText,
             voiceName = resolvedVoice,
             speechRate = speechRate,
             pitch = pitch,
@@ -369,6 +371,83 @@ class EdgeFreeTtsClient(
             return -1
         }
 
+        /**
+         * Cleans Markdown, stray formatting symbols, and emojis while preserving Burmese
+         * Unicode syllables and adding natural pause spacing around `။` and `၊` so TTS
+         * pronounces Burmese scripts smoothly without reading raw symbols aloud.
+         */
+        fun normalizeSpeechTextForNaturalPronunciation(raw: String): String {
+            if (raw.isBlank()) return ""
+            var text = raw
+                .replace("\uFEFF", "")
+                .replace("\u200E", "")
+                .replace("\u200F", "")
+                .replace("\u200B", "")
+                .replace("\r\n", "\n")
+
+            // Remove common markdown tokens so TTS does not pronounce "asterisk" or "hashtag"
+            text = text
+                .replace(Regex("""```[\s\S]*?```"""), " ")
+                .replace(Regex("""(?m)^\s{0,3}#{1,6}\s*"""), "")
+                .replace(Regex("""(?m)^\s*[-*•▪▸]+\s+"""), "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("~~", "")
+                .replace("`", "")
+
+            // Strip decorative emojis / pictographs / variation selectors without touching Burmese or CJK/Latin
+            val sb = StringBuilder(text.length)
+            var idx = 0
+            while (idx < text.length) {
+                val cp = text.codePointAt(idx)
+                val charCount = Character.charCount(cp)
+                val isEmojiOrSymbol = cp in 0x1F300..0x1FAFF ||
+                    cp in 0x2600..0x27BF ||
+                    cp == 0xFE0F ||
+                    cp == 0xFE0E
+                if (!isEmojiOrSymbol) {
+                    sb.appendCodePoint(cp)
+                }
+                idx += charCount
+            }
+            text = sb.toString()
+
+            // Normalize Burmese punctuation & line breaks for natural breathing pauses
+            text = text
+                .replace(Regex("""([။၊])([^\s\n”’"')\]])"""), "$1 $2")
+                .replace(Regex("""\n{2,}"""), "။ ")
+                .replace('\n', ' ')
+                .replace(Regex("""[ \t]{2,}"""), " ")
+                .trim()
+
+            return text
+        }
+
+        private fun isMyanmarCombiningOrBoundChar(ch: Char): Boolean {
+            return ch in '\u102B'..'\u103E' || // Dependent vowels, medials, anusvara, virama, asat, visarga
+                ch in '\u1056'..'\u1059' ||
+                ch in '\u1062'..'\u1064' ||
+                ch in '\u1067'..'\u106D' ||
+                ch in '\u1071'..'\u1074' ||
+                ch in '\u1082'..'\u108D' ||
+                ch == '\u109D'
+        }
+
+        private fun adjustToSafeMyanmarBoundary(text: String, targetIdx: Int, minIdx: Int): Int {
+            var idx = targetIdx.coerceIn(minIdx.coerceAtLeast(1), text.length)
+            while (idx > minIdx) {
+                val nextCh = if (idx < text.length) text[idx] else '\u0000'
+                val prevCh = text[idx - 1]
+                // Never split before a combining mark or right after virama (stacked consonant) or opening quote
+                if (isMyanmarCombiningOrBoundChar(nextCh) || prevCh == '\u1039') {
+                    idx--
+                } else {
+                    break
+                }
+            }
+            return idx.coerceAtLeast(1)
+        }
+
         fun splitTextForFreeTts(text: String, maxChars: Int = 420): List<String> {
             val cleaned = text.trim()
             if (cleaned.isEmpty()) return emptyList()
@@ -378,7 +457,7 @@ class EdgeFreeTtsClient(
             var remaining = cleaned
             while (remaining.length > maxChars) {
                 val slice = remaining.substring(0, maxChars)
-                val breakIdx = listOf(
+                val punctOrSpaceIdx = listOf(
                     slice.lastIndexOf('\n'),
                     slice.lastIndexOf('။'),
                     slice.lastIndexOf('.'),
@@ -387,7 +466,23 @@ class EdgeFreeTtsClient(
                     slice.lastIndexOf('၊'),
                     slice.lastIndexOf(','),
                     slice.lastIndexOf(' '),
-                ).maxOrNull()?.takeIf { it >= maxChars / 3 } ?: maxChars
+                ).maxOrNull()?.takeIf { it >= maxChars / 3 }
+
+                val breakIdx = if (punctOrSpaceIdx != null) {
+                    // Include trailing Burmese/ASCII sentence delimiter so pauses fall cleanly at chunk end
+                    val afterPunct = (punctOrSpaceIdx + 1).coerceAtMost(maxChars)
+                    if (remaining[punctOrSpaceIdx] in charArrayOf('။', '.', '!', '?', '၊', ',')) {
+                        afterPunct
+                    } else {
+                        punctOrSpaceIdx
+                    }
+                } else {
+                    adjustToSafeMyanmarBoundary(
+                        text = remaining,
+                        targetIdx = maxChars,
+                        minIdx = (maxChars / 2).coerceAtLeast(1),
+                    )
+                }
 
                 val part = remaining.substring(0, breakIdx).trim()
                 if (part.isNotEmpty()) {
@@ -402,16 +497,38 @@ class EdgeFreeTtsClient(
         }
 
         fun containsMyanmarScript(text: String): Boolean {
-            return text.any { it in '\u1000'..'\u109F' }
+            return text.any { it in '\u1000'..'\u109F' || it in '\uAA60'..'\uAA7F' || it in '\uA9E0'..'\uA9FF' }
         }
 
-        fun resolveEdgeVoiceForText(requestedVoice: String, text: String): String {
+        private fun isLikelyFemaleVoiceName(voiceName: String): Boolean {
+            val lower = voiceName.lowercase(Locale.US)
+            return lower.contains("nilar") ||
+                lower.contains("nila") ||
+                lower.contains("female") ||
+                lower.contains("ava") ||
+                lower.contains("emma") ||
+                lower.contains("premwadee") ||
+                lower.contains("nanami") ||
+                lower.contains("sunhi") ||
+                lower.contains("xiaoxiao") ||
+                lower.contains("kore")
+        }
+
+        fun resolveEdgeVoiceForText(
+            requestedVoice: String,
+            text: String,
+            preferFemale: Boolean = false,
+        ): String {
             val cleaned = requestedVoice.trim()
             if (cleaned.startsWith("my-MM", ignoreCase = true)) {
                 return cleaned
             }
+            val female = preferFemale || isLikelyFemaleVoiceName(cleaned)
+            if (containsMyanmarScript(text)) {
+                return if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
+            }
             if (cleaned.isEmpty()) {
-                return if (containsMyanmarScript(text)) "my-MM-ThihaNeural" else "en-US-AndrewMultilingualNeural"
+                return if (female) "en-US-AvaMultilingualNeural" else "en-US-AndrewMultilingualNeural"
             }
             return cleaned
         }

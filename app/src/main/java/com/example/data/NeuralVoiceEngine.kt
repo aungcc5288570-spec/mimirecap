@@ -72,8 +72,10 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         pitch: Float = 1.0f,
         cacheDir: File? = null,
     ): SynthesizedAudioFiles {
-        val cleaned = text.trim()
-        require(cleaned.isNotEmpty()) { "Text must not be empty" }
+        val rawCleaned = text.trim()
+        require(rawCleaned.isNotEmpty()) { "Text must not be empty" }
+        val cleaned = EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(rawCleaned)
+            .ifBlank { rawCleaned }
         require(config.engine != NeuralVoiceEngineType.DEVICE_TTS) { "Device TTS does not use cloud synthesis" }
 
         val shouldUseFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)

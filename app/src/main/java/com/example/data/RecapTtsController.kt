@@ -277,7 +277,9 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
     ) {
-        val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
+        val cleaned = paragraphs
+            .map { EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(it).ifBlank { it.trim() } }
+            .filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return
 
         val engine = tts
@@ -349,8 +351,10 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         profile: BurmeseVoiceProfile,
         speechRateOverride: Float?,
     ) {
-        val cleaned = text.trim()
-        if (cleaned.isEmpty()) return
+        val rawCleaned = text.trim()
+        if (rawCleaned.isEmpty()) return
+        val cleaned = EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(rawCleaned)
+            .ifBlank { rawCleaned }
         val engine = tts ?: return
         if (!_state.value.isReady || _state.value.isUnavailable) return
 
@@ -387,8 +391,10 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
     ): File? {
-        val cleaned = text.trim()
-        if (cleaned.isEmpty()) return null
+        val rawCleaned = text.trim()
+        if (rawCleaned.isEmpty()) return null
+        val cleaned = EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(rawCleaned)
+            .ifBlank { rawCleaned }
         val engine = tts ?: return null
         if (!_state.value.isReady || _state.value.isUnavailable) return null
 
