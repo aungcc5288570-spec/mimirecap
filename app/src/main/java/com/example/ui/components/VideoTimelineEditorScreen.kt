@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Pause
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,7 +102,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.Font
@@ -111,9 +118,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
+import com.example.data.AnimatedCaptionEngine
 import com.example.data.BgmMixerEngine
 import com.example.data.CanvasLayoutMath
 import com.example.data.CopyrightShieldEngine
@@ -182,6 +189,7 @@ fun VideoTimelineEditorScreen(
     onDeleteSelectedClip: () -> Unit,
     onSelectedClipSpeedChange: (Float) -> Unit,
     onUpdateSubtitleStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
+    onDragSubtitle: (Float, Float) -> Unit = { _, _ -> },
     onSelectCanvasRatio: (CanvasAspectRatio) -> Unit,
     onSelectScaleMode: (VideoScaleMode) -> Unit = {},
     onSelectBackgroundStyle: (CanvasBackgroundStyle) -> Unit = {},
@@ -575,6 +583,7 @@ fun VideoTimelineEditorScreen(
                 activeCue = activeCue,
                 selectedClip = selectedClip,
                 onDragHardsubMask = onDragHardsubMask,
+                onDragSubtitle = onDragSubtitle,
                 onResolvedSourceDimensions = onResolvedSourceDimensions,
                 onBindVideoPlayer = { mp, prepared ->
                     videoPlayer = mp
@@ -721,8 +730,10 @@ fun VideoTimelineEditorScreen(
                         )
                         TimelineToolPanel.SUBTITLE_STYLE -> SubtitleStylePanel(
                             style = state.subtitleStyle,
+                            hardsubMask = state.hardsubMask,
                             disclaimerConfig = state.disclaimerConfig,
                             onUpdateStyle = onUpdateSubtitleStyle,
+                            onUpdateHardsubMask = onUpdateHardsubMask,
                             onToggleDisclaimer = onToggleDisclaimer,
                             onUpdateDisclaimerText = onUpdateDisclaimerText,
                             onResetDisclaimer = onResetDisclaimer,
@@ -881,6 +892,7 @@ private fun TimelinePreviewViewport(
     activeCue: SrtCue?,
     selectedClip: TimelineClip?,
     onDragHardsubMask: (Float, Float) -> Unit,
+    onDragSubtitle: (Float, Float) -> Unit,
     onResolvedSourceDimensions: (Int, Int) -> Unit,
     onBindVideoPlayer: (MediaPlayer?, Boolean) -> Unit,
 ) {
@@ -1228,18 +1240,41 @@ private fun TimelinePreviewViewport(
                 modifier = Modifier.align(wmAlignment),
             )
 
-            // Live Reels / TikTok Animated Burmese Subtitle Overlay
-            val displayCue = activeCue ?: state.subtitleCues.firstOrNull()
-            val fallbackSubtitle = "မြန်မာစာတန်း နမူနာ (Burmese Subtitle Preview)"
-            val yBias = (state.subtitleStyle.verticalPositionFraction * 2f - 1f).coerceIn(-0.82f, 0.88f)
-            LiveAnimatedCaptionPreview(
-                cue = displayCue,
-                fallbackText = fallbackSubtitle,
-                playheadMs = state.playheadMs,
-                style = state.subtitleStyle,
-                fontFamily = fontFamily,
-                modifier = Modifier.align(BiasAlignment(0f, yBias)),
-            )
+            // Live Reels / TikTok Animated Burmese Subtitle Overlay (Draggable X/Y via pointerInput)
+            if (state.subtitleStyle.enabled) {
+                val density = LocalDensity.current
+                val canvasWidthPx = with(density) { targetCanvasW.toPx() }.coerceAtLeast(1f)
+                val canvasHeightPx = with(density) { targetCanvasH.toPx() }.coerceAtLeast(1f)
+                var isDraggingSubtitle by remember { mutableStateOf(false) }
+
+                val displayCue = activeCue ?: state.subtitleCues.firstOrNull()
+                val fallbackSubtitle = "မြန်မာစာတန်း နမူနာ (Burmese Subtitle Preview)"
+                val (xBias, yBias) = AnimatedCaptionEngine.computeSubtitleBiasAlignment(state.subtitleStyle)
+                LiveAnimatedCaptionPreview(
+                    cue = displayCue,
+                    fallbackText = fallbackSubtitle,
+                    playheadMs = state.playheadMs,
+                    style = state.subtitleStyle,
+                    fontFamily = fontFamily,
+                    isDragHighlighted = isDraggingSubtitle || state.activeToolPanel == TimelineToolPanel.SUBTITLE_STYLE,
+                    modifier = Modifier
+                        .align(BiasAlignment(xBias, yBias))
+                        .pointerInput(canvasWidthPx, canvasHeightPx) {
+                            detectDragGestures(
+                                onDragStart = { isDraggingSubtitle = true },
+                                onDragEnd = { isDraggingSubtitle = false },
+                                onDragCancel = { isDraggingSubtitle = false },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    onDragSubtitle(
+                                        dragAmount.x / canvasWidthPx,
+                                        dragAmount.y / canvasHeightPx,
+                                    )
+                                },
+                            )
+                        },
+                )
+            }
         }
 
         // Live Original Audio Ducking / Background Boost envelope HUD badge
@@ -1693,22 +1728,77 @@ private fun ClipToolsPanel(
 @Composable
 private fun SubtitleStylePanel(
     style: SubtitleStyleConfig,
+    hardsubMask: HardsubMaskConfig,
     disclaimerConfig: AutoDisclaimerConfig,
     onUpdateStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
+    onUpdateHardsubMask: ((HardsubMaskConfig) -> HardsubMaskConfig) -> Unit,
     onToggleDisclaimer: (Boolean) -> Unit,
     onUpdateDisclaimerText: (String) -> Unit,
     onResetDisclaimer: () -> Unit,
 ) {
-    CaptionAnimationControls(
-        style = style,
-        onUpdateStyle = onUpdateStyle,
-    )
+    var showFontSizeSheet by remember { mutableStateOf(false) }
+    val selectedFontFamily = remember(style.font) {
+        FontFamily(Font(style.font.fontResId))
+    }
 
-    HorizontalDivider(color = PurpleBorder)
+    // 1. "စာတန်းထိုး ဖွင့်မည်" Master Toggle + Drag-to-Move Hint
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (style.enabled) Gold400.copy(alpha = 0.6f) else PurpleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Subtitles,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.subtitle_enable_toggle),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.subtitle_drag_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (style.enabled) Gold300 else Slate400,
+                        )
+                    }
+                }
+                Switch(
+                    checked = style.enabled,
+                    onCheckedChange = { enabled -> onUpdateStyle { it.copy(enabled = enabled) } },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = Gold400,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("timeline_subtitle_enabled_switch"),
+                )
+            }
+        }
+    }
 
-    // 1. Burmese Font Picker
+    // 2. "ဖောင့်" Burmese Font Picker
     Text(
-        text = "Burmese Font Family",
+        text = stringResource(R.string.subtitle_font_label),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = Slate200,
@@ -1753,68 +1843,393 @@ private fun SubtitleStylePanel(
         }
     }
 
-    // 2. Font Size Slider (12sp..28sp)
+    // 3. "ဖောင့် အရွယ်" (12px - 28px BottomSheet Picker) + "Border အရွယ်"
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .minimumInteractiveComponentSize()
+            .clickable { showFontSizeSheet = true }
+            .testTag("timeline_font_size_picker_btn"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FontDownload,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = stringResource(R.string.subtitle_font_size_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate200,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    color = GoldTintDark,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Gold400),
+                ) {
+                    Text(
+                        text = "${style.fontSizeSp.roundToInt()} px",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("timeline_font_size_value"),
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Choose font size",
+                    tint = Gold300,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+
+    if (showFontSizeSheet) {
+        SubtitleFontSizePickerSheet(
+            selectedSizePx = style.fontSizeSp.roundToInt().coerceIn(12, 28),
+            fontFamily = selectedFontFamily,
+            onSelectSizePx = { px ->
+                onUpdateStyle { it.copy(fontSizeSp = px.toFloat()) }
+            },
+            onDismiss = { showFontSizeSheet = false },
+        )
+    }
+
+    // "Border အရွယ်" Slider
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Font Size",
+                text = stringResource(R.string.subtitle_border_size_label),
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 color = Slate200,
             )
             Text(
-                text = "${style.fontSizeSp.roundToInt()} sp",
+                text = "${String.format(Locale.US, "%.1f", style.borderSizePx)} px",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = Gold300,
-                modifier = Modifier.testTag("timeline_font_size_value"),
+                modifier = Modifier.testTag("timeline_border_size_value"),
             )
         }
         Slider(
-            value = style.fontSizeSp.coerceIn(12f, 28f),
-            onValueChange = { size -> onUpdateStyle { it.copy(fontSizeSp = size) } },
-            valueRange = 12f..28f,
+            value = style.borderSizePx.coerceIn(0f, 6f),
+            onValueChange = { borderPx -> onUpdateStyle { it.copy(borderSizePx = borderPx) } },
+            valueRange = 0f..6f,
             colors = SliderDefaults.colors(
                 thumbColor = Gold400,
                 activeTrackColor = Gold400,
                 inactiveTrackColor = Obsidian800,
             ),
-            modifier = Modifier.testTag("timeline_font_size_slider"),
+            modifier = Modifier.testTag("timeline_border_size_slider"),
         )
     }
 
-    // 3. Text Color Swatches
-    Text(
-        text = "Text Color",
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = Slate200,
+    // 4. "ဖောင့် အရောင်" & "Border အရောင်" (White, Yellow, Sky, Mint, Coral, Black + Hex Input)
+    SubtitleColorPickerRow(
+        title = stringResource(R.string.subtitle_font_color_label),
+        selectedArgb = style.textColorArgb,
+        testTagPrefix = "timeline_text_color",
+        onSelectColor = { argb -> onUpdateStyle { it.copy(textColorArgb = argb) } },
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val textSwatches = listOf(
-            "white" to 0xFFFFFFFFL,
-            "gold" to 0xFFF5C451L,
-            "yellow" to 0xFFFFEB3BL,
-            "cyan" to 0xFF67E8F9L,
-            "rose" to 0xFFFDA4AFL,
-            "mint" to 0xFF6EE7B7L,
+
+    SubtitleColorPickerRow(
+        title = stringResource(R.string.subtitle_border_color_label),
+        selectedArgb = style.borderColorArgb,
+        testTagPrefix = "timeline_border_color",
+        onSelectColor = { argb -> onUpdateStyle { it.copy(borderColorArgb = argb) } },
+    )
+
+    // 5. "စာတန်းထိုး နေရာ" Slider + Quick Top/Mid/Bottom & Center X
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.subtitle_position_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Slate200,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "X:${(style.horizontalPositionFraction * 100).roundToInt()}% • Y:${(style.verticalPositionFraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                    modifier = Modifier.testTag("timeline_subtitle_pos_value"),
+                )
+                if (abs(style.horizontalPositionFraction - 0.50f) > 0.02f) {
+                    Surface(
+                        color = PurpleTintDark,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, PurpleAccent300),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                onUpdateStyle { it.copy(horizontalPositionFraction = 0.50f) }
+                            }
+                            .testTag("timeline_subtitle_center_x_btn"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CenterFocusStrong,
+                                contentDescription = null,
+                                tint = Gold300,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.subtitle_pos_reset_btn),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Gold300,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Slider(
+            value = style.verticalPositionFraction.coerceIn(0.08f, 0.92f),
+            onValueChange = { y -> onUpdateStyle { it.copy(verticalPositionFraction = y) } },
+            valueRange = 0.08f..0.92f,
+            colors = SliderDefaults.colors(
+                thumbColor = Gold400,
+                activeTrackColor = Gold400,
+                inactiveTrackColor = Obsidian800,
+            ),
+            modifier = Modifier.testTag("timeline_subtitle_pos_y_slider"),
         )
-        textSwatches.forEach { (key, argb) ->
-            ColorSwatchDot(
-                color = Color(argb),
-                selected = style.textColorArgb == argb,
-                contentDesc = "Text color $key",
-                onClick = { onUpdateStyle { it.copy(textColorArgb = argb) } },
-                modifier = Modifier.testTag("timeline_text_color_$key"),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "Top" to 0.16f,
+                "Mid" to 0.50f,
+                "Bottom" to 0.85f,
+            ).forEach { (label, frac) ->
+                val selected = abs(style.verticalPositionFraction - frac) < 0.08f
+                Surface(
+                    color = if (selected) GoldTintDark else Obsidian950,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { onUpdateStyle { it.copy(verticalPositionFraction = frac) } },
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) Gold300 else Slate200,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = PurpleBorder)
+
+    // 6. "နောက်ခံ Blur" Toggle + "Blur နေရာ", "Blur အကျယ်", "Blur အမြင့်" Sliders
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (hardsubMask.enabled) Gold400.copy(alpha = 0.65f) else PurpleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BlurOn,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.subtitle_blur_toggle),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.subtitle_blur_section_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                    }
+                }
+                Switch(
+                    checked = hardsubMask.enabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateHardsubMask { it.copy(enabled = enabled) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = Gold400,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("timeline_subtitle_blur_switch"),
+                )
+            }
+
+            // Blur နေရာ (Vertical Position)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_blur_pos_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate200,
+                )
+                Text(
+                    text = "${(hardsubMask.centerYFraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+            Slider(
+                value = hardsubMask.centerYFraction.coerceIn(0.08f, 0.94f),
+                onValueChange = { y ->
+                    onUpdateHardsubMask { it.copy(enabled = true, centerYFraction = y) }
+                },
+                valueRange = 0.08f..0.94f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Gold400,
+                    activeTrackColor = Gold400,
+                    inactiveTrackColor = Obsidian800,
+                ),
+                modifier = Modifier.testTag("timeline_subtitle_blur_pos_slider"),
+            )
+
+            // Blur အကျယ် (Width)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_blur_width_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate200,
+                )
+                Text(
+                    text = "${(hardsubMask.widthFraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+            Slider(
+                value = hardsubMask.widthFraction.coerceIn(0.25f, 1.0f),
+                onValueChange = { w ->
+                    onUpdateHardsubMask { it.copy(enabled = true, widthFraction = w) }
+                },
+                valueRange = 0.25f..1.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Gold400,
+                    activeTrackColor = Gold400,
+                    inactiveTrackColor = Obsidian800,
+                ),
+                modifier = Modifier.testTag("timeline_subtitle_blur_width_slider"),
+            )
+
+            // Blur အမြင့် (Height)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_blur_height_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate200,
+                )
+                Text(
+                    text = "${(hardsubMask.heightFraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PurpleAccent300,
+                )
+            }
+            Slider(
+                value = hardsubMask.heightFraction.coerceIn(0.06f, 0.36f),
+                onValueChange = { h ->
+                    onUpdateHardsubMask { it.copy(enabled = true, heightFraction = h) }
+                },
+                valueRange = 0.06f..0.36f,
+                colors = SliderDefaults.colors(
+                    thumbColor = PurpleAccent300,
+                    activeTrackColor = PurpleAccent400,
+                    inactiveTrackColor = Obsidian800,
+                ),
+                modifier = Modifier.testTag("timeline_subtitle_blur_height_slider"),
             )
         }
     }
 
-    // 4. Background Color Swatches
+    HorizontalDivider(color = PurpleBorder)
+
+    // 7. Caption Animation & Background Pill Color
+    CaptionAnimationControls(
+        style = style,
+        onUpdateStyle = onUpdateStyle,
+    )
+
     Text(
-        text = "Subtitle Background Color",
+        text = stringResource(R.string.subtitle_bg_color_label),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = Slate200,
@@ -1837,37 +2252,6 @@ private fun SubtitleStylePanel(
                 onClick = { onUpdateStyle { it.copy(backgroundColorArgb = argb) } },
                 modifier = Modifier.testTag("timeline_bg_color_$key"),
             )
-        }
-    }
-
-    // 5. Subtitle Vertical Position & Corner Radius
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(
-            "Top" to 0.16f,
-            "Mid" to 0.50f,
-            "Bottom" to 0.85f,
-        ).forEach { (label, frac) ->
-            val selected = kotlin.math.abs(style.verticalPositionFraction - frac) < 0.08f
-            Surface(
-                color = if (selected) GoldTintDark else Obsidian950,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onUpdateStyle { it.copy(verticalPositionFraction = frac) } },
-            ) {
-                Text(
-                    text = "Pos: $label",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) Gold300 else Slate200,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            }
         }
     }
 

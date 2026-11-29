@@ -3,6 +3,8 @@ package com.example
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AnimatedCaptionEngine
+import com.example.data.FastMp4KeyframeCutter
 import com.example.data.MiniRecapDatabase
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.RoomWatchlistRepository
@@ -11,10 +13,15 @@ import com.example.data.TimelineEditorEngine
 import com.example.data.TtsSpeaker
 import com.example.data.VideoAudioMuxer
 import com.example.data.VideoMetadataReader
+import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CanvasAspectRatio
+import com.example.model.OriginalAudioEnvelopeConfig
+import com.example.model.SrtCue
+import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
+import com.example.model.TimelineEditorState
 import com.example.model.TimelineToolPanel
 import com.example.model.TtsPlaybackState
 import com.example.ui.MiniRecapViewModel
@@ -236,5 +243,125 @@ class TimelineEditorTest {
 
         viewModel.closeTimelineEditor()
         assertFalse(viewModel.timelineEditorState.value.isOpen)
+    }
+
+    @Test
+    fun `subtitle drag clamps XY bounds and maps consistently to overlay alignment`() {
+        val base = SubtitleStyleConfig()
+        assertEquals(0.50f, base.horizontalPositionFraction, 0.001f)
+        assertEquals(0.85f, base.verticalPositionFraction, 0.001f)
+
+        val dragged = AnimatedCaptionEngine.applySubtitleDragDelta(
+            style = base,
+            dxFraction = -0.25f,
+            dyFraction = -0.35f,
+        )
+        assertEquals(0.25f, dragged.horizontalPositionFraction, 0.001f)
+        assertEquals(0.50f, dragged.verticalPositionFraction, 0.001f)
+
+        val (xBias, yBias) = AnimatedCaptionEngine.computeSubtitleBiasAlignment(dragged)
+        assertEquals(-0.50f, xBias, 0.001f)
+        assertEquals(0.0f, yBias, 0.001f)
+
+        val clamped = AnimatedCaptionEngine.applySubtitleDragDelta(
+            style = base,
+            dxFraction = 2.5f,
+            dyFraction = -2.5f,
+        )
+        assertEquals(0.94f, clamped.horizontalPositionFraction, 0.001f)
+        assertEquals(0.08f, clamped.verticalPositionFraction, 0.001f)
+    }
+
+    @Test
+    fun `hex color parser and subtitle blur toggle controls update ViewModel and fast cut gate`() = runTest {
+        assertEquals(0xFFFFFFFFL, AnimatedCaptionEngine.parseHexColorArgb("#FFFFFF"))
+        assertEquals(0xFF38BDF8L, AnimatedCaptionEngine.parseHexColorArgb("38bdf8"))
+        assertEquals(0xCC090711L, AnimatedCaptionEngine.parseHexColorArgb("#CC090711"))
+        assertEquals(null, AnimatedCaptionEngine.parseHexColorArgb("#GGGGGG"))
+        assertEquals("#38BDF8", AnimatedCaptionEngine.formatHexColor(0xFF38BDF8L))
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val noOpTts = object : TtsSpeaker {
+            override val state: StateFlow<TtsPlaybackState> = MutableStateFlow(TtsPlaybackState())
+            override fun speakParagraphs(paragraphs: List<String>, profile: BurmeseVoiceProfile) {}
+            override suspend fun synthesizeCueToWav(
+                text: String,
+                utteranceId: String,
+                outFile: File,
+                profile: BurmeseVoiceProfile,
+            ): File? = null
+            override fun stop() {}
+            override fun shutdown() {}
+        }
+
+        val viewModel = MiniRecapViewModel(
+            application = app,
+            repository = PlaceholderRecapAiRepository(),
+            metadataReader = VideoMetadataReader(app),
+            ttsSpeaker = noOpTts,
+            watchlistRepository = watchlistRepository,
+            apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = ""),
+            videoAudioMuxer = VideoAudioMuxer(app, ioDispatcher = testDispatcher),
+        )
+
+        viewModel.openTimelineEditor()
+        viewModel.dragSubtitlePosition(0.15f, -0.20f)
+        val afterDrag = viewModel.timelineEditorState.value.subtitleStyle
+        assertEquals(0.65f, afterDrag.horizontalPositionFraction, 0.001f)
+        assertEquals(0.65f, afterDrag.verticalPositionFraction, 0.001f)
+
+        viewModel.updateSubtitleStyle {
+            it.copy(
+                enabled = false,
+                fontSizeSp = 24f,
+                borderSizePx = 4.5f,
+                borderColorArgb = 0xFF38BDF8L,
+            )
+        }
+        val updatedSub = viewModel.timelineEditorState.value.subtitleStyle
+        assertFalse(updatedSub.enabled)
+        assertEquals(24f, updatedSub.fontSizeSp, 0.001f)
+        assertEquals(4.5f, updatedSub.borderSizePx, 0.001f)
+        assertEquals(0xFF38BDF8L, updatedSub.borderColorArgb)
+
+        viewModel.updateHardsubMask {
+            it.copy(
+                enabled = true,
+                centerYFraction = 0.80f,
+                widthFraction = 0.72f,
+                heightFraction = 0.18f,
+            )
+        }
+        val blurMask = viewModel.timelineEditorState.value.hardsubMask
+        assertTrue(blurMask.enabled)
+        assertEquals(0.80f, blurMask.centerYFraction, 0.001f)
+        assertEquals(0.72f, blurMask.widthFraction, 0.001f)
+        assertEquals(0.18f, blurMask.heightFraction, 0.001f)
+
+        assertFalse(
+            FastMp4KeyframeCutter.canFastCutParts(
+                clipCount = 1,
+                allSameUri = true,
+                allNormalSpeed = true,
+                hasSubtitles = true,
+                disclaimerEnabled = false,
+                watermarkEnabled = false,
+                hardsubMaskEnabled = false,
+                bgmEnabled = false,
+                shieldEnabled = false,
+                hasCropOrZoom = false,
+            )
+        )
+        val disabledSubsState = TimelineEditorState(
+            clips = listOf(TimelineClip("1", "Part 1", android.net.Uri.parse("file:///tmp/a.mp4"), 0L, 4_000L)),
+            subtitleCues = listOf(SrtCue(1, 0L, 1_000L, "Hello")),
+            subtitleStyle = SubtitleStyleConfig(enabled = false),
+            disclaimerConfig = AutoDisclaimerConfig(enabled = false),
+            originalAudioEnvelope = OriginalAudioEnvelopeConfig(
+                duckOriginalAudio = false,
+                backgroundBoostEnabled = false,
+            ),
+        )
+        assertTrue(FastMp4KeyframeCutter.shouldUseFastCopyCut(disabledSubsState))
     }
 }

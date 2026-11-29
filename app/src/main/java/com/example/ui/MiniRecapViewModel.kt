@@ -2999,6 +2999,16 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun dragSubtitlePosition(dxFraction: Float, dyFraction: Float) {
+        updateSubtitleStyle {
+            com.example.data.AnimatedCaptionEngine.applySubtitleDragDelta(
+                style = it,
+                dxFraction = dxFraction,
+                dyFraction = dyFraction,
+            )
+        }
+    }
+
     fun updateCanvasRatio(ratio: CanvasAspectRatio) {
         _timelineEditorState.update {
             it.copy(

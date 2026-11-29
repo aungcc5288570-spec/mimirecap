@@ -69,7 +69,7 @@ object FastMp4KeyframeCutter {
             clipCount = state.clips.size,
             allSameUri = allSameUri,
             allNormalSpeed = allNormalSpeed,
-            hasSubtitles = state.subtitleCues.isNotEmpty(),
+            hasSubtitles = state.subtitleStyle.enabled && state.subtitleCues.isNotEmpty(),
             disclaimerEnabled = state.disclaimerConfig.enabled && state.disclaimerConfig.text.isNotBlank(),
             watermarkEnabled = state.watermarkConfig.enabled,
             hardsubMaskEnabled = state.hardsubMask.enabled,

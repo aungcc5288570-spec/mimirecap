@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.CaptionAnimationStyle
 import com.example.model.SrtCue
+import com.example.model.SubtitleStyleConfig
 import com.example.model.WatermarkPosition
 import kotlin.math.roundToInt
 
@@ -148,6 +149,60 @@ object AnimatedCaptionEngine {
         val b = (argb and 0xFF).toFloat() / 255f
         val luminance = 0.2126f * r + 0.7152f * g + 0.0722f * b
         return if (luminance > 0.58f) 0xFF090711L else 0xFFFFFFFFL
+    }
+
+    fun sanitizeSubtitlePosition(
+        xFraction: Float,
+        yFraction: Float,
+    ): Pair<Float, Float> {
+        return xFraction.coerceIn(0.06f, 0.94f) to yFraction.coerceIn(0.08f, 0.92f)
+    }
+
+    fun applySubtitleDragDelta(
+        style: SubtitleStyleConfig,
+        dxFraction: Float,
+        dyFraction: Float,
+    ): SubtitleStyleConfig {
+        val (nx, ny) = sanitizeSubtitlePosition(
+            xFraction = style.horizontalPositionFraction + dxFraction,
+            yFraction = style.verticalPositionFraction + dyFraction,
+        )
+        return style.copy(
+            horizontalPositionFraction = nx,
+            verticalPositionFraction = ny,
+        )
+    }
+
+    /**
+     * Maps normalized [0.06..0.94] X and [0.08..0.92] Y into Compose BiasAlignment [-0.88..0.88] /
+     * [-0.84..0.84], which aligns identically with Media3 OverlaySettings when both overlayFrameAnchor
+     * and backgroundFrameAnchor use (xBias, -yBias).
+     */
+    fun computeSubtitleBiasAlignment(style: SubtitleStyleConfig): Pair<Float, Float> {
+        val (sx, sy) = sanitizeSubtitlePosition(
+            xFraction = style.horizontalPositionFraction,
+            yFraction = style.verticalPositionFraction,
+        )
+        val xBias = (sx * 2f - 1f).coerceIn(-0.88f, 0.88f)
+        val yBias = (sy * 2f - 1f).coerceIn(-0.84f, 0.84f)
+        return xBias to yBias
+    }
+
+    fun parseHexColorArgb(rawInput: String): Long? {
+        val cleaned = rawInput.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
+        if (cleaned.length != 6 && cleaned.length != 8) return null
+        val parsed = cleaned.toLongOrNull(16) ?: return null
+        return if (cleaned.length == 6) {
+            0xFF000000L or parsed
+        } else {
+            parsed and 0xFFFFFFFFL
+        }
+    }
+
+    fun formatHexColor(argb: Long, includeAlpha: Boolean = false): String {
+        val masked = if (includeAlpha) (argb and 0xFFFFFFFFL) else (argb and 0x00FFFFFFL)
+        val width = if (includeAlpha) 8 else 6
+        return "#" + masked.toString(16).uppercase().padStart(width, '0')
     }
 
     private fun containsMyanmarScript(text: String): Boolean {

@@ -16,20 +16,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -39,7 +50,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,16 +65,22 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -76,11 +95,13 @@ import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold400
 import com.example.ui.theme.GoldTintDark
 import com.example.ui.theme.Obsidian800
+import com.example.ui.theme.Obsidian900
 import com.example.ui.theme.Obsidian950
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.PurpleAccent300
 import com.example.ui.theme.PurpleAccent400
 import com.example.ui.theme.PurpleBorder
+import com.example.ui.theme.PurpleCardSurface
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
@@ -97,117 +118,594 @@ fun LiveAnimatedCaptionPreview(
     playheadMs: Long,
     style: SubtitleStyleConfig,
     fontFamily: FontFamily,
+    isDragHighlighted: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    if (!style.enabled) return
     val activeStyle = style.captionAnimation
-    Surface(
-        color = Color(style.backgroundColorArgb),
-        shape = RoundedCornerShape(style.backgroundCornerRadiusDp.dp),
-        modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag("timeline_subtitle_preview"),
+    val borderColor = Color(style.borderColorArgb)
+    val dragOutline = if (isDragHighlighted) {
+        BorderStroke(1.2.dp, Gold400.copy(alpha = 0.85f))
+    } else {
+        null
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        if (activeStyle == CaptionAnimationStyle.STATIC) {
-            Text(
-                text = cue?.text ?: fallbackText,
-                fontFamily = fontFamily,
-                fontSize = style.fontSizeSp.sp,
-                lineHeight = (style.fontSizeSp * 1.38f).sp,
-                color = Color(style.textColorArgb),
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-        } else {
-            val previewCue = cue ?: SrtCue(
-                index = 0,
-                startMs = 0L,
-                endMs = 4_000L,
-                text = fallbackText,
-            )
-            val safePlayhead = if (cue != null) playheadMs else (playheadMs % 4_000L)
-            val frame = remember(previewCue, safePlayhead, activeStyle) {
-                AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, activeStyle)
-            }
-            val highlightColor = Color(style.highlightColorArgb)
-            val baseColor = Color(style.textColorArgb)
-            val wordBoxTextColor = Color(
-                AnimatedCaptionEngine.contrastInkOnColor(style.highlightColorArgb)
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        if (isDragHighlighted) {
+            Surface(
+                color = Gold400.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
             ) {
-                frame.words.forEachIndexed { idx, word ->
-                    val isActive = idx == frame.activeWordIndex
-                    val isSpoken = idx < frame.activeWordIndex
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenWith,
+                        contentDescription = null,
+                        tint = Obsidian950,
+                        modifier = Modifier.size(10.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_drag_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = Obsidian950,
+                    )
+                }
+            }
+        }
 
-                    when (activeStyle) {
-                        CaptionAnimationStyle.WORD_BOX -> {
-                            Surface(
-                                color = if (isActive) highlightColor else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp),
-                            ) {
-                                Text(
+        Surface(
+            color = Color(style.backgroundColorArgb),
+            shape = RoundedCornerShape(style.backgroundCornerRadiusDp.dp),
+            border = dragOutline,
+            modifier = Modifier.testTag("timeline_subtitle_preview"),
+        ) {
+            if (activeStyle == CaptionAnimationStyle.STATIC) {
+                OutlinedCaptionText(
+                    text = cue?.text ?: fallbackText,
+                    fontFamily = fontFamily,
+                    fontSize = style.fontSizeSp.sp,
+                    lineHeight = (style.fontSizeSp * 1.38f).sp,
+                    fillColor = Color(style.textColorArgb),
+                    borderColor = borderColor,
+                    borderSizePx = style.borderSizePx,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            } else {
+                val previewCue = cue ?: SrtCue(
+                    index = 0,
+                    startMs = 0L,
+                    endMs = 4_000L,
+                    text = fallbackText,
+                )
+                val safePlayhead = if (cue != null) playheadMs else (playheadMs % 4_000L)
+                val frame = remember(previewCue, safePlayhead, activeStyle) {
+                    AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, activeStyle)
+                }
+                val highlightColor = Color(style.highlightColorArgb)
+                val baseColor = Color(style.textColorArgb)
+                val wordBoxTextColor = Color(
+                    AnimatedCaptionEngine.contrastInkOnColor(style.highlightColorArgb)
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    frame.words.forEachIndexed { idx, word ->
+                        val isActive = idx == frame.activeWordIndex
+                        val isSpoken = idx < frame.activeWordIndex
+
+                        when (activeStyle) {
+                            CaptionAnimationStyle.WORD_BOX -> {
+                                Surface(
+                                    color = if (isActive) highlightColor else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    OutlinedCaptionText(
+                                        text = word,
+                                        fontFamily = fontFamily,
+                                        fontSize = style.fontSizeSp.sp,
+                                        lineHeight = (style.fontSizeSp * 1.3f).sp,
+                                        fillColor = if (isActive) wordBoxTextColor else baseColor,
+                                        borderColor = borderColor,
+                                        borderSizePx = if (isActive) 0f else style.borderSizePx,
+                                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        modifier = Modifier.padding(
+                                            horizontal = if (isActive) 6.dp else 1.dp,
+                                            vertical = 1.dp,
+                                        ),
+                                    )
+                                }
+                            }
+
+                            CaptionAnimationStyle.KARAOKE_GLOW -> {
+                                OutlinedCaptionText(
                                     text = word,
                                     fontFamily = fontFamily,
                                     fontSize = style.fontSizeSp.sp,
-                                    lineHeight = (style.fontSizeSp * 1.3f).sp,
+                                    lineHeight = (style.fontSizeSp * 1.35f).sp,
+                                    fillColor = when {
+                                        isActive -> highlightColor
+                                        isSpoken -> highlightColor.copy(alpha = 0.88f)
+                                        else -> baseColor.copy(alpha = 0.72f)
+                                    },
+                                    borderColor = borderColor,
+                                    borderSizePx = style.borderSizePx,
                                     fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    color = if (isActive) wordBoxTextColor else baseColor,
-                                    modifier = Modifier.padding(
-                                        horizontal = if (isActive) 6.dp else 1.dp,
-                                        vertical = 1.dp,
-                                    ),
-                                )
-                            }
-                        }
-
-                        CaptionAnimationStyle.KARAOKE_GLOW -> {
-                            Text(
-                                text = word,
-                                fontFamily = fontFamily,
-                                fontSize = style.fontSizeSp.sp,
-                                lineHeight = (style.fontSizeSp * 1.35f).sp,
-                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = when {
-                                    isActive -> highlightColor
-                                    isSpoken -> highlightColor.copy(alpha = 0.88f)
-                                    else -> baseColor.copy(alpha = 0.72f)
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(
                                     shadow = if (isActive) {
                                         Shadow(color = highlightColor, blurRadius = 14f)
                                     } else {
                                         null
-                                    }
-                                ),
-                            )
-                        }
+                                    },
+                                )
+                            }
 
-                        CaptionAnimationStyle.POP_BOUNCE -> {
-                            val tokenScale = if (isActive) frame.bounceScale else 1.0f
-                            Text(
-                                text = word,
-                                fontFamily = fontFamily,
-                                fontSize = style.fontSizeSp.sp,
-                                lineHeight = (style.fontSizeSp * 1.35f).sp,
-                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (isActive) highlightColor else baseColor,
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = tokenScale
-                                    scaleY = tokenScale
-                                },
-                            )
-                        }
+                            CaptionAnimationStyle.POP_BOUNCE -> {
+                                val tokenScale = if (isActive) frame.bounceScale else 1.0f
+                                OutlinedCaptionText(
+                                    text = word,
+                                    fontFamily = fontFamily,
+                                    fontSize = style.fontSizeSp.sp,
+                                    lineHeight = (style.fontSizeSp * 1.35f).sp,
+                                    fillColor = if (isActive) highlightColor else baseColor,
+                                    borderColor = borderColor,
+                                    borderSizePx = style.borderSizePx,
+                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = tokenScale
+                                        scaleY = tokenScale
+                                    },
+                                )
+                            }
 
-                        CaptionAnimationStyle.STATIC -> Unit
+                            CaptionAnimationStyle.STATIC -> Unit
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OutlinedCaptionText(
+    text: String,
+    fontFamily: FontFamily,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    fillColor: Color,
+    borderColor: Color,
+    borderSizePx: Float,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    textAlign: TextAlign = TextAlign.Start,
+    maxLines: Int = Int.MAX_VALUE,
+    shadow: Shadow? = null,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val safeBorder = borderSizePx.coerceIn(0f, 8f)
+    val baseStyle = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontWeight = fontWeight,
+        textAlign = textAlign,
+    )
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        if (safeBorder > 0.1f) {
+            val strokePx = with(density) { (safeBorder * 1.9f).dp.toPx() }
+            Text(
+                text = text,
+                style = baseStyle.copy(
+                    color = borderColor,
+                    drawStyle = Stroke(
+                        width = strokePx,
+                        join = StrokeJoin.Round,
+                        cap = StrokeCap.Round,
+                    ),
+                ),
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = text,
+            style = baseStyle.copy(
+                color = fillColor,
+                shadow = shadow,
+            ),
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+val SUBTITLE_COLOR_PRESETS: List<Pair<String, Long>> = listOf(
+    "White" to 0xFFFFFFFFL,
+    "Yellow" to 0xFFFFEA00L,
+    "Sky" to 0xFF38BDF8L,
+    "Mint" to 0xFF34D399L,
+    "Coral" to 0xFFFB7185L,
+    "Black" to 0xFF000000L,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SubtitleColorPickerRow(
+    title: String,
+    selectedArgb: Long,
+    testTagPrefix: String,
+    onSelectColor: (Long) -> Unit,
+) {
+    var showHexDialog by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Slate200,
+            )
+            Surface(
+                color = PurpleTintDark,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable { showHexDialog = true }
+                    .testTag("${testTagPrefix}_hex_btn"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(Color(selectedArgb))
+                            .border(1.dp, PureWhite.copy(alpha = 0.7f), CircleShape),
+                    )
+                    Text(
+                        text = AnimatedCaptionEngine.formatHexColor(selectedArgb),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Colorize,
+                        contentDescription = "Hex color picker",
+                        tint = Gold400,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SUBTITLE_COLOR_PRESETS.forEach { (label, argb) ->
+                val isSelected = (selectedArgb and 0x00FFFFFFL) == (argb and 0x00FFFFFFL)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectColor(argb) }
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .testTag("${testTagPrefix}_${label.lowercase(Locale.US)}"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.2.dp,
+                                color = if (isSelected) Gold400 else PurpleBorder,
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color(AnimatedCaptionEngine.contrastInkOnColor(argb)),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        color = if (isSelected) Gold300 else Slate400,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showHexDialog) {
+        HexColorPickerDialog(
+            title = title,
+            initialArgb = selectedArgb,
+            onConfirmColor = { chosen ->
+                onSelectColor(chosen)
+                showHexDialog = false
+            },
+            onDismiss = { showHexDialog = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HexColorPickerDialog(
+    title: String,
+    initialArgb: Long,
+    onConfirmColor: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var hexText by remember(initialArgb) {
+        mutableStateOf(AnimatedCaptionEngine.formatHexColor(initialArgb))
+    }
+    val parsedColor = remember(hexText) {
+        AnimatedCaptionEngine.parseHexColorArgb(hexText)
+    }
+    val previewColor = parsedColor?.let { Color(it) } ?: Color(initialArgb)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Obsidian900,
+        titleContentColor = PureWhite,
+        textContentColor = Slate200,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.subtitle_hex_picker_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(previewColor)
+                            .border(1.5.dp, Gold400, RoundedCornerShape(12.dp)),
+                    )
+                    OutlinedTextField(
+                        value = hexText,
+                        onValueChange = { hexText = it.uppercase(Locale.US) },
+                        label = { Text(stringResource(R.string.subtitle_hex_input_label)) },
+                        singleLine = true,
+                        isError = parsedColor == null,
+                        supportingText = if (parsedColor == null) {
+                            {
+                                Text(
+                                    text = stringResource(R.string.subtitle_hex_invalid_error),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                            focusedLabelColor = Gold300,
+                            unfocusedLabelColor = Slate400,
+                            cursorColor = Gold400,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("timeline_hex_color_input"),
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val dialogSwatches = SUBTITLE_COLOR_PRESETS + listOf(
+                        "Gold" to 0xFFF5C451L,
+                        "Purple" to 0xFFA855F7L,
+                    )
+                    dialogSwatches.forEach { (label, argb) ->
+                        Surface(
+                            color = Obsidian950,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    hexText = AnimatedCaptionEngine.formatHexColor(argb)
+                                }
+                                .testTag("timeline_hex_preset_${label.lowercase(Locale.US)}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .border(1.dp, PureWhite.copy(alpha = 0.5f), CircleShape),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PureWhite,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsedColor?.let(onConfirmColor) },
+                enabled = parsedColor != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Gold400,
+                    contentColor = Obsidian950,
+                ),
+                modifier = Modifier.testTag("timeline_hex_apply_btn"),
+            ) {
+                Text(
+                    text = stringResource(R.string.subtitle_hex_apply_btn),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Slate200)
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubtitleFontSizePickerSheet(
+    selectedSizePx: Int,
+    fontFamily: FontFamily,
+    onSelectSizePx: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sizes = remember { (12..28).toList() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Obsidian900,
+        contentColor = PureWhite,
+        modifier = Modifier.testTag("timeline_font_size_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.subtitle_font_size_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Gold300,
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(sizes) { px ->
+                    val isSelected = px == selectedSizePx
+                    Surface(
+                        color = if (isSelected) GoldTintDark else PurpleCardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (isSelected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                onSelectSizePx(px)
+                                onDismiss()
+                            }
+                            .testTag("timeline_font_size_option_$px"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    color = Obsidian950,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (isSelected) Gold400 else PurpleBorder),
+                                ) {
+                                    Text(
+                                        text = "${px}px",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) Gold300 else Slate200,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "မြန်မာစာတန်း",
+                                    fontFamily = fontFamily,
+                                    fontSize = px.sp,
+                                    color = if (isSelected) Gold300 else PureWhite,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Gold400,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

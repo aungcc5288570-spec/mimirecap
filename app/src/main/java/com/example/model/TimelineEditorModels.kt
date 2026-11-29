@@ -134,12 +134,16 @@ data class TimelineClipRange(
 )
 
 data class SubtitleStyleConfig(
+    val enabled: Boolean = true,
     val font: BurmeseSubtitleFont = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
     val fontSizeSp: Float = 16f,
-    val textColorArgb: Long = 0xFFFFFFFF,
-    val backgroundColorArgb: Long = 0xCC090711,
+    val textColorArgb: Long = 0xFFFFFFFFL,
+    val backgroundColorArgb: Long = 0xCC090711L,
     val backgroundCornerRadiusDp: Float = 8f,
+    val horizontalPositionFraction: Float = 0.50f,
     val verticalPositionFraction: Float = 0.85f,
+    val borderSizePx: Float = 2.0f,
+    val borderColorArgb: Long = 0xFF000000L,
     val captionAnimation: CaptionAnimationStyle = CaptionAnimationStyle.STATIC,
     val highlightColorArgb: Long = 0xFFF5C451L,
 )

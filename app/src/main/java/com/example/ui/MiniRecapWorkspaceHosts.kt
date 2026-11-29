@@ -595,6 +595,7 @@ internal fun FullScreenOverlaysHost(
             onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
             onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
             onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
+            onDragSubtitle = viewModel::dragSubtitlePosition,
             onSelectCanvasRatio = viewModel::updateCanvasRatio,
             onSelectScaleMode = viewModel::updateScaleMode,
             onSelectBackgroundStyle = viewModel::updateBackgroundStyle,

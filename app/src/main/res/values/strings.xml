@@ -166,7 +166,7 @@
     <string name="timeline_editor_subtitle">Clip ဖြတ်တောက်ခြင်း၊ Speed၊ Burmese Subtitle Style၊ Canvas နှင့် Crop</string>
     <string name="timeline_editor_open_btn">Open Video Timeline Editor</string>
     <string name="timeline_tab_clips">Clips</string>
-    <string name="timeline_tab_text">Text Style</string>
+    <string name="timeline_tab_text">Subtitles</string>
     <string name="timeline_tab_canvas">Canvas</string>
     <string name="timeline_tab_crop">Crop</string>
     <string name="timeline_action_split">Split</string>
@@ -659,5 +659,29 @@
     <string name="bg_boost_fade_label">Smooth Fade Transition</string>
     <string name="bg_boost_summary_active">Speech %1$d%% ∿ Fade %2$s ∿ Gaps &amp; End %3$d%%</string>
     <string name="bg_boost_summary_flat">Background steady at %1$d%%</string>
+
+    <!-- Subtitle & Blur Settings Controls + Drag-to-Move -->
+    <string name="subtitle_enable_toggle">စာတန်းထိုး ဖွင့်မည်</string>
+    <string name="subtitle_drag_hint">Preview ပေါ်က စာတန်းကို လက်ဖြင့် ဖိဆွဲပြီး X/Y စိတ်ကြိုက်နေရာ ရွှေ့နိုင်သည်</string>
+    <string name="subtitle_drag_badge">Drag X/Y</string>
+    <string name="subtitle_pos_reset_btn">Center X</string>
+    <string name="subtitle_font_label">ဖောင့်</string>
+    <string name="subtitle_font_size_label">ဖောင့် အရွယ်</string>
+    <string name="subtitle_font_size_sheet_title">ဖောင့် အရွယ် ရွေးချယ်ရန် (12px – 28px)</string>
+    <string name="subtitle_border_size_label">Border အရွယ်</string>
+    <string name="subtitle_position_label">စာတန်းထိုး နေရာ</string>
+    <string name="subtitle_font_color_label">ဖောင့် အရောင်</string>
+    <string name="subtitle_border_color_label">Border အရောင်</string>
+    <string name="subtitle_bg_color_label">စာတန်းနောက်ခံ အရောင်</string>
+    <string name="subtitle_hex_picker_title">Hex Color ရွေးချယ်ရန်</string>
+    <string name="subtitle_hex_input_label">Hex Code (#RRGGBB or #AARRGGBB)</string>
+    <string name="subtitle_hex_invalid_error">မှန်ကန်သော Hex (ဥပမာ #FFFFFF) ထည့်ပါ</string>
+    <string name="subtitle_hex_apply_btn">Apply Color</string>
+    <string name="subtitle_blur_toggle">နောက်ခံ Blur</string>
+    <string name="subtitle_blur_section_hint">မူရင်းစာတန်း ဖုံးရန် / နောက်ခံ Blur ချိန်ညှိခြင်း</string>
+    <string name="subtitle_blur_pos_label">Blur နေရာ</string>
+    <string name="subtitle_blur_width_label">Blur အကျယ်</string>
+    <string name="subtitle_blur_height_label">Blur အမြင့်</string>
 </resources>
+
 
