@@ -147,6 +147,7 @@ internal fun UploadSectionHost(
         ttsSpeechRate = ttsSpeechRate,
         onSelectVoiceProfile = viewModel::selectVoice,
         onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
+        onSelectEdgeVoice = viewModel::selectEdgeNeuralVoice,
         onSelectGeminiTtsModel = viewModel::selectGeminiTtsModel,
         onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onSelectAzureVoice = viewModel::selectAzureNeuralVoice,
@@ -191,6 +192,7 @@ internal fun ResultSectionHost(
     val ttsSpeechRate by viewModel.ttsSpeechRate.collectAsStateWithLifecycle()
     val ttsPitch by viewModel.ttsPitch.collectAsStateWithLifecycle()
     val audioOutputState by viewModel.audioOutputState.collectAsStateWithLifecycle()
+    val isGeneratedAudioPlaying by viewModel.isGeneratedAudioPlaying.collectAsStateWithLifecycle()
     val geminiPrompt by viewModel.geminiPrompt.collectAsStateWithLifecycle()
     val geminiStyle by viewModel.geminiStyle.collectAsStateWithLifecycle()
     val geminiIncludeContext by viewModel.geminiIncludeContext.collectAsStateWithLifecycle()
@@ -233,6 +235,15 @@ internal fun ResultSectionHost(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.saveGeneratedAudioWavToUri(uri)
+            }
+        },
+    )
+
+    val createAudioMp3Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/mpeg"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.saveGeneratedAudioMp3ToUri(uri)
             }
         },
     )
@@ -305,11 +316,16 @@ internal fun ResultSectionHost(
         ttsSpeechRate = ttsSpeechRate,
         ttsPitch = ttsPitch,
         audioOutputState = audioOutputState,
+        isGeneratedAudioPlaying = isGeneratedAudioPlaying,
         onTtsSpeechRateChange = viewModel::updateTtsSpeechRate,
         onTtsPitchChange = viewModel::updateTtsPitch,
         onGenerateAudioWav = { viewModel.generateAudioOutputWav() },
+        onTogglePlayGeneratedAudio = viewModel::togglePlayGeneratedAudio,
         onSaveGeneratedAudioWav = {
             createAudioWavLauncher.launch("mini_recap_voice.wav")
+        },
+        onSaveGeneratedAudioMp3 = {
+            createAudioMp3Launcher.launch("mini_recap_voice.mp3")
         },
         geminiPrompt = geminiPrompt,
         geminiStyle = geminiStyle,
@@ -357,6 +373,7 @@ internal fun ResultSectionHost(
         onAppendCliffhangerOutro = viewModel::appendCliffhangerOutroToScript,
         neuralVoiceConfig = neuralVoiceConfig,
         onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
+        onSelectEdgeVoice = viewModel::selectEdgeNeuralVoice,
         onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onSelectAzureVoice = viewModel::selectAzureNeuralVoice,
         onSelectElevenLabsVoice = viewModel::selectElevenLabsVoice,
@@ -377,6 +394,9 @@ internal fun ResultSectionHost(
         onToggleHighlightSelection = viewModel::toggleHighlightSelection,
         onJumpToHighlight = viewModel::jumpToHighlightMoment,
         onSendHighlightsToTimeline = viewModel::openSelectedHighlightsInTimelineEditor,
+        onToggleBackgroundBoost = viewModel::toggleBackgroundBoost,
+        onBackgroundBoostGainChange = viewModel::updateBackgroundBoostGain,
+        onEnvelopeFadeMsChange = viewModel::updateEnvelopeFadeMs,
     )
 }
 
@@ -452,6 +472,7 @@ internal fun AccountTabHost(
         onClearOpenAiTtsKey = viewModel::clearOpenAiTtsKey,
         onUpdateOpenAiActingStyle = viewModel::updateOpenAiActingStyle,
         onToggleNeuralAutoFallback = viewModel::toggleNeuralAutoFallback,
+        onSelectEdgeVoice = viewModel::selectEdgeNeuralVoice,
         onSelectGeminiTtsModel = viewModel::selectGeminiTtsModel,
         onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onUpdateGeminiActingStyle = viewModel::updateGeminiVoiceActingStyle,
@@ -559,9 +580,12 @@ internal fun FullScreenOverlaysHost(
         },
     )
 
+    val selectedVideo by viewModel.selectedVideo.collectAsStateWithLifecycle()
+
     if (timelineEditorState.isOpen) {
         VideoTimelineEditorScreen(
             state = timelineEditorState,
+            videoThumbnail = selectedVideo?.thumbnail,
             onClose = viewModel::closeTimelineEditor,
             onSelectToolPanel = viewModel::selectTimelineToolPanel,
             onSelectClip = viewModel::selectTimelineClip,
@@ -572,7 +596,10 @@ internal fun FullScreenOverlaysHost(
             onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
             onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
             onSelectCanvasRatio = viewModel::updateCanvasRatio,
+            onSelectScaleMode = viewModel::updateScaleMode,
+            onSelectBackgroundStyle = viewModel::updateBackgroundStyle,
             onSelectCanvasBgColor = viewModel::updateCanvasBackground,
+            onResolvedSourceDimensions = viewModel::updateResolvedSourceDimensions,
             onApplyCropPreset = viewModel::applyCropPreset,
             onAdjustCropBounds = viewModel::adjustCropBounds,
             onResetCrop = viewModel::resetCrop,
@@ -599,6 +626,7 @@ internal fun FullScreenOverlaysHost(
             onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
             onClearBgmFile = viewModel::clearCustomBgmAudio,
             onResetBgm = viewModel::resetBgmConfig,
+            onUpdateOriginalAudioEnvelope = viewModel::updateOriginalAudioEnvelope,
             onUpdateCopyrightShield = viewModel::updateCopyrightShield,
             onApplyCopyrightShieldPreset = viewModel::applyCopyrightShieldPreset,
             onSliceTimelineWithShield = viewModel::sliceTimelineClipsWithShield,

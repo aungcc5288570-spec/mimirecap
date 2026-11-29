@@ -180,11 +180,11 @@
     <string name="timeline_export_done">Edited MP4 ဗီဒီယိုကို ဖန်တီးပြီးပါပြီ</string>
 
     <!-- Multi-Provider AI & Groq Whisper Configuration -->
-    <string name="ai_provider_title">AI Provider &amp; Local Keys</string>
-    <string name="ai_provider_subtitle">GEMINI_API_KEY နှင့် GROQ_API_KEY များကို ဤစက်ထဲတွင်သာ (MODE_PRIVATE) သီးသန့်သိမ်းဆည်းပြီး Provider/Model ကို လွယ်ကူစွာ ပြောင်းလဲနိုင်ပါသည်</string>
-    <string name="ai_provider_gemini_label">Google Gemini</string>
-    <string name="ai_provider_groq_label">Groq (Whisper + LLM)</string>
-    <string name="ai_provider_gemini_hint">Gemini API Key ကူးထည့်ပါ (AIza…)</string>
+    <string name="ai_provider_title">AI Provider &amp; Local Keys (Groq Default)</string>
+    <string name="ai_provider_subtitle">Groq (Llama 3.3 70B) ကို Default အနေဖြင့် သုံးစွဲနေပါသည် (Myanmar IP အဆင်ပြေ) — Gemini ကို Optional အနေဖြင့် သုံးနိုင်ပါသည်</string>
+    <string name="ai_provider_gemini_label">Google Gemini (Optional)</string>
+    <string name="ai_provider_groq_label">Groq Default (Llama 3.3)</string>
+    <string name="ai_provider_gemini_hint">Optional: Gemini API Key ကူးထည့်ပါ (AIza…)</string>
     <string name="ai_provider_groq_hint">Groq API Key ကူးထည့်ပါ (gsk_…)</string>
     <string name="ai_groq_whisper_label">Whisper Transcription Model</string>
     <string name="ai_groq_llm_label">Groq Recap / Script Model</string>
@@ -246,23 +246,28 @@
     <!-- Audio Output / TTS Generation Controls -->
     <string name="audio_gen_speed_label">စကားပြောနှုန်း (Speech Rate)</string>
     <string name="audio_gen_pitch_label">အသံအနိမ့်အမြင့် (Voice Pitch)</string>
-    <string name="audio_gen_generate_wav_btn">Generate Audio (.wav)</string>
+    <string name="audio_gen_generate_wav_btn">Generate Audio (.mp3 / .wav)</string>
     <string name="audio_gen_generating">မြန်မာအသံဖိုင် ဖန်တီးနေသည်…</string>
-    <string name="audio_gen_save_wav_btn">Save Audio (.wav)</string>
+    <string name="audio_gen_save_wav_btn">Download .WAV</string>
+    <string name="audio_gen_save_mp3_btn">Download .MP3</string>
+    <string name="audio_gen_play_btn">Play Audio</string>
+    <string name="audio_gen_stop_btn">Stop Audio</string>
     <string name="msg_audio_wav_saved">Audio (.wav) ဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="msg_audio_wav_save_failed">Audio (.wav) ဖိုင် သိမ်းဆည်းရာတွင် အဆင်မပြေပါ။</string>
+    <string name="msg_audio_mp3_saved">Audio (.mp3) ဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_audio_mp3_save_failed">Audio (.mp3) ဖိုင် သိမ်းဆည်းရာတွင် အဆင်မပြေပါ။</string>
 
-    <!-- Gemini Text Output / Generation Studio -->
-    <string name="gemini_text_section_title">Gemini Text Studio</string>
-    <string name="gemini_text_section_subtitle">Google Gemini ဖြင့် မြန်မာ Recap၊ Chapter Outline နှင့် Hook များ တိုက်ရိုက်ဖန်တီးရန်</string>
-    <string name="gemini_text_prompt_label">Gemini Prompt / ညွှန်ကြားချက်</string>
+    <!-- AI Text Output / Generation Studio (Groq Default + Gemini Optional) -->
+    <string name="gemini_text_section_title">AI Text Studio (Groq Default)</string>
+    <string name="gemini_text_section_subtitle">Groq Llama 3.3 70B (Default) သို့မဟုတ် Optional Gemini ဖြင့် မြန်မာ Recap နှင့် Hook များ တိုက်ရိုက်ဖန်တီးရန်</string>
+    <string name="gemini_text_prompt_label">AI Prompt / ညွှန်ကြားချက်</string>
     <string name="gemini_text_prompt_hint">ဥပမာ — ဤအကြောင်းအရာကို စိတ်လှုပ်ရှားဖွယ် Hook နှင့် အပိုင်း ၄ ပိုင်း ခွဲရေးပေးပါ…</string>
     <string name="gemini_text_include_context">လက်ရှိ Recap / စာသားကို Context အဖြစ် ထည့်မည်</string>
-    <string name="gemini_text_generate_btn">Generate Text with Gemini</string>
-    <string name="gemini_text_generating">Gemini ဖြင့် စာသားဖန်တီးနေသည်…</string>
+    <string name="gemini_text_generate_btn">Generate Text (Groq / AI)</string>
+    <string name="gemini_text_generating">AI ဖြင့် စာသားဖန်တီးနေသည်…</string>
     <string name="gemini_text_send_to_segments">Split to Chapters</string>
     <string name="gemini_text_read_aloud">Listen (TTS)</string>
-    <string name="gemini_text_key_needed">Gemini Text Studio အသုံးပြုရန် Account → AI Provider &amp; Local Keys ထဲတွင် GEMINI_API_KEY ထည့်သွင်းပါ။</string>
+    <string name="gemini_text_key_needed">AI Text Studio အသုံးပြုရန် Wallet သို့မဟုတ် Account Tab ထဲတွင် Groq API Key (သို့) Gemini Key ထည့်သွင်းပါ။</string>
 
     <!-- 2–3 Hour Long-Form Translation & Recap -->
     <string name="long_form_badge">LONG-FORM ENGINE • UP TO 3 HOURS</string>
@@ -300,7 +305,7 @@
     <string name="inline_editor_time_dialog_cancel">ပယ်ဖျက်</string>
     <string name="inline_editor_time_invalid">အချိန်ပုံစံ မမှန်ကန်ပါ (ဥပမာ 00:12.5 သို့မဟုတ် 12.5)</string>
     <string name="inline_editor_disclaimer_note">Auto Disclaimer (Cue #%1$d) ကို အောက်ဆုံးတွင် အလိုအလျောက် ပေါင်းထည့်ပေးထားပါသည်</string>
-    <string name="inline_editor_ai_key_needed">AI ဖြင့် စာသားပြန်ချောမွေ့ရန် Account ထဲတွင် GEMINI_API_KEY ထည့်သွင်းပါ။</string>
+    <string name="inline_editor_ai_key_needed">AI ဖြင့် စာသားပြန်ချောမွေ့ရန် Wallet / Account ထဲတွင် Groq API Key (သို့) Gemini Key ထည့်သွင်းပါ။</string>
     <string name="msg_inline_reset_done">မူရင်း AI Recap စာသားနှင့် အချိန်များသို့ ပြန်လည်ထားရှိပြီးပါပြီ</string>
     <string name="msg_inline_ai_polished">Cue #%1$d စာသားကို AI ဖြင့် ပြန်လည်ချောမွေ့စေပြီးပါပြီ</string>
 
@@ -619,5 +624,40 @@
     <string name="update_check_btn">Update စစ်ဆေးမည်</string>
     <string name="update_checking_msg">Version အသစ် စစ်ဆေးနေသည်…</string>
     <string name="update_up_to_date_msg">နောက်ဆုံးထွက် Version (%1$s) ကို အသုံးပြုနေပါသည်</string>
+
+    <!-- Wallet Groq API Key + Edge Free Neural TTS -->
+    <string name="wallet_groq_title">Groq API Key (Default Recap &amp; Translate)</string>
+    <string name="wallet_groq_subtitle">Myanmar IP တွင် Error မတက်ဘဲ llama-3.3-70b-versatile ဖြင့် မြန်ဆန်စွာ Recap &amp; Translate လုပ်နိုင်ရန်</string>
+    <string name="wallet_open_full_api_settings">AI Provider Settings အပြည့်အစုံ ဖွင့်ရန်</string>
+    <string name="nv_edge_box_title">Edge Free Neural TTS (API Key မလို • 100% အခမဲ့)</string>
+    <string name="nv_edge_box_subtitle">my-MM-ThihaNeural, my-MM-NilarNeural နှင့် နိုင်ငံတကာ Neural အသံ ၁၈ မျိုးကို API Key လုံးဝမလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
+    <string name="nv_free_fallback_badge">Free Edge Included ✓</string>
+    <string name="nv_free_fallback_banner">API Key မထည့်ရသေးသော်လည်း အခမဲ့ Edge Free Neural TTS ဖြင့် အလိုအလျောက် အသံထွက်ပေးမည် (သို့မဟုတ် %1$s Key ထည့်နိုင်သည်)</string>
+    <string name="msg_gemini_location_failover_groq">Gemini Region Block ဖြစ်နေ၍ Groq (Llama 3.3 70B) သို့ အလိုအလျောက် ပြောင်းလဲပေးလိုက်ပါပြီ</string>
+    <string name="err_gemini_location_no_groq">Gemini သည် လက်ရှိ Region/IP တွင် မရနိုင်ပါ — Settings / Wallet ထဲတွင် Groq API Key ထည့်၍ အသုံးပြုပါ။</string>
+
+    <!-- Video Canvas Framing (Fit / Crop & Blur Background) -->
+    <string name="canvas_ratio_title">Aspect Ratio (Preview &amp; MP4)</string>
+    <string name="canvas_scale_mode_title">Framing Mode (အချိုးအစား ပုံစံ)</string>
+    <string name="canvas_scale_fit_title">Fit (မဖြတ်ဘဲ ထည့်မည်)</string>
+    <string name="canvas_scale_fit_desc">မူရင်းပုံအပြည့် ထိန်းပြီး ဘေး/အပေါ်အောက် Bar ဖြင့် ထည့်မည်</string>
+    <string name="canvas_scale_crop_title">Crop (အပြည့်ဖြတ်မည်)</string>
+    <string name="canvas_scale_crop_desc">ဘားမပါဘဲ Frame အပြည့် အချိုးကျ ဖြတ်ယူမည်</string>
+    <string name="canvas_bg_style_title">Letterbox Background</string>
+    <string name="canvas_bg_blur">Blur BG</string>
+    <string name="canvas_bg_black">Black Bars</string>
+    <string name="canvas_bg_color">Solid Color</string>
+    <string name="canvas_output_resolution">Export MP4: %1$d×%2$d • %3$s (%4$s)</string>
+
+    <!-- Original Background Boost to End / Smooth Volume Envelope -->
+    <string name="timeline_tab_audio_bgm">Audio/BGM</string>
+    <string name="orig_env_section_title">Original Audio Ducking &amp; Background Boost</string>
+    <string name="orig_env_section_subtitle">စကားပြောချိန် လျှော့ချပြီး စကားပြောမရှိချိန်နှင့် အဆုံးပိုင်းအထိ မူရင်းအသံ Smooth ပြန်တိုးပေးမည်</string>
+    <string name="bg_boost_title">မူရင်း Background အသံတိုးစနစ် (Boost to End)</string>
+    <string name="bg_boost_subtitle">စကားပြော/TTS မရှိချိန်နှင့် ဗီဒီယိုအဆုံးပိုင်းအထိ မူရင်း background အသံကို ပြန်တိုးပေးမည်</string>
+    <string name="bg_boost_volume_label">Background Boost Target Volume</string>
+    <string name="bg_boost_fade_label">Smooth Fade Transition</string>
+    <string name="bg_boost_summary_active">Speech %1$d%% ∿ Fade %2$s ∿ Gaps &amp; End %3$d%%</string>
+    <string name="bg_boost_summary_flat">Background steady at %1$d%%</string>
 </resources>
 

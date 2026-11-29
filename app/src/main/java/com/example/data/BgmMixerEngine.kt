@@ -2,7 +2,9 @@ package com.example.data
 
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
+import com.example.model.OriginalAudioEnvelopeConfig
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -307,6 +309,7 @@ object BgmMixerEngine {
         duckPrimaryOnVoice: Boolean = false,
         primaryDuckedGain: Float = 0.20f,
         voiceGain: Float = 1.0f,
+        originalEnvelopeConfig: OriginalAudioEnvelopeConfig? = null,
     ): ShortArray {
         val outLen = maxOf(
             primaryAudioPcm?.size ?: 0,
@@ -325,13 +328,35 @@ object BgmMixerEngine {
             null
         }
 
-        val paddedWindows = mergeAndPadWindows(activeSpeechWindowsMs, padMs = 90L)
+        val envCfg = originalEnvelopeConfig ?: OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = duckPrimaryOnVoice,
+            duckedOriginalGain = primaryDuckedGain.coerceIn(0f, primaryGain.coerceAtLeast(0f)),
+            backgroundBoostEnabled = true,
+            backgroundBoostGain = primaryGain.coerceIn(0f, 1.5f),
+            fadeTransitionMs = 320L,
+        )
+
+        val paddedWindows = mergeAndPadWindows(activeSpeechWindowsMs, padMs = 60L)
         val windowSamples = paddedWindows.map { range ->
             val s = ((range.first / 1000.0) * sampleRate).roundToInt().coerceIn(0, outLen)
             val e = ((range.last / 1000.0) * sampleRate).roundToInt().coerceIn(s, outLen)
             s..e
         }
-        val primaryRampSamples = (sampleRate * 0.12).roundToInt().coerceAtLeast(1)
+        val origRampSamples = ((envCfg.fadeTransitionMs.coerceIn(60L, 1_500L) / 1000.0) * sampleRate)
+            .roundToInt()
+            .coerceAtLeast(1)
+
+        val origHighGain = when {
+            !envCfg.duckOriginalAudio && envCfg.backgroundBoostEnabled -> envCfg.backgroundBoostGain.coerceIn(0f, 1.5f)
+            !envCfg.duckOriginalAudio && !envCfg.backgroundBoostEnabled -> primaryGain.coerceIn(0f, 1.5f)
+            envCfg.backgroundBoostEnabled -> envCfg.backgroundBoostGain.coerceIn(0f, 1.5f)
+            else -> envCfg.duckedOriginalGain.coerceIn(0f, 1.0f)
+        }
+        val origLowGain = if (envCfg.duckOriginalAudio) {
+            min(envCfg.duckedOriginalGain.coerceIn(0f, 1.0f), origHighGain)
+        } else {
+            origHighGain
+        }
 
         return ShortArray(outLen) { idx ->
             val origSample = if (primaryAudioPcm != null && idx < primaryAudioPcm.size) {
@@ -350,15 +375,15 @@ object BgmMixerEngine {
                 0f
             }
 
-            val effPrimaryGain = if (!duckPrimaryOnVoice || windowSamples.isEmpty()) {
-                primaryGain
+            val effPrimaryGain = if (!envCfg.duckOriginalAudio || windowSamples.isEmpty() || origHighGain == origLowGain) {
+                origHighGain
             } else {
                 computeSmoothDuckGain(
                     sampleIndex = idx,
                     windowSamples = windowSamples,
-                    rampSamples = primaryRampSamples,
-                    baseGain = primaryGain,
-                    duckedGain = primaryDuckedGain.coerceIn(0f, primaryGain),
+                    rampSamples = origRampSamples,
+                    baseGain = origHighGain,
+                    duckedGain = origLowGain,
                 )
             }
 
@@ -382,7 +407,118 @@ object BgmMixerEngine {
         }
     }
 
-    private fun computeSmoothDuckGain(
+    /**
+     * Computes instantaneous smooth original video background gain at [positionMs] for both
+     * live MediaPlayer preview playback and envelope visualization.
+     *
+     * Uses a raised-cosine S-curve fade across [OriginalAudioEnvelopeConfig.fadeTransitionMs]
+     * between [OriginalAudioEnvelopeConfig.duckedOriginalGain] during speech and
+     * [OriginalAudioEnvelopeConfig.backgroundBoostGain] during silent gaps and through video end.
+     */
+    fun computeOriginalBackgroundGainAtMs(
+        positionMs: Long,
+        mergedSpeechWindowsMs: List<LongRange>,
+        config: OriginalAudioEnvelopeConfig,
+        fallbackUnityGain: Float = 1.0f,
+    ): Float {
+        if (!config.duckOriginalAudio) {
+            return if (config.backgroundBoostEnabled) {
+                config.backgroundBoostGain.coerceIn(0f, 1.0f)
+            } else {
+                fallbackUnityGain.coerceIn(0f, 1.5f)
+            }
+        }
+        val duckGain = config.duckedOriginalGain.coerceIn(0f, 1.0f)
+        if (!config.backgroundBoostEnabled) {
+            return duckGain
+        }
+        val boostGain = config.backgroundBoostGain.coerceIn(0f, 1.0f)
+        val effectiveLow = min(duckGain, boostGain)
+        if (mergedSpeechWindowsMs.isEmpty() || effectiveLow == boostGain) {
+            return boostGain
+        }
+        val rampMs = config.fadeTransitionMs.coerceIn(60L, 1_500L)
+        return computeCosineWindowDuckGainMs(
+            positionMs = positionMs,
+            windowRangesMs = mergedSpeechWindowsMs,
+            rampMs = rampMs,
+            baseGain = boostGain,
+            duckedGain = effectiveLow,
+        )
+    }
+
+    /**
+     * Computes instantaneous BGM loudness at [positionMs] matching [computeBgmSampleGain] for live preview.
+     */
+    fun computeBgmGainAtMs(
+        positionMs: Long,
+        totalDurationMs: Long,
+        mergedSpeechWindowsMs: List<LongRange>,
+        config: BgmMixerConfig,
+    ): Float {
+        if (!config.enabled) return 0f
+        val normalVol = config.bgmVolume.coerceIn(0f, 1.0f)
+        val duckVol = if (config.autoDuckEnabled) {
+            (normalVol * config.duckedBgmScale.coerceIn(0.05f, 0.90f))
+        } else {
+            normalVol
+        }
+        val duckFactor = if (!config.autoDuckEnabled || mergedSpeechWindowsMs.isEmpty()) {
+            normalVol
+        } else {
+            computeCosineWindowDuckGainMs(
+                positionMs = positionMs,
+                windowRangesMs = mergedSpeechWindowsMs,
+                rampMs = config.duckRampMs.coerceIn(40L, 600L),
+                baseGain = normalVol,
+                duckedGain = duckVol,
+            )
+        }
+        val fadeInMs = config.fadeInMs.coerceIn(0L, 5_000L)
+        val fadeOutMs = config.fadeOutMs.coerceIn(0L, 5_000L)
+        val fadeInGain = if (fadeInMs > 0L && positionMs < fadeInMs) {
+            positionMs.coerceAtLeast(0L).toFloat() / fadeInMs.toFloat()
+        } else {
+            1f
+        }
+        val remaining = (totalDurationMs - positionMs).coerceAtLeast(0L)
+        val fadeOutGain = if (fadeOutMs > 0L && remaining < fadeOutMs) {
+            remaining.toFloat() / fadeOutMs.toFloat()
+        } else {
+            1f
+        }
+        return duckFactor * min(fadeInGain, fadeOutGain).coerceIn(0f, 1f)
+    }
+
+    internal fun computeCosineWindowDuckGainMs(
+        positionMs: Long,
+        windowRangesMs: List<LongRange>,
+        rampMs: Long,
+        baseGain: Float,
+        duckedGain: Float,
+    ): Float {
+        val safeRamp = rampMs.coerceAtLeast(1L)
+        var minFactor = 1.0f
+        for (range in windowRangesMs) {
+            if (positionMs in range) {
+                return duckedGain
+            }
+            val distBefore = range.first - positionMs
+            if (distBefore in 1..safeRamp) {
+                val factor = distBefore.toFloat() / safeRamp.toFloat()
+                if (factor < minFactor) minFactor = factor
+            }
+            val distAfter = positionMs - range.last
+            if (distAfter in 1..safeRamp) {
+                val factor = distAfter.toFloat() / safeRamp.toFloat()
+                if (factor < minFactor) minFactor = factor
+            }
+        }
+        val smoothFactor = (0.5 * (1.0 - cos(PI * minFactor.coerceIn(0f, 1f).toDouble()))).toFloat()
+        return duckedGain + (baseGain - duckedGain) * smoothFactor
+    }
+
+    internal fun computeSmoothDuckGain(
         sampleIndex: Int,
         windowSamples: List<IntRange>,
         rampSamples: Int,
@@ -405,7 +541,8 @@ object BgmMixerEngine {
                 if (factor < minFactor) minFactor = factor
             }
         }
-        return duckedGain + (baseGain - duckedGain) * minFactor
+        val smoothFactor = (0.5 * (1.0 - cos(PI * minFactor.coerceIn(0f, 1f).toDouble()))).toFloat()
+        return duckedGain + (baseGain - duckedGain) * smoothFactor
     }
 
     private fun softLimitSample(value: Float): Short {

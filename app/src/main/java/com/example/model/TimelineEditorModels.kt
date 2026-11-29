@@ -19,10 +19,34 @@ enum class CanvasAspectRatio(
     val ratio: Float,
     val description: String,
 ) {
-    RATIO_16_9("16:9", 16f / 9f, "YouTube / Landscape"),
-    RATIO_9_16("9:16", 9f / 16f, "Shorts / Reels / TikTok"),
+    ORIGINAL("Original", 0f, "Match Video"),
+    RATIO_16_9("16:9", 16f / 9f, "Landscape"),
+    RATIO_9_16("9:16", 9f / 16f, "Reels / TikTok"),
     RATIO_1_1("1:1", 1f, "Square"),
     RATIO_4_5("4:5", 4f / 5f, "Portrait Feed"),
+    ;
+
+    fun resolveRatio(sourceWidth: Int, sourceHeight: Int): Float {
+        if (this != ORIGINAL) return ratio
+        if (sourceWidth <= 0 || sourceHeight <= 0) return 16f / 9f
+        return (sourceWidth.toFloat() / sourceHeight.toFloat()).coerceIn(0.25f, 4.0f)
+    }
+}
+
+enum class VideoScaleMode(
+    val label: String,
+    val description: String,
+) {
+    FIT("Fit", "Full video + bars/blur"),
+    CROP("Crop", "Fill frame (no bars)"),
+}
+
+enum class CanvasBackgroundStyle(
+    val label: String,
+) {
+    BLUR_BACKGROUND("Blur BG"),
+    BLACK_BARS("Black Bars"),
+    CUSTOM_COLOR("Solid Color"),
 }
 
 enum class TimelineToolPanel {
@@ -127,7 +151,7 @@ data class CropSpec(
     val right: Float = 1f,
     val bottom: Float = 1f,
     val zoomScale: Float = 1.0f,
-    val canvasBackgroundArgb: Long = 0xFF090711,
+    val canvasBackgroundArgb: Long = 0xFF000000,
 ) {
     val widthFraction: Float
         get() = (right - left).coerceIn(0.2f, 1f)
@@ -139,6 +163,8 @@ data class CropSpec(
 data class TimelineEditorState(
     val isOpen: Boolean = false,
     val sourceTitle: String = "",
+    val sourceWidthPx: Int = 1920,
+    val sourceHeightPx: Int = 1080,
     val clips: List<TimelineClip> = emptyList(),
     val selectedClipId: String? = null,
     val playheadMs: Long = 0L,
@@ -146,11 +172,14 @@ data class TimelineEditorState(
     val activeToolPanel: TimelineToolPanel = TimelineToolPanel.CLIPS,
     val subtitleCues: List<SrtCue> = emptyList(),
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
-    val canvasRatio: CanvasAspectRatio = CanvasAspectRatio.RATIO_16_9,
+    val canvasRatio: CanvasAspectRatio = CanvasAspectRatio.ORIGINAL,
+    val scaleMode: VideoScaleMode = VideoScaleMode.FIT,
+    val backgroundStyle: CanvasBackgroundStyle = CanvasBackgroundStyle.BLUR_BACKGROUND,
     val cropSpec: CropSpec = CropSpec(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
     val hardsubMask: HardsubMaskConfig = HardsubMaskConfig(),
     val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
+    val originalAudioEnvelope: OriginalAudioEnvelopeConfig = OriginalAudioEnvelopeConfig(),
     val copyrightShield: CopyrightShieldConfig = CopyrightShieldConfig(),
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,

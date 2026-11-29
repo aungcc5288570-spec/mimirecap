@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
 import com.example.data.SrtFormatter
@@ -185,8 +187,11 @@ fun ResultSection(
     audioOutputState: AudioOutputUiState = AudioOutputUiState.Idle,
     onTtsSpeechRateChange: (Float) -> Unit = {},
     onTtsPitchChange: (Float) -> Unit = {},
+    isGeneratedAudioPlaying: Boolean = false,
     onGenerateAudioWav: () -> Unit = {},
+    onTogglePlayGeneratedAudio: () -> Unit = {},
     onSaveGeneratedAudioWav: () -> Unit = {},
+    onSaveGeneratedAudioMp3: () -> Unit = {},
     geminiPrompt: String = "",
     geminiStyle: GeminiTextGenerationStyle = GeminiTextGenerationStyle.RECAP_SCRIPT,
     geminiIncludeContext: Boolean = true,
@@ -233,6 +238,7 @@ fun ResultSection(
     onAppendCliffhangerOutro: (String) -> Unit = {},
     neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
     onSelectElevenLabsVoice: (String) -> Unit = {},
@@ -253,6 +259,9 @@ fun ResultSection(
     onToggleHighlightSelection: (String) -> Unit = {},
     onJumpToHighlight: (HighlightMoment) -> Unit = {},
     onSendHighlightsToTimeline: () -> Unit = {},
+    onToggleBackgroundBoost: (Boolean) -> Unit = {},
+    onBackgroundBoostGainChange: (Float) -> Unit = {},
+    onEnvelopeFadeMsChange: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -355,6 +364,7 @@ fun ResultSection(
                     speechRate = ttsSpeechRate,
                     pitch = ttsPitch,
                     audioOutputState = audioOutputState,
+                    isGeneratedAudioPlaying = isGeneratedAudioPlaying,
                     canPlayOrGenerate = segmentSourceDraft.isNotBlank() ||
                         contentSegments.isNotEmpty() ||
                         geminiTextState is GeminiTextUiState.Ready,
@@ -364,8 +374,11 @@ fun ResultSection(
                     onSpeechRateChange = onTtsSpeechRateChange,
                     onPitchChange = onTtsPitchChange,
                     onGenerateAudioWav = onGenerateAudioWav,
+                    onTogglePlayGeneratedAudio = onTogglePlayGeneratedAudio,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
+                    onSaveAudioMp3 = onSaveGeneratedAudioMp3,
                     onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectEdgeVoice = onSelectEdgeVoice,
                     onSelectGeminiVoice = onSelectGeminiVoice,
                     onSelectAzureVoice = onSelectAzureVoice,
                     onSelectElevenLabsVoice = onSelectElevenLabsVoice,
@@ -431,6 +444,7 @@ fun ResultSection(
                     speechRate = ttsSpeechRate,
                     pitch = ttsPitch,
                     audioOutputState = audioOutputState,
+                    isGeneratedAudioPlaying = isGeneratedAudioPlaying,
                     canPlayOrGenerate = result.paragraphs.isNotEmpty(),
                     neuralVoiceConfig = neuralVoiceConfig,
                     onSelectVoice = onSelectVoice,
@@ -438,8 +452,11 @@ fun ResultSection(
                     onSpeechRateChange = onTtsSpeechRateChange,
                     onPitchChange = onTtsPitchChange,
                     onGenerateAudioWav = onGenerateAudioWav,
+                    onTogglePlayGeneratedAudio = onTogglePlayGeneratedAudio,
                     onSaveAudioWav = onSaveGeneratedAudioWav,
+                    onSaveAudioMp3 = onSaveGeneratedAudioMp3,
                     onSelectNeuralEngine = onSelectNeuralEngine,
+                    onSelectEdgeVoice = onSelectEdgeVoice,
                     onSelectGeminiVoice = onSelectGeminiVoice,
                     onSelectAzureVoice = onSelectAzureVoice,
                     onSelectElevenLabsVoice = onSelectElevenLabsVoice,
@@ -480,6 +497,9 @@ fun ResultSection(
                     onPickBgmFile = onPickBgmFile,
                     onClearBgmFile = onClearBgmFile,
                     onResetBgm = onResetBgm,
+                    onToggleBackgroundBoost = onToggleBackgroundBoost,
+                    onBackgroundBoostGainChange = onBackgroundBoostGainChange,
+                    onEnvelopeFadeMsChange = onEnvelopeFadeMsChange,
                 )
 
                 // Source summary strip
@@ -534,7 +554,8 @@ fun ResultSection(
                         ttsState = ttsState,
                         disclaimerConfig = disclaimerConfig,
                         rewritingCueIndex = rewritingCueIndex,
-                        isGeminiConfigured = apiKeyState.geminiSource != ApiKeySource.NONE,
+                        isGeminiConfigured = apiKeyState.groqSource != ApiKeySource.NONE ||
+                            apiKeyState.geminiSource != ApiKeySource.NONE,
                         onUpdateCueText = onUpdateInlineCueText,
                         onNudgeCueTiming = onNudgeInlineCueTiming,
                         onSetExactCueTiming = onSetExactInlineCueTiming,
@@ -944,6 +965,7 @@ private fun TtsListenPanel(
     speechRate: Float,
     pitch: Float,
     audioOutputState: AudioOutputUiState,
+    isGeneratedAudioPlaying: Boolean = false,
     canPlayOrGenerate: Boolean,
     neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
     onSelectVoice: (BurmeseVoiceProfile) -> Unit,
@@ -951,8 +973,11 @@ private fun TtsListenPanel(
     onSpeechRateChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
     onGenerateAudioWav: () -> Unit,
+    onTogglePlayGeneratedAudio: () -> Unit = {},
     onSaveAudioWav: () -> Unit,
+    onSaveAudioMp3: () -> Unit = {},
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
     onSelectElevenLabsVoice: (String) -> Unit = {},
@@ -1042,6 +1067,7 @@ private fun TtsListenPanel(
                 onSelectFishReferenceId = onSelectFishReferenceId,
                 onSelectOpenAiVoice = onSelectOpenAiVoice,
                 onOpenVoiceSettings = onOpenVoiceSettings,
+                onSelectEdgeVoice = onSelectEdgeVoice,
                 onSelectGeminiVoice = onSelectGeminiVoice,
                 isPreviewSpeaking = ttsState.isSpeaking,
                 onPreviewVoice = onPreviewVoiceSample,
@@ -1270,13 +1296,11 @@ private fun TtsListenPanel(
                             .fillMaxWidth()
                             .testTag("audio_wav_ready_card"),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Column(
-                                modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Row(
@@ -1289,8 +1313,13 @@ private fun TtsListenPanel(
                                         tint = EmeraldSuccessDark,
                                         modifier = Modifier.size(16.dp),
                                     )
+                                    val formatLabel = if (!audioOutputState.mp3FilePath.isNullOrBlank()) {
+                                        "MP3 + WAV Ready"
+                                    } else {
+                                        "WAV Ready"
+                                    }
                                     Text(
-                                        text = "WAV Ready • ${audioOutputState.voiceName} (${SrtFormatter.formatDurationMmSs(audioOutputState.durationMs)})",
+                                        text = "$formatLabel • ${audioOutputState.voiceName} (${SrtFormatter.formatDurationMmSs(audioOutputState.durationMs)})",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = EmeraldSuccessDark,
@@ -1302,30 +1331,95 @@ private fun TtsListenPanel(
                                     color = Slate200,
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = onSaveAudioWav,
-                                shape = MaterialTheme.shapes.small,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Gold400,
-                                    contentColor = Obsidian950,
-                                ),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("save_audio_wav_button"),
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = stringResource(R.string.audio_gen_save_wav_btn),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                OutlinedButton(
+                                    onClick = onTogglePlayGeneratedAudio,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(
+                                        1.2.dp,
+                                        if (isGeneratedAudioPlaying) CrimsonErrorDark else EmeraldSuccessDark,
+                                    ),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Obsidian950,
+                                        contentColor = if (isGeneratedAudioPlaying) CrimsonErrorDark else EmeraldSuccessDark,
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("play_generated_audio_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isGeneratedAudioPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (isGeneratedAudioPlaying) R.string.audio_gen_stop_btn else R.string.audio_gen_play_btn
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+
+                                if (!audioOutputState.mp3FilePath.isNullOrBlank()) {
+                                    Button(
+                                        onClick = onSaveAudioMp3,
+                                        shape = MaterialTheme.shapes.small,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Gold400,
+                                            contentColor = Obsidian950,
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("save_audio_mp3_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.audio_gen_save_mp3_btn),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = onSaveAudioWav,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.2.dp, Gold400),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Obsidian950,
+                                        contentColor = Gold300,
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("save_audio_wav_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.audio_gen_save_wav_btn),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1665,7 +1759,16 @@ private fun GeminiTextStudioPanel(
     onSpeakOutput: () -> Unit,
     onOpenApiKeySettings: () -> Unit,
 ) {
-    val geminiConfigured = apiKeyState.geminiSource != ApiKeySource.NONE
+    val hasGroq = apiKeyState.groqSource != ApiKeySource.NONE
+    val hasGemini = apiKeyState.geminiSource != ApiKeySource.NONE
+    val aiConfigured = hasGroq || hasGemini
+    val activeProviderPill = when {
+        apiKeyState.selectedProvider == AiProvider.GROQ && hasGroq -> apiKeyState.groqLlmModel.displayName
+        apiKeyState.selectedProvider == AiProvider.GEMINI && hasGemini -> apiKeyState.geminiModel.displayName
+        hasGroq -> apiKeyState.groqLlmModel.displayName
+        hasGemini -> apiKeyState.geminiModel.displayName
+        else -> "Set Groq Key"
+    }
     val isGenerating = state is GeminiTextUiState.Generating
 
     Surface(
@@ -1711,11 +1814,11 @@ private fun GeminiTextStudioPanel(
                     }
                 }
                 Surface(
-                    color = if (geminiConfigured) EmeraldTintDark else GoldTintDark,
+                    color = if (aiConfigured) EmeraldTintDark else GoldTintDark,
                     shape = CircleShape,
                     border = BorderStroke(
                         1.dp,
-                        if (geminiConfigured) EmeraldSuccessDark.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.55f),
+                        if (aiConfigured) EmeraldSuccessDark.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.55f),
                     ),
                     modifier = Modifier
                         .clip(CircleShape)
@@ -1723,10 +1826,10 @@ private fun GeminiTextStudioPanel(
                         .clickable(onClick = onOpenApiKeySettings),
                 ) {
                     Text(
-                        text = if (geminiConfigured) apiKeyState.geminiModel.displayName else "Set Gemini Key",
+                        text = activeProviderPill,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (geminiConfigured) EmeraldSuccessDark else Gold300,
+                        color = if (aiConfigured) EmeraldSuccessDark else Gold300,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
@@ -1875,7 +1978,7 @@ private fun GeminiTextStudioPanel(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CrimsonErrorDark,
                             )
-                            if (!geminiConfigured) {
+                            if (!aiConfigured) {
                                 TextButton(onClick = onOpenApiKeySettings) {
                                     Text(
                                         text = stringResource(R.string.demo_notice_open_keys_btn),

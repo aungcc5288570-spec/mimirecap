@@ -62,11 +62,17 @@ class VideoMetadataReader(private val context: Context) {
                 return@withContext VideoInspectionResult.TooLong(durationMs)
             }
 
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rotationDeg = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             val rawFrame = runCatching {
                 retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }.getOrNull()
+            val (width, height) = if (rawWidth != null && rawWidth > 0 && rawHeight != null && rawHeight > 0) {
+                CanvasLayoutMath.computeDisplayDimensions(rawWidth, rawHeight, rotationDeg)
+            } else {
+                rawFrame?.width to rawFrame?.height
+            }
             val thumbnail = rawFrame?.let { scaleThumbnail(it) }
 
             VideoInspectionResult.Valid(

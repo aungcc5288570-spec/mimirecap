@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
+import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.SrtCue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -214,8 +215,8 @@ object AndroidAudioCodecHelper {
     }
 
     /**
-     * Mixes active [bgmConfig] (with speech-window Auto-Ducking) into an already-rendered timeline MP4 file,
-     * keeping the video frames lossless and re-muxing the combined audio track into [outputFile].
+     * Applies original audio ducking/boost-to-end envelope and/or active [bgmConfig] (with speech-window Auto-Ducking)
+     * into an already-rendered timeline MP4 file, keeping the video frames lossless and re-muxing the combined audio track into [outputFile].
      */
     suspend fun mixBgmIntoRenderedMp4(
         context: Context,
@@ -224,18 +225,27 @@ object AndroidAudioCodecHelper {
         timelineDurationMs: Long,
         bgmConfig: BgmMixerConfig,
         outputFile: File,
+        originalAudioEnvelope: OriginalAudioEnvelopeConfig = OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = false,
+            backgroundBoostEnabled = false,
+        ),
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!bgmConfig.enabled) return@withContext false
+        val needsBgm = bgmConfig.enabled
+        val needsOrigEnvelope = originalAudioEnvelope.needsAudioProcessing()
+        if (!needsBgm && !needsOrigEnvelope) return@withContext false
 
         val targetRate = PcmWavUtils.TARGET_SAMPLE_RATE
-        val bgmPcm = loadBgmMonoPcm(context, bgmConfig, targetRate) ?: return@withContext false
-        if (bgmPcm.isEmpty()) return@withContext false
+        val bgmPcm = if (needsBgm) loadBgmMonoPcm(context, bgmConfig, targetRate) else null
 
         val originalPcm = extractAndDecodeAudioToMono(
             context = context,
             sourceUri = Uri.fromFile(renderedVideoFile),
             targetSampleRate = targetRate,
         )
+
+        val hasOriginalAudio = originalPcm != null && originalPcm.isNotEmpty()
+        val hasBgmAudio = bgmPcm != null && bgmPcm.isNotEmpty()
+        if (!hasOriginalAudio && !hasBgmAudio) return@withContext false
 
         val fallbackOriginalSamples = ((timelineDurationMs.coerceAtLeast(1_000L) / 1000.0) * targetRate)
             .toInt()
@@ -245,8 +255,8 @@ object AndroidAudioCodecHelper {
         val cueWindows = subtitleCues.map { it.startMs..it.endMs }
         val activeSpeechWindows = if (cueWindows.isNotEmpty()) {
             cueWindows
-        } else if (originalPcm != null && originalPcm.isNotEmpty()) {
-            BgmMixerEngine.detectSpeechEnvelopeWindows(originalPcm, targetRate)
+        } else if (hasOriginalAudio) {
+            BgmMixerEngine.detectSpeechEnvelopeWindows(normalizedOrig, targetRate)
         } else {
             emptyList()
         }
@@ -258,8 +268,14 @@ object AndroidAudioCodecHelper {
             sampleRate = targetRate,
             activeSpeechWindowsMs = activeSpeechWindows,
             bgmConfig = bgmConfig,
-            primaryGain = 1.0f,
-            duckPrimaryOnVoice = false,
+            primaryGain = if (originalAudioEnvelope.backgroundBoostEnabled) {
+                originalAudioEnvelope.backgroundBoostGain
+            } else {
+                1.0f
+            },
+            duckPrimaryOnVoice = originalAudioEnvelope.duckOriginalAudio,
+            primaryDuckedGain = originalAudioEnvelope.duckedOriginalGain,
+            originalEnvelopeConfig = originalAudioEnvelope,
         )
 
         muxLosslessVideoWithMixedPcm(
@@ -469,6 +485,9 @@ object AndroidAudioCodecHelper {
             } ?: error("Rendered video has no video track")
 
             val sourceVideoFormat = extractor.getTrackFormat(videoTrackIdx)
+            if (sourceVideoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                muxer.setOrientationHint(sourceVideoFormat.getInteger(MediaFormat.KEY_ROTATION))
+            }
             val muxVideoTrack = muxer.addTrack(sourceVideoFormat)
 
             val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {

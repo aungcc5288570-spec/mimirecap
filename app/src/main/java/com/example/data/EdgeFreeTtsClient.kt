@@ -1,0 +1,464 @@
+package com.example.data
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/**
+ * Zero-API-Key Free Neural TTS client using:
+ * 1) Microsoft Edge Read Aloud Neural WebSocket (`my-MM-ThihaNeural`, `my-MM-NilarNeural`, `en-US-*`, `th-TH-*`, `ja-JP-*`, `ko-KR-*`, `zh-CN-*`)
+ *    emitting high-quality `audio-24khz-48kbitrate-mono-mp3`.
+ * 2) Automatic Google Translate Free TTS MP3 fallback when Edge WebSocket is unreachable or blocked.
+ */
+class EdgeFreeTtsClient(
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build(),
+) {
+
+    fun synthesizeToMp3BytesBlocking(
+        text: String,
+        voiceName: String = "my-MM-ThihaNeural",
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+    ): ByteArray {
+        val cleaned = text.trim()
+        require(cleaned.isNotEmpty()) { "Text must not be empty" }
+
+        val resolvedVoice = resolveEdgeVoiceForText(voiceName, cleaned)
+        val chunks = splitTextForFreeTts(cleaned, maxChars = 420)
+        val combinedMp3 = ByteArrayOutputStream()
+        var lastError: Throwable? = null
+
+        for (chunk in chunks) {
+            val edgeAudio = runCatching {
+                synthesizeChunkViaEdgeWebSocket(
+                    text = chunk,
+                    voiceName = resolvedVoice,
+                    speechRate = speechRate,
+                    pitch = pitch,
+                )
+            }.onFailure { err ->
+                lastError = err
+            }.getOrNull()
+
+            if (edgeAudio != null && edgeAudio.isNotEmpty()) {
+                combinedMp3.write(edgeAudio)
+                continue
+            }
+
+            val googleAudio = runCatching {
+                synthesizeChunkViaGoogleFreeTts(
+                    text = chunk,
+                    voiceName = resolvedVoice,
+                )
+            }.onFailure { err ->
+                lastError = err
+            }.getOrNull()
+
+            if (googleAudio != null && googleAudio.isNotEmpty()) {
+                combinedMp3.write(googleAudio)
+            }
+        }
+
+        val finalBytes = combinedMp3.toByteArray()
+        if (finalBytes.isEmpty()) {
+            throw IllegalStateException(
+                lastError?.message ?: "Free Neural TTS could not synthesize audio",
+                lastError,
+            )
+        }
+        return finalBytes
+    }
+
+    fun synthesizeToMp3FileBlocking(
+        text: String,
+        outMp3File: File,
+        voiceName: String = "my-MM-ThihaNeural",
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+        cacheDir: File? = null,
+    ): File {
+        val cleaned = text.trim()
+        require(cleaned.isNotEmpty()) { "Text must not be empty" }
+
+        val resolvedVoice = resolveEdgeVoiceForText(voiceName, cleaned)
+        val cacheKey = computeEdgeCacheKey(
+            voiceId = resolvedVoice,
+            speechRate = speechRate,
+            pitch = pitch,
+            text = cleaned,
+        )
+        val cachedMp3 = cacheDir?.let { File(it, "edge_$cacheKey.mp3") }
+        if (cachedMp3 != null && cachedMp3.exists() && cachedMp3.length() > 128L) {
+            outMp3File.parentFile?.mkdirs()
+            cachedMp3.copyTo(outMp3File, overwrite = true)
+            return outMp3File
+        }
+
+        val mp3Bytes = synthesizeToMp3BytesBlocking(
+            text = cleaned,
+            voiceName = resolvedVoice,
+            speechRate = speechRate,
+            pitch = pitch,
+        )
+        outMp3File.parentFile?.mkdirs()
+        outMp3File.writeBytes(mp3Bytes)
+
+        if (cachedMp3 != null) {
+            runCatching {
+                cacheDir.mkdirs()
+                outMp3File.copyTo(cachedMp3, overwrite = true)
+            }
+        }
+        return outMp3File
+    }
+
+    private fun synthesizeChunkViaEdgeWebSocket(
+        text: String,
+        voiceName: String,
+        speechRate: Float,
+        pitch: Float,
+    ): ByteArray {
+        val connectionId = UUID.randomUUID().toString().replace("-", "")
+        val requestId = UUID.randomUUID().toString().replace("-", "")
+        val secMsGec = generateSecMsGec()
+        val wssUrl = "$EDGE_WSS_URL?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
+            "&Sec-MS-GEC=$secMsGec" +
+            "&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION" +
+            "&ConnectionId=$connectionId"
+
+        val request = Request.Builder()
+            .url(wssUrl)
+            .header("Pragma", "no-cache")
+            .header("Cache-Control", "no-cache")
+            .header("Origin", EDGE_ORIGIN)
+            .header("User-Agent", EDGE_USER_AGENT)
+            .build()
+
+        val audioStream = ByteArrayOutputStream()
+        val latch = CountDownLatch(1)
+        var failure: Throwable? = null
+
+        val socket = httpClient.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val timestamp = formatEdgeTimestamp()
+                    val configMsg = buildEdgeSpeechConfigMessage(timestamp)
+                    val ssmlBody = buildEdgeSsml(
+                        text = text,
+                        voiceName = voiceName,
+                        speechRate = speechRate,
+                        pitch = pitch,
+                    )
+                    val ssmlMsg = buildEdgeSsmlMessage(
+                        requestId = requestId,
+                        timestamp = timestamp,
+                        ssml = ssmlBody,
+                    )
+                    webSocket.send(configMsg)
+                    webSocket.send(ssmlMsg)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.contains("Path:turn.end")) {
+                        webSocket.close(1000, "done")
+                        latch.countDown()
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    val audioSlice = extractBinaryAudioFromEdgeFrame(bytes.toByteArray())
+                    if (audioSlice.isNotEmpty()) {
+                        synchronized(audioStream) {
+                            audioStream.write(audioSlice)
+                        }
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    latch.countDown()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    latch.countDown()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val detail = response?.let { "HTTP ${it.code} ${it.message}" } ?: (t.message ?: "WebSocket error")
+                    failure = IllegalStateException("Edge TTS failed ($detail)", t)
+                    latch.countDown()
+                }
+            },
+        )
+
+        val completed = latch.await(35, TimeUnit.SECONDS)
+        if (!completed) {
+            socket.cancel()
+            throw IllegalStateException("Edge TTS timed out waiting for audio")
+        }
+        val out = synchronized(audioStream) { audioStream.toByteArray() }
+        if (out.isEmpty()) {
+            throw (failure ?: IllegalStateException("Edge TTS returned empty MP3 stream"))
+        }
+        return out
+    }
+
+    private fun synthesizeChunkViaGoogleFreeTts(
+        text: String,
+        voiceName: String,
+    ): ByteArray {
+        val langCode = mapVoiceToGoogleLang(voiceName, text)
+        val smallChunks = splitTextForFreeTts(text, maxChars = 175)
+        val combined = ByteArrayOutputStream()
+        var lastError: Throwable? = null
+
+        for (sub in smallChunks) {
+            val encodedQ = URLEncoder.encode(sub, "UTF-8")
+            val url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$langCode&q=$encodedQ"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", GOOGLE_TTS_USER_AGENT)
+                .header("Referer", "https://translate.google.com/")
+                .get()
+                .build()
+
+            runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    if (!resp.isSuccessful || bytes.isEmpty()) {
+                        error("Free TTS fallback failed (${resp.code})")
+                    }
+                    combined.write(bytes)
+                }
+            }.onFailure { err ->
+                lastError = err
+            }
+        }
+
+        val out = combined.toByteArray()
+        if (out.isEmpty()) {
+            throw (lastError ?: IllegalStateException("Free Google TTS returned empty audio"))
+        }
+        return out
+    }
+
+    companion object {
+        const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+        const val SEC_MS_GEC_VERSION = "1-130.0.2849.68"
+        const val EDGE_WSS_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
+        const val EDGE_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
+        private const val EDGE_ORIGIN = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
+        private const val EDGE_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+        private const val GOOGLE_TTS_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+
+        private const val WIN_EPOCH_OFFSET_SECONDS = 11_644_473_600L
+
+        fun formatEdgeTimestamp(date: Date = Date()): String {
+            val fmt = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
+            fmt.timeZone = TimeZone.getTimeZone("UTC")
+            return fmt.format(date)
+        }
+
+        /**
+         * Computes Microsoft Edge Read-Aloud `Sec-MS-GEC` SHA-256 token from epoch seconds.
+         */
+        fun generateSecMsGec(epochSeconds: Long = System.currentTimeMillis() / 1000L): String {
+            var ticks = epochSeconds + WIN_EPOCH_OFFSET_SECONDS
+            ticks -= ticks % 300L
+            val fileTimeTicks = ticks * 10_000_000L
+            val payload = "$fileTimeTicks$TRUSTED_CLIENT_TOKEN"
+            val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.US_ASCII))
+            return digest.joinToString("") { "%02X".format(it) }
+        }
+
+        fun formatEdgeRatePercent(speechRate: Float): String {
+            val pct = ((speechRate.coerceIn(0.6f, 1.6f) - 1.0f) * 100f).roundToInt()
+            return if (pct >= 0) "+$pct%" else "$pct%"
+        }
+
+        fun formatEdgePitchHz(pitch: Float): String {
+            val hz = ((pitch.coerceIn(0.7f, 1.4f) - 1.0f) * 40f).roundToInt()
+            return if (hz >= 0) "+${hz}Hz" else "${hz}Hz"
+        }
+
+        fun buildEdgeSpeechConfigMessage(timestamp: String = formatEdgeTimestamp()): String {
+            return "X-Timestamp:$timestamp\r\n" +
+                "Content-Type:application/json; charset=utf-8\r\n" +
+                "Path:speech.config\r\n\r\n" +
+                """{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"$EDGE_OUTPUT_FORMAT"}}}}"""
+        }
+
+        fun buildEdgeSsml(
+            text: String,
+            voiceName: String,
+            speechRate: Float = 1.0f,
+            pitch: Float = 1.0f,
+        ): String {
+            val localeTag = extractLocaleTag(voiceName)
+            val rateStr = formatEdgeRatePercent(speechRate)
+            val pitchStr = formatEdgePitchHz(pitch)
+            val escaped = escapeXml(text.trim())
+            return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$localeTag'>" +
+                "<voice name='$voiceName'>" +
+                "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escaped</prosody>" +
+                "</voice></speak>"
+        }
+
+        fun buildEdgeSsmlMessage(
+            requestId: String,
+            timestamp: String,
+            ssml: String,
+        ): String {
+            return "X-RequestId:$requestId\r\n" +
+                "Content-Type:application/ssml+xml\r\n" +
+                "X-Timestamp:${timestamp}Z\r\n" +
+                "Path:ssml\r\n\r\n" +
+                ssml
+        }
+
+        fun extractBinaryAudioFromEdgeFrame(frameBytes: ByteArray): ByteArray {
+            if (frameBytes.size <= 2) return ByteArray(0)
+            val headerLen = ((frameBytes[0].toInt() and 0xFF) shl 8) or (frameBytes[1].toInt() and 0xFF)
+            val dataOffset = 2 + headerLen
+            if (headerLen > 0 && dataOffset < frameBytes.size) {
+                val header = frameBytes.copyOfRange(2, dataOffset).toString(Charsets.UTF_8)
+                if (header.contains("Path:audio", ignoreCase = true)) {
+                    return frameBytes.copyOfRange(dataOffset, frameBytes.size)
+                }
+                return ByteArray(0)
+            }
+            val marker = "Path:audio\r\n".toByteArray(Charsets.US_ASCII)
+            val markerIdx = indexOfSubArray(frameBytes, marker)
+            return if (markerIdx >= 0 && markerIdx + marker.size < frameBytes.size) {
+                frameBytes.copyOfRange(markerIdx + marker.size, frameBytes.size)
+            } else {
+                ByteArray(0)
+            }
+        }
+
+        private fun indexOfSubArray(haystack: ByteArray, needle: ByteArray): Int {
+            if (needle.isEmpty() || haystack.size < needle.size) return -1
+            outer@ for (i in 0..(haystack.size - needle.size)) {
+                for (j in needle.indices) {
+                    if (haystack[i + j] != needle[j]) continue@outer
+                }
+                return i
+            }
+            return -1
+        }
+
+        fun splitTextForFreeTts(text: String, maxChars: Int = 420): List<String> {
+            val cleaned = text.trim()
+            if (cleaned.isEmpty()) return emptyList()
+            if (cleaned.length <= maxChars) return listOf(cleaned)
+
+            val result = mutableListOf<String>()
+            var remaining = cleaned
+            while (remaining.length > maxChars) {
+                val slice = remaining.substring(0, maxChars)
+                val breakIdx = listOf(
+                    slice.lastIndexOf('\n'),
+                    slice.lastIndexOf('။'),
+                    slice.lastIndexOf('.'),
+                    slice.lastIndexOf('!'),
+                    slice.lastIndexOf('?'),
+                    slice.lastIndexOf('၊'),
+                    slice.lastIndexOf(','),
+                    slice.lastIndexOf(' '),
+                ).maxOrNull()?.takeIf { it >= maxChars / 3 } ?: maxChars
+
+                val part = remaining.substring(0, breakIdx).trim()
+                if (part.isNotEmpty()) {
+                    result += part
+                }
+                remaining = remaining.substring(breakIdx).trim()
+            }
+            if (remaining.isNotEmpty()) {
+                result += remaining
+            }
+            return result
+        }
+
+        fun containsMyanmarScript(text: String): Boolean {
+            return text.any { it in '\u1000'..'\u109F' }
+        }
+
+        fun resolveEdgeVoiceForText(requestedVoice: String, text: String): String {
+            val cleaned = requestedVoice.trim()
+            if (cleaned.startsWith("my-MM", ignoreCase = true)) {
+                return cleaned
+            }
+            if (cleaned.isEmpty()) {
+                return if (containsMyanmarScript(text)) "my-MM-ThihaNeural" else "en-US-AndrewMultilingualNeural"
+            }
+            return cleaned
+        }
+
+        fun mapVoiceToGoogleLang(voiceId: String, textSample: String = ""): String {
+            val lower = voiceId.trim().lowercase(Locale.US)
+            return when {
+                lower.startsWith("my-") -> "my"
+                lower.startsWith("th-") -> "th"
+                lower.startsWith("ja-") -> "ja"
+                lower.startsWith("ko-") -> "ko"
+                lower.startsWith("zh-") -> "zh-CN"
+                containsMyanmarScript(textSample) -> "my"
+                lower.startsWith("en-") -> "en"
+                else -> "en"
+            }
+        }
+
+        fun extractLocaleTag(voiceName: String): String {
+            val parts = voiceName.trim().split('-')
+            return if (parts.size >= 2) "${parts[0]}-${parts[1]}" else "en-US"
+        }
+
+        private fun escapeXml(raw: String): String {
+            return buildString(raw.length + 16) {
+                raw.forEach { ch ->
+                    when (ch) {
+                        '&' -> append("&amp;")
+                        '<' -> append("&lt;")
+                        '>' -> append("&gt;")
+                        '"' -> append("&quot;")
+                        '\'' -> append("&apos;")
+                        else -> append(ch)
+                    }
+                }
+            }
+        }
+
+        fun computeEdgeCacheKey(
+            voiceId: String,
+            speechRate: Float,
+            pitch: Float,
+            text: String,
+        ): String {
+            val raw = "EDGE|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchHz(pitch)}|$text"
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            return digest.take(12).joinToString("") { "%02x".format(it) }
+        }
+    }
+}

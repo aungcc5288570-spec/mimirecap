@@ -1,9 +1,12 @@
 package com.example.data
 
+import android.content.Context
+import android.net.Uri
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ClonedVoiceEntry
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePresets
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -15,21 +18,27 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
+data class SynthesizedAudioFiles(
+    val wavFile: File?,
+    val mp3File: File?,
+)
+
 /**
  * Pure-Kotlin + OkHttp engine for ultra-human Neural AI Voice synthesis and Voice Cloning.
  * Supports:
- * - Azure Speech Neural TTS (Burmese `my-MM-ThihaNeural` / `my-MM-NilarNeural` + Multilingual) returning native 24kHz 16-bit PCM WAV
- * - ElevenLabs (`eleven_flash_v2_5` / `eleven_multilingual_v2`) returning 24kHz signed 16-bit LE PCM + Instant Voice Clone
- * - Fish Audio TTS & Cloned Reference IDs returning WAV
- * - OpenAI `gpt-4o-mini-tts` with acting instructions returning 24kHz 16-bit LE PCM
+ * - Edge Free Neural TTS (Zero API Key: `my-MM-ThihaNeural`, `my-MM-NilarNeural` + 16 global voices)
+ * - Automatic Free Edge Neural fallback when paid engines have no API key or fail
+ * - Gemini Native TTS (`Charon`, `Kore`, etc.), Azure Burmese Neural, ElevenLabs + Clone, Fish Audio, OpenAI `gpt-4o-mini-tts`
  */
-class NeuralVoiceEngine(
+class NeuralVoiceEngine @JvmOverloads constructor(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build(),
+    private val context: Context? = null,
 ) {
+    private val edgeFreeTts = EdgeFreeTtsClient(httpClient)
 
     fun synthesizeToWavFileBlocking(
         text: String,
@@ -40,9 +49,46 @@ class NeuralVoiceEngine(
         pitch: Float = 1.0f,
         cacheDir: File? = null,
     ): File {
+        val result = synthesizeToAudioFilesBlocking(
+            text = text,
+            outWavFile = outFile,
+            outMp3File = null,
+            config = config,
+            profile = profile,
+            speechRate = speechRate,
+            pitch = pitch,
+            cacheDir = cacheDir,
+        )
+        return result.wavFile ?: error("Failed to synthesize WAV file")
+    }
+
+    fun synthesizeToAudioFilesBlocking(
+        text: String,
+        outWavFile: File?,
+        outMp3File: File?,
+        config: NeuralVoiceConfig,
+        profile: BurmeseVoiceProfile,
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+        cacheDir: File? = null,
+    ): SynthesizedAudioFiles {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
         require(config.engine != NeuralVoiceEngineType.DEVICE_TTS) { "Device TTS does not use cloud synthesis" }
+
+        val shouldUseFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
+        if (shouldUseFreeEdge) {
+            return synthesizeViaEdgeFreeBlocking(
+                text = cleaned,
+                outWavFile = outWavFile,
+                outMp3File = outMp3File,
+                config = config,
+                profile = profile,
+                speechRate = speechRate,
+                pitch = pitch,
+                cacheDir = cacheDir,
+            )
+        }
 
         val activeVoiceId = resolveActiveVoiceId(config, profile)
         val modelId = resolveActiveModelId(config)
@@ -61,60 +107,134 @@ class NeuralVoiceEngine(
             extraVariant = extraVariant,
         )
 
-        val cachedFile = cacheDir?.let { File(it, "nv_$cacheKey.wav") }
-        if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 44L) {
-            outFile.parentFile?.mkdirs()
-            cachedFile.copyTo(outFile, overwrite = true)
-            return outFile
+        val cachedWav = cacheDir?.let { File(it, "nv_$cacheKey.wav") }
+        if (outWavFile != null && cachedWav != null && cachedWav.exists() && cachedWav.length() > 44L) {
+            outWavFile.parentFile?.mkdirs()
+            cachedWav.copyTo(outWavFile, overwrite = true)
+            return SynthesizedAudioFiles(wavFile = outWavFile, mp3File = null)
         }
 
-        val synthBytes = when (config.engine) {
-            NeuralVoiceEngineType.GEMINI_TTS -> synthesizeGeminiWavBytes(
-                text = cleaned,
-                apiKey = config.geminiApiKey.trim(),
-                modelId = modelId,
-                voiceName = activeVoiceId,
-                actingStyle = config.geminiActingStyle,
-            )
-            NeuralVoiceEngineType.AZURE_NEURAL_MM -> synthesizeAzureWavBytes(
-                text = cleaned,
-                apiKey = config.azureKey.trim(),
-                region = config.azureRegion.trim(),
-                voiceName = activeVoiceId,
-                speechRate = speechRate,
-                pitch = pitch,
-            )
-            NeuralVoiceEngineType.ELEVENLABS -> synthesizeElevenLabsWavBytes(
-                text = cleaned,
-                apiKey = config.elevenLabsKey.trim(),
-                voiceId = activeVoiceId,
-                modelId = modelId,
-            )
-            NeuralVoiceEngineType.FISH_AUDIO -> synthesizeFishAudioWavBytes(
-                text = cleaned,
-                apiKey = config.fishAudioKey.trim(),
-                referenceId = activeVoiceId,
-            )
-            NeuralVoiceEngineType.OPENAI_TTS -> synthesizeOpenAiWavBytes(
-                text = cleaned,
-                apiKey = config.openAiKey.trim(),
-                voice = activeVoiceId,
-                instructions = config.openAiActingStyle,
-                speed = speechRate,
-            )
-            NeuralVoiceEngineType.DEVICE_TTS -> error("Unsupported")
-        }
-
-        outFile.parentFile?.mkdirs()
-        outFile.writeBytes(synthBytes)
-
-        if (cachedFile != null) {
-            runCatching {
-                cacheDir.mkdirs()
-                outFile.copyTo(cachedFile, overwrite = true)
+        val paidResult = runCatching {
+            when (config.engine) {
+                NeuralVoiceEngineType.GEMINI_TTS -> synthesizeGeminiWavBytes(
+                    text = cleaned,
+                    apiKey = config.geminiApiKey.trim(),
+                    modelId = modelId,
+                    voiceName = activeVoiceId,
+                    actingStyle = config.geminiActingStyle,
+                )
+                NeuralVoiceEngineType.AZURE_NEURAL_MM -> synthesizeAzureWavBytes(
+                    text = cleaned,
+                    apiKey = config.azureKey.trim(),
+                    region = config.azureRegion.trim(),
+                    voiceName = activeVoiceId,
+                    speechRate = speechRate,
+                    pitch = pitch,
+                )
+                NeuralVoiceEngineType.ELEVENLABS -> synthesizeElevenLabsWavBytes(
+                    text = cleaned,
+                    apiKey = config.elevenLabsKey.trim(),
+                    voiceId = activeVoiceId,
+                    modelId = modelId,
+                )
+                NeuralVoiceEngineType.FISH_AUDIO -> synthesizeFishAudioWavBytes(
+                    text = cleaned,
+                    apiKey = config.fishAudioKey.trim(),
+                    referenceId = activeVoiceId,
+                )
+                NeuralVoiceEngineType.OPENAI_TTS -> synthesizeOpenAiWavBytes(
+                    text = cleaned,
+                    apiKey = config.openAiKey.trim(),
+                    voice = activeVoiceId,
+                    instructions = config.openAiActingStyle,
+                    speed = speechRate,
+                )
+                NeuralVoiceEngineType.EDGE_TTS,
+                NeuralVoiceEngineType.DEVICE_TTS -> error("Unsupported")
             }
         }
-        return outFile
+
+        val synthBytes = paidResult.getOrNull()
+        if (synthBytes != null && synthBytes.size > 44) {
+            val resolvedWav = outWavFile ?: File(cacheDir ?: File("."), "paid_$cacheKey.wav")
+            resolvedWav.parentFile?.mkdirs()
+            resolvedWav.writeBytes(synthBytes)
+            if (cachedWav != null) {
+                runCatching {
+                    cacheDir.mkdirs()
+                    resolvedWav.copyTo(cachedWav, overwrite = true)
+                }
+            }
+            return SynthesizedAudioFiles(wavFile = resolvedWav, mp3File = null)
+        }
+
+        // Paid engine failed (e.g., Myanmar region / quota / key error) -> transparently route to Free Edge Neural TTS
+        return synthesizeViaEdgeFreeBlocking(
+            text = cleaned,
+            outWavFile = outWavFile,
+            outMp3File = outMp3File,
+            config = config,
+            profile = profile,
+            speechRate = speechRate,
+            pitch = pitch,
+            cacheDir = cacheDir,
+        )
+    }
+
+    private fun synthesizeViaEdgeFreeBlocking(
+        text: String,
+        outWavFile: File?,
+        outMp3File: File?,
+        config: NeuralVoiceConfig,
+        profile: BurmeseVoiceProfile,
+        speechRate: Float,
+        pitch: Float,
+        cacheDir: File?,
+    ): SynthesizedAudioFiles {
+        val edgeVoice = resolveFreeFallbackEdgeVoice(config, profile, text)
+        val workingMp3 = outMp3File
+            ?: File(cacheDir ?: outWavFile?.parentFile ?: File("."), "edge_tmp_${System.nanoTime()}.mp3")
+        val synthesizedMp3 = edgeFreeTts.synthesizeToMp3FileBlocking(
+            text = text,
+            outMp3File = workingMp3,
+            voiceName = edgeVoice,
+            speechRate = speechRate,
+            pitch = pitch,
+            cacheDir = cacheDir,
+        )
+
+        var resolvedWav: File? = null
+        if (outWavFile != null) {
+            val ctx = context
+            if (ctx != null) {
+                val decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
+                    context = ctx,
+                    sourceUri = Uri.fromFile(synthesizedMp3),
+                    targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
+                )
+                if (decodedMono != null && decodedMono.isNotEmpty()) {
+                    val leBytes = ByteArray(decodedMono.size * 2)
+                    for (i in decodedMono.indices) {
+                        val s = decodedMono[i].toInt()
+                        leBytes[i * 2] = (s and 0xFF).toByte()
+                        leBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                    }
+                    outWavFile.parentFile?.mkdirs()
+                    outWavFile.writeBytes(wrapRawPcmAsWavBytes(leBytes, NEURAL_PCM_SAMPLE_RATE))
+                    resolvedWav = outWavFile
+                }
+            }
+            if (resolvedWav == null) {
+                if (outMp3File == null) {
+                    runCatching { synthesizedMp3.delete() }
+                }
+                error("MP3 to WAV decode unavailable for Edge TTS")
+            }
+        }
+        return SynthesizedAudioFiles(
+            wavFile = resolvedWav,
+            mp3File = if (outMp3File != null) synthesizedMp3 else null,
+        )
     }
 
     fun cloneVoiceWithElevenLabsBlocking(
@@ -331,6 +451,13 @@ class NeuralVoiceEngine(
             config: NeuralVoiceConfig,
             profile: BurmeseVoiceProfile,
         ): String = when (config.engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName.ifBlank {
+                if (profile == BurmeseVoiceProfile.NILA) {
+                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+                } else {
+                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+                }
+            }
             NeuralVoiceEngineType.DEVICE_TTS -> profile.name
             NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName.ifBlank {
                 if (profile == BurmeseVoiceProfile.NILA) {
@@ -355,12 +482,44 @@ class NeuralVoiceEngine(
         }
 
         fun resolveActiveModelId(config: NeuralVoiceConfig): String = when (config.engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> "edge-free-neural"
             NeuralVoiceEngineType.DEVICE_TTS -> "device"
             NeuralVoiceEngineType.GEMINI_TTS -> config.geminiTtsModel.modelId
             NeuralVoiceEngineType.AZURE_NEURAL_MM -> "azure-neural"
             NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsModel.modelId
             NeuralVoiceEngineType.FISH_AUDIO -> "fish-speech-1.5"
             NeuralVoiceEngineType.OPENAI_TTS -> "gpt-4o-mini-tts"
+        }
+
+        fun resolveFreeFallbackEdgeVoice(
+            config: NeuralVoiceConfig,
+            profile: BurmeseVoiceProfile,
+            text: String,
+        ): String {
+            if (config.engine == NeuralVoiceEngineType.EDGE_TTS) {
+                return resolveActiveVoiceId(config, profile)
+            }
+            if (config.engine == NeuralVoiceEngineType.AZURE_NEURAL_MM && config.azureVoiceName.contains("Neural")) {
+                return config.azureVoiceName
+            }
+            val currentId = resolveActiveVoiceId(config, profile)
+            val matchedPreset = NeuralVoicePresets.all.firstOrNull {
+                it.engine == config.engine && it.voiceIdOrName == currentId
+            }
+            val preferFemale = matchedPreset?.isFemale ?: (profile == BurmeseVoiceProfile.NILA)
+            return if (EdgeFreeTtsClient.containsMyanmarScript(text)) {
+                if (preferFemale) {
+                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+                } else {
+                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+                }
+            } else {
+                if (preferFemale) {
+                    "en-US-AvaMultilingualNeural"
+                } else {
+                    "en-US-AndrewMultilingualNeural"
+                }
+            }
         }
 
         fun escapeXml(raw: String): String {

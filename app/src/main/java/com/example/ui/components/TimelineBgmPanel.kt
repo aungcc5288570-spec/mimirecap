@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +66,7 @@ import com.example.R
 import com.example.data.AndroidAudioCodecHelper
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
+import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
@@ -587,6 +592,352 @@ fun BgmMixerControlPanel(
                     text = stringResource(R.string.bgm_reset_btn),
                     style = MaterialTheme.typography.labelMedium,
                     color = Slate400,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun OriginalAudioEnvelopeCard(
+    envelope: OriginalAudioEnvelopeConfig,
+    onUpdateEnvelope: ((OriginalAudioEnvelopeConfig) -> OriginalAudioEnvelopeConfig) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "timeline",
+) {
+    Surface(
+        color = Obsidian900,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (envelope.duckOriginalAudio || envelope.backgroundBoostEnabled) {
+                Gold400.copy(alpha = 0.55f)
+            } else {
+                PurpleBorder
+            },
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_orig_envelope_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PurpleTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.orig_env_section_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.orig_env_section_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+            }
+
+            // Original Audio Ducking toggle + level
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.sync_ducking_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.sync_ducking_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Switch(
+                    checked = envelope.duckOriginalAudio,
+                    onCheckedChange = { duck ->
+                        onUpdateEnvelope { it.copy(duckOriginalAudio = duck) }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = Gold400,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("${testTagPrefix}_orig_duck_switch"),
+                )
+            }
+
+            if (envelope.duckOriginalAudio) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sync_duck_level_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                        Text(
+                            text = "${(envelope.duckedOriginalGain * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                    Slider(
+                        value = envelope.duckedOriginalGain.coerceIn(0f, 0.60f),
+                        onValueChange = { gain ->
+                            onUpdateEnvelope { it.copy(duckedOriginalGain = gain.coerceIn(0f, 0.60f)) }
+                        },
+                        valueRange = 0f..0.60f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Gold400,
+                            activeTrackColor = Gold400,
+                            inactiveTrackColor = Obsidian950,
+                        ),
+                        modifier = Modifier.testTag("${testTagPrefix}_orig_duck_slider"),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PurpleBorder.copy(alpha = 0.65f))
+
+            OriginalBackgroundBoostSection(
+                duckOriginalAudio = envelope.duckOriginalAudio,
+                duckedOriginalGain = envelope.duckedOriginalGain,
+                backgroundBoostEnabled = envelope.backgroundBoostEnabled,
+                backgroundBoostGain = envelope.backgroundBoostGain,
+                fadeTransitionMs = envelope.fadeTransitionMs,
+                onToggleBackgroundBoost = { enabled ->
+                    onUpdateEnvelope { it.copy(backgroundBoostEnabled = enabled) }
+                },
+                onBackgroundBoostGainChange = { gain ->
+                    onUpdateEnvelope { it.copy(backgroundBoostGain = gain.coerceIn(0f, 1.0f)) }
+                },
+                onFadeTransitionMsChange = { ms ->
+                    onUpdateEnvelope { it.copy(fadeTransitionMs = ms.coerceIn(100L, 1_000L)) }
+                },
+                testTagPrefix = testTagPrefix,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun OriginalBackgroundBoostSection(
+    duckOriginalAudio: Boolean,
+    duckedOriginalGain: Float,
+    backgroundBoostEnabled: Boolean,
+    backgroundBoostGain: Float,
+    fadeTransitionMs: Long,
+    onToggleBackgroundBoost: (Boolean) -> Unit,
+    onBackgroundBoostGainChange: (Float) -> Unit,
+    onFadeTransitionMsChange: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "sync",
+) {
+    val speechPct = if (duckOriginalAudio) {
+        (duckedOriginalGain.coerceIn(0f, 1f) * 100f).roundToInt()
+    } else if (backgroundBoostEnabled) {
+        (backgroundBoostGain.coerceIn(0f, 1f) * 100f).roundToInt()
+    } else {
+        100
+    }
+    val boostPct = if (backgroundBoostEnabled) {
+        (backgroundBoostGain.coerceIn(0f, 1f) * 100f).roundToInt()
+    } else {
+        speechPct
+    }
+    val isEnvelopeActive = duckOriginalAudio && backgroundBoostEnabled && boostPct > speechPct
+
+    Surface(
+        color = Obsidian900.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (backgroundBoostEnabled) EmeraldSuccessDark.copy(alpha = 0.55f) else PurpleBorder,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_bg_boost_container"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.bg_boost_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (backgroundBoostEnabled) EmeraldSuccessDark else PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.bg_boost_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Switch(
+                    checked = backgroundBoostEnabled,
+                    onCheckedChange = onToggleBackgroundBoost,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = EmeraldSuccessDark,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("${testTagPrefix}_bg_boost_switch"),
+                )
+            }
+
+            if (backgroundBoostEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.bg_boost_volume_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate200,
+                        )
+                        Text(
+                            text = "${(backgroundBoostGain.coerceIn(0f, 1f) * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccessDark,
+                        )
+                    }
+                    Slider(
+                        value = backgroundBoostGain.coerceIn(0f, 1.0f),
+                        onValueChange = { value ->
+                            onBackgroundBoostGainChange(value.coerceIn(0f, 1.0f))
+                        },
+                        valueRange = 0f..1.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = EmeraldSuccessDark,
+                            activeTrackColor = EmeraldSuccessDark,
+                            inactiveTrackColor = Obsidian950,
+                        ),
+                        modifier = Modifier.testTag("${testTagPrefix}_bg_boost_slider"),
+                    )
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(0f, 0.50f, 0.80f, 0.90f, 1.0f).forEach { presetGain ->
+                            val presetPct = (presetGain * 100f).roundToInt()
+                            val selected = kotlin.math.abs(backgroundBoostGain - presetGain) < 0.03f
+                            Surface(
+                                color = if (selected) EmeraldTintDark else PurpleCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) EmeraldSuccessDark else PurpleBorder,
+                                ),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onBackgroundBoostGainChange(presetGain) }
+                                    .testTag("${testTagPrefix}_bg_boost_preset_$presetPct"),
+                            ) {
+                                Text(
+                                    text = "$presetPct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) EmeraldSuccessDark else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (duckOriginalAudio) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.bg_boost_fade_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400,
+                            )
+                            Text(
+                                text = "${fadeTransitionMs.coerceIn(100L, 1_000L)} ms (${String.format(Locale.US, "%.2fs", fadeTransitionMs / 1000f)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PurpleAccent300,
+                            )
+                        }
+                        Slider(
+                            value = fadeTransitionMs.coerceIn(100L, 1_000L).toFloat(),
+                            onValueChange = { ms ->
+                                onFadeTransitionMsChange(ms.roundToInt().toLong().coerceIn(100L, 1_000L))
+                            },
+                            valueRange = 100f..1_000f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = PurpleAccent300,
+                                activeTrackColor = PurpleAccent400,
+                                inactiveTrackColor = Obsidian950,
+                            ),
+                            modifier = Modifier.testTag("${testTagPrefix}_bg_fade_slider"),
+                        )
+                    }
+                }
+            }
+
+            // Live Envelope Status Pill
+            Surface(
+                color = if (isEnvelopeActive) EmeraldTintDark.copy(alpha = 0.7f) else PurpleTintDark.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (isEnvelopeActive) {
+                        val fadeStr = String.format(Locale.US, "%.2fs", fadeTransitionMs / 1000f)
+                        stringResource(R.string.bg_boost_summary_active, speechPct, fadeStr, boostPct)
+                    } else {
+                        stringResource(R.string.bg_boost_summary_flat, boostPct)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isEnvelopeActive) EmeraldSuccessDark else Gold300,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
         }

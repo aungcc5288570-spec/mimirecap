@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.model.DashboardTool
+import com.example.model.GeminiTextGenerationStyle
 import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.ProcessingStage
 import com.example.model.RecapRequest
@@ -457,6 +458,64 @@ class GroqRecapAiRepository(
             val json = JSONObject(raw)
             return json.optString("text", "").trim()
         }
+    }
+
+    suspend fun generateTextOutput(
+        userPrompt: String,
+        style: GeminiTextGenerationStyle,
+        contextText: String?,
+        targetLang: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
+    ): String = withContext(Dispatchers.IO) {
+        val activeKey = apiKeyProvider().trim()
+        require(activeKey.isNotEmpty() && activeKey != "MY_GROQ_API_KEY") {
+            "Groq API key is missing"
+        }
+        val trimmedPrompt = userPrompt.trim()
+        val trimmedContext = contextText?.trim().orEmpty()
+        require(trimmedPrompt.isNotEmpty() || trimmedContext.isNotEmpty()) {
+            "Prompt or source text cannot be empty"
+        }
+
+        val fullPrompt = buildString {
+            append("You are Mini Recap's expert creative writer and translator powered by Groq (${llmModelProvider().modelId}). ")
+            append(style.promptInstruction)
+            append(" ${targetLang.spokenRule} Output ONLY clean text separated by double newlines without markdown headers or code fences.")
+            if (trimmedPrompt.isNotEmpty()) {
+                append("\n\nUser instruction: ")
+                append(trimmedPrompt)
+            }
+            if (trimmedContext.isNotEmpty()) {
+                append("\n\nSource material to adapt/analyze:\n")
+                append(trimmedContext.take(12000))
+            }
+        }
+
+        val generated = completeWithGroqLlm(
+            prompt = fullPrompt,
+            apiKey = activeKey,
+            model = llmModelProvider(),
+            targetLang = targetLang,
+        ).trim()
+        require(generated.isNotEmpty()) { "Groq returned an empty response" }
+        generated
+    }
+
+    suspend fun generateRawText(
+        prompt: String,
+        targetLang: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
+    ): String = withContext(Dispatchers.IO) {
+        val activeKey = apiKeyProvider().trim()
+        require(activeKey.isNotEmpty() && activeKey != "MY_GROQ_API_KEY") {
+            "Groq API key is missing"
+        }
+        val generated = completeWithGroqLlm(
+            prompt = prompt,
+            apiKey = activeKey,
+            model = llmModelProvider(),
+            targetLang = targetLang,
+        ).trim()
+        require(generated.isNotEmpty()) { "Groq returned an empty response" }
+        generated
     }
 
     internal fun completeWithGroqLlm(

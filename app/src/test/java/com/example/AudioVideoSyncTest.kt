@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ApiKeySource
+import com.example.data.FastMp4KeyframeCutter
 import com.example.data.MiniRecapDatabase
 import com.example.data.PcmWavUtils
 import com.example.data.PlaceholderRecapAiRepository
@@ -15,6 +16,7 @@ import com.example.data.VideoMetadataReader
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.InputMode
+import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.PacingMismatchStrategy
 import com.example.model.RecapUiState
 import com.example.model.SegmentSyncStatus
@@ -282,5 +284,57 @@ class AudioVideoSyncTest {
 
         job1.cancel()
         job2.cancel()
+    }
+
+    @Test
+    fun `background boost envelope state syncs across ViewModel and disables keyframe fast copy`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = MiniRecapViewModel(
+            application = app,
+            repository = PlaceholderRecapAiRepository(),
+            metadataReader = VideoMetadataReader(app),
+            ttsSpeaker = object : TtsSpeaker {
+                override val state: StateFlow<TtsPlaybackState> = MutableStateFlow(TtsPlaybackState(isReady = true))
+                override fun speakParagraphs(paragraphs: List<String>, profile: BurmeseVoiceProfile) {}
+                override fun stop() {}
+                override fun shutdown() {}
+            },
+            watchlistRepository = watchlistRepository,
+            apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = ""),
+            videoAudioMuxer = com.example.data.VideoAudioMuxer(app, ioDispatcher = testDispatcher),
+        )
+
+        viewModel.updateBackgroundBoostGain(0.88f)
+        viewModel.updateEnvelopeFadeMs(450L)
+        assertEquals(0.88f, viewModel.syncConfig.value.backgroundBoostGain, 0.001f)
+        assertEquals(450L, viewModel.syncConfig.value.envelopeFadeMs)
+        assertEquals(0.88f, viewModel.timelineEditorState.value.originalAudioEnvelope.backgroundBoostGain, 0.001f)
+        assertEquals(450L, viewModel.timelineEditorState.value.originalAudioEnvelope.fadeTransitionMs)
+
+        viewModel.updateOriginalAudioEnvelope {
+            it.copy(duckOriginalAudio = true, duckedOriginalGain = 0.25f, backgroundBoostEnabled = false, backgroundBoostGain = 0.72f)
+        }
+        assertFalse(viewModel.syncConfig.value.backgroundBoostEnabled)
+        assertEquals(0.72f, viewModel.syncConfig.value.backgroundBoostGain, 0.001f)
+        assertEquals(0.25f, viewModel.syncConfig.value.duckedOriginalGain, 0.001f)
+
+        assertTrue(OriginalAudioEnvelopeConfig(duckOriginalAudio = false, backgroundBoostEnabled = true, backgroundBoostGain = 0.85f).needsAudioProcessing())
+        assertFalse(OriginalAudioEnvelopeConfig(duckOriginalAudio = false, backgroundBoostEnabled = false, backgroundBoostGain = 1.0f).needsAudioProcessing())
+
+        assertFalse(
+            FastMp4KeyframeCutter.canFastCutParts(
+                clipCount = 2,
+                allSameUri = true,
+                allNormalSpeed = true,
+                hasSubtitles = false,
+                disclaimerEnabled = false,
+                watermarkEnabled = false,
+                hardsubMaskEnabled = false,
+                bgmEnabled = false,
+                shieldEnabled = false,
+                hasCropOrZoom = false,
+                hasOriginalAudioEnvelope = true,
+            )
+        )
     }
 }

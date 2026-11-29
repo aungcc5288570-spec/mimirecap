@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -39,7 +43,6 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoSettings
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -79,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
+import com.example.data.BgmMixerEngine
 import com.example.data.SrtFormatter
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.BgmMixerConfig
@@ -145,6 +149,9 @@ fun AudioVideoSyncPanel(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    onToggleBackgroundBoost: (Boolean) -> Unit = {},
+    onBackgroundBoostGainChange: (Float) -> Unit = {},
+    onEnvelopeFadeMsChange: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAlignmentInspector by rememberSaveable { mutableStateOf(false) }
@@ -209,6 +216,7 @@ fun AudioVideoSyncPanel(
             SyncedTimelinePreviewCard(
                 selectedVideo = selectedVideo,
                 syncedVoiceWavPath = syncedVoiceWavPath,
+                syncedCues = syncReport?.syncedCues ?: result.srtCues,
                 totalTimelineMs = totalTimelineMs,
                 playheadMs = playheadMs,
                 isTimelinePlaying = isTimelinePlaying,
@@ -330,6 +338,18 @@ fun AudioVideoSyncPanel(
                             )
                         }
                     }
+
+                    OriginalBackgroundBoostSection(
+                        duckOriginalAudio = syncConfig.duckOriginalAudio,
+                        duckedOriginalGain = syncConfig.duckedOriginalGain,
+                        backgroundBoostEnabled = syncConfig.backgroundBoostEnabled,
+                        backgroundBoostGain = syncConfig.backgroundBoostGain,
+                        fadeTransitionMs = syncConfig.envelopeFadeMs,
+                        onToggleBackgroundBoost = onToggleBackgroundBoost,
+                        onBackgroundBoostGainChange = onBackgroundBoostGainChange,
+                        onFadeTransitionMsChange = onEnvelopeFadeMsChange,
+                        testTagPrefix = "sync",
+                    )
 
                     // Voice-over Gain Slider
                     Column {
@@ -889,6 +909,7 @@ fun AudioVideoSyncPanel(
 private fun SyncedTimelinePreviewCard(
     selectedVideo: SelectedVideoInfo?,
     syncedVoiceWavPath: String?,
+    syncedCues: List<SrtCue>,
     totalTimelineMs: Long,
     playheadMs: Long,
     isTimelinePlaying: Boolean,
@@ -906,10 +927,18 @@ private fun SyncedTimelinePreviewCard(
     var bgmPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isBgmPrepared by remember { mutableStateOf(false) }
 
+    val mergedSpeechWindows = remember(syncedCues) {
+        BgmMixerEngine.mergeAndPadWindows(
+            windows = syncedCues.map { it.startMs..it.endMs },
+            padMs = 60L,
+        )
+    }
+
     val latestPlayheadMs by rememberUpdatedState(playheadMs)
     val latestIsPlaying by rememberUpdatedState(isTimelinePlaying)
     val latestActiveCue by rememberUpdatedState(activeCue)
     val latestSyncConfig by rememberUpdatedState(syncConfig)
+    val latestMergedWindows by rememberUpdatedState(mergedSpeechWindows)
 
     // Manage live BGM preview player alongside voice-over & video
     LaunchedEffect(
@@ -1044,19 +1073,19 @@ private fun SyncedTimelinePreviewCard(
                     }
                     else -> null
                 }
-                val currentPos = playerPosMs ?: (localCursorMs + 50L)
+                val currentPos = playerPosMs ?: (localCursorMs + 33L)
                 localCursorMs = currentPos.coerceIn(0L, totalTimelineMs)
                 onPlayheadChange(localCursorMs)
                 onTickCueCheck(localCursorMs)
 
-                // Live audio ducking envelope on video MediaPlayer + BGM MediaPlayer during active cue
+                // Live smooth cosine audio envelope on video MediaPlayer + BGM MediaPlayer
                 val cfg = latestSyncConfig
-                val inCue = latestActiveCue != null
-                val origGain = if (cfg.duckOriginalAudio && inCue) {
-                    cfg.duckedOriginalGain
-                } else {
-                    cfg.originalAudioGain.coerceIn(0f, 1f)
-                }
+                val origGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                    positionMs = localCursorMs,
+                    mergedSpeechWindowsMs = latestMergedWindows,
+                    config = cfg.toOriginalAudioEnvelopeConfig(),
+                    fallbackUnityGain = cfg.originalAudioGain,
+                )
                 runCatching {
                     if (isVideoPrepared) {
                         videoPlayer?.setVolume(origGain, origGain)
@@ -1068,13 +1097,12 @@ private fun SyncedTimelinePreviewCard(
                 }
                 runCatching {
                     if (isBgmPrepared) {
-                        val bgmCfg = cfg.bgmConfig
-                        val baseBgm = bgmCfg.bgmVolume.coerceIn(0f, 1f)
-                        val bgmGain = if (bgmCfg.autoDuckEnabled && inCue) {
-                            (baseBgm * bgmCfg.duckedBgmScale.coerceIn(0.05f, 0.9f))
-                        } else {
-                            baseBgm
-                        }
+                        val bgmGain = BgmMixerEngine.computeBgmGainAtMs(
+                            positionMs = localCursorMs,
+                            totalDurationMs = totalTimelineMs,
+                            mergedSpeechWindowsMs = latestMergedWindows,
+                            config = cfg.bgmConfig,
+                        )
                         bgmPlayer?.setVolume(bgmGain, bgmGain)
                     }
                 }
@@ -1083,12 +1111,51 @@ private fun SyncedTimelinePreviewCard(
                     onTogglePlay(false)
                     break
                 }
-                delay(50L)
+                delay(33L)
             }
         } else {
             runCatching { if (isVideoPrepared && videoPlayer?.isPlaying == true) videoPlayer?.pause() }
             runCatching { if (voicePlayer?.isPlaying == true) voicePlayer?.pause() }
             runCatching { if (isBgmPrepared && bgmPlayer?.isPlaying == true) bgmPlayer?.pause() }
+        }
+    }
+
+    // Apply live envelope volumes while scrubbing or adjusting sliders while paused
+    LaunchedEffect(
+        playheadMs,
+        isTimelinePlaying,
+        isVideoPrepared,
+        isBgmPrepared,
+        syncConfig,
+        mergedSpeechWindows,
+    ) {
+        if (!isTimelinePlaying) {
+            val origGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                positionMs = playheadMs,
+                mergedSpeechWindowsMs = mergedSpeechWindows,
+                config = syncConfig.toOriginalAudioEnvelopeConfig(),
+                fallbackUnityGain = syncConfig.originalAudioGain,
+            )
+            runCatching {
+                if (isVideoPrepared) {
+                    videoPlayer?.setVolume(origGain, origGain)
+                }
+            }
+            runCatching {
+                val vg = syncConfig.voiceOverGain.coerceIn(0f, 1f)
+                voicePlayer?.setVolume(vg, vg)
+            }
+            runCatching {
+                if (isBgmPrepared) {
+                    val bgmGain = BgmMixerEngine.computeBgmGainAtMs(
+                        positionMs = playheadMs,
+                        totalDurationMs = totalTimelineMs,
+                        mergedSpeechWindowsMs = mergedSpeechWindows,
+                        config = syncConfig.bgmConfig,
+                    )
+                    bgmPlayer?.setVolume(bgmGain, bgmGain)
+                }
+            }
         }
     }
 
@@ -1100,16 +1167,29 @@ private fun SyncedTimelinePreviewCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (selectedVideo != null) {
-                Box(
+                val srcW = selectedVideo.width?.takeIf { it > 0 } ?: 16
+                val srcH = selectedVideo.height?.takeIf { it > 0 } ?: 9
+                val displayRatio = (srcW.toFloat() / srcH.toFloat()).coerceIn(0.45f, 2.2f)
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .height(220.dp)
                         .background(Color.Black),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    key(selectedVideo.uri) {
-                        AndroidView(
-                            factory = { ctx ->
-                                TextureView(ctx).apply {
+                    val maxW = maxWidth
+                    val maxH = maxHeight
+                    val targetW = if (maxW / maxH > displayRatio) maxH * displayRatio else maxW
+                    val targetH = targetW / displayRatio
+                    Box(
+                        modifier = Modifier
+                            .size(targetW, targetH)
+                            .background(Color.Black),
+                    ) {
+                        key(selectedVideo.uri) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    TextureView(ctx).apply {
                                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                         override fun onSurfaceTextureAvailable(
                                             surfaceTexture: android.graphics.SurfaceTexture,
@@ -1125,6 +1205,14 @@ private fun SyncedTimelinePreviewCard(
                                                 mp.setSurface(surface)
                                                 mp.setOnPreparedListener { preparedMp ->
                                                     isVideoPrepared = true
+                                                    val cfg = latestSyncConfig
+                                                    val initGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                                                        positionMs = latestPlayheadMs,
+                                                        mergedSpeechWindowsMs = latestMergedWindows,
+                                                        config = cfg.toOriginalAudioEnvelopeConfig(),
+                                                        fallbackUnityGain = cfg.originalAudioGain,
+                                                    )
+                                                    runCatching { preparedMp.setVolume(initGain, initGain) }
                                                     val targetMs = latestPlayheadMs.toInt().coerceIn(0, preparedMp.duration.coerceAtLeast(0))
                                                     runCatching { preparedMp.seekTo(targetMs) }
                                                     if (latestIsPlaying && !preparedMp.isPlaying) {
@@ -1175,16 +1263,30 @@ private fun SyncedTimelinePreviewCard(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    }
 
-                    // Ducking badge
-                    if (syncConfig.duckOriginalAudio && activeCue != null) {
+                    // Live Ducking / Background Boost envelope HUD badge
+                    val liveOrigGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                        positionMs = playheadMs,
+                        mergedSpeechWindowsMs = mergedSpeechWindows,
+                        config = syncConfig.toOriginalAudioEnvelopeConfig(),
+                        fallbackUnityGain = syncConfig.originalAudioGain,
+                    )
+                    val isDucked = syncConfig.duckOriginalAudio && activeCue != null
+                    val isBoosted = !isDucked && syncConfig.backgroundBoostEnabled &&
+                        (syncConfig.duckOriginalAudio || kotlin.math.abs(syncConfig.backgroundBoostGain - 1f) > 0.01f)
+                    if (isDucked || isBoosted) {
+                        val badgeColor = if (isDucked) Gold400 else EmeraldSuccessDark
+                        val badgeTextColor = if (isDucked) Gold300 else EmeraldSuccessDark
+                        val gainPct = (liveOrigGain.coerceIn(0f, 1f) * 100f).roundToInt()
                         Surface(
-                            color = Obsidian950.copy(alpha = 0.8f),
+                            color = Obsidian950.copy(alpha = 0.82f),
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(8.dp),
+                                .padding(8.dp)
+                                .testTag("sync_live_envelope_badge"),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1192,15 +1294,19 @@ private fun SyncedTimelinePreviewCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                                    imageVector = if (isDucked) {
+                                        Icons.AutoMirrored.Rounded.VolumeDown
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    },
                                     contentDescription = null,
-                                    tint = Gold400,
+                                    tint = badgeColor,
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
-                                    text = "Ducking",
+                                    text = if (isDucked) "Duck $gainPct%" else "BG Boost $gainPct%",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Gold300,
+                                    color = badgeTextColor,
                                 )
                             }
                         }

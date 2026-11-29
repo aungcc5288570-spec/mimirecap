@@ -88,6 +88,7 @@ fun MiniRecapScreen(
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val watchlistNotes by viewModel.watchlistNotes.collectAsStateWithLifecycle()
     val savedDrafts by viewModel.savedDrafts.collectAsStateWithLifecycle()
+    val apiKeyState by viewModel.apiKeyState.collectAsStateWithLifecycle()
 
     var showWatchlistSheet by rememberSaveable { mutableStateOf(false) }
 
@@ -202,6 +203,10 @@ fun MiniRecapScreen(
                                     watchlistCount = watchlistNotes.size,
                                     appLanguage = appLanguage,
                                     onSwitchToTools = { viewModel.selectTab(DashboardTab.TOOLS) },
+                                    apiKeyState = apiKeyState,
+                                    onSaveGroqKey = viewModel::saveLocalGroqKey,
+                                    onClearGroqKey = viewModel::clearLocalGroqKey,
+                                    onOpenFullApiSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
                                 )
                             }
 

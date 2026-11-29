@@ -314,6 +314,10 @@ fun WalletTab(
     watchlistCount: Int,
     appLanguage: AppLanguage,
     onSwitchToTools: () -> Unit,
+    apiKeyState: ApiKeyConfigState = ApiKeyConfigState(),
+    onSaveGroqKey: (String) -> Unit = {},
+    onClearGroqKey: () -> Unit = {},
+    onOpenFullApiSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -370,7 +374,7 @@ fun WalletTab(
                 }
 
                 Text(
-                    text = if (appLanguage == AppLanguage.MM) "Unlimited Studio Mode" else "Unlimited Studio Mode",
+                    text = "Unlimited Studio Mode",
                     style = MaterialTheme.typography.headlineMedium,
                     color = PureWhite,
                 )
@@ -424,6 +428,14 @@ fun WalletTab(
             }
         }
 
+        // Default Groq API Key Quick Setup inside Wallet Tab
+        WalletGroqKeyCard(
+            apiKeyState = apiKeyState,
+            onSaveGroqKey = onSaveGroqKey,
+            onClearGroqKey = onClearGroqKey,
+            onOpenFullApiSettings = onOpenFullApiSettings,
+        )
+
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = PurpleCardSurface,
@@ -456,6 +468,129 @@ fun WalletTab(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
                     tint = Gold400,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalletGroqKeyCard(
+    apiKeyState: ApiKeyConfigState,
+    onSaveGroqKey: (String) -> Unit,
+    onClearGroqKey: () -> Unit,
+    onOpenFullApiSettings: () -> Unit,
+) {
+    val clipboardManager = LocalClipboardManager.current
+    var groqDraft by remember { mutableStateOf("") }
+    var revealGroq by remember { mutableStateOf(false) }
+    var feedbackMsg by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    val groqSavedMsg = stringResource(R.string.ai_key_saved_inline_groq)
+    val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
+    val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = PurpleCardSurface,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wallet_groq_key_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Key,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.wallet_groq_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+            }
+            Text(
+                text = stringResource(R.string.wallet_groq_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate400,
+            )
+
+            feedbackMsg?.let { (message, isSuccess) ->
+                Surface(
+                    color = if (isSuccess) EmeraldTintDark else PurpleCardElevated,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSuccess) EmeraldSuccessDark.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSuccess) EmeraldSuccessDark else Gold300,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            ProviderKeyEntryBox(
+                keyName = "GROQ_API_KEY (Default • llama-3.3-70b-versatile)",
+                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GROQ,
+                isConfigured = apiKeyState.groqSource != ApiKeySource.NONE,
+                hasLocalKey = apiKeyState.hasLocalGroqKey,
+                maskedPreview = apiKeyState.groqMaskedPreview,
+                draft = groqDraft,
+                revealKey = revealGroq,
+                placeholder = stringResource(R.string.ai_provider_groq_hint),
+                inputTestTag = "wallet_groq_api_key_input",
+                pasteTestTag = "wallet_groq_paste_btn",
+                saveTestTag = "wallet_groq_save_btn",
+                clearTestTag = "wallet_groq_clear_btn",
+                onDraftChange = { groqDraft = it },
+                onToggleReveal = { revealGroq = !revealGroq },
+                onPasteClick = {
+                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (clip.isNotEmpty()) {
+                        groqDraft = clip
+                    } else {
+                        feedbackMsg = clipboardEmptyMsg to false
+                    }
+                },
+                onSaveClick = {
+                    onSaveGroqKey(groqDraft)
+                    groqDraft = ""
+                    feedbackMsg = groqSavedMsg to true
+                },
+                onClearClick = {
+                    onClearGroqKey()
+                    feedbackMsg = keyClearedMsg to false
+                },
+            )
+
+            androidx.compose.material3.TextButton(
+                onClick = onOpenFullApiSettings,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .minimumInteractiveComponentSize()
+                    .testTag("wallet_open_full_api_settings_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.wallet_open_full_api_settings),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
                 )
             }
         }
@@ -553,6 +688,7 @@ fun AccountTab(
     onClearOpenAiTtsKey: () -> Unit = {},
     onUpdateOpenAiActingStyle: (String) -> Unit = {},
     onToggleNeuralAutoFallback: (Boolean) -> Unit = {},
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onUpdateGeminiActingStyle: (String) -> Unit = {},
@@ -780,6 +916,7 @@ fun AccountTab(
             onClearOpenAiKey = onClearOpenAiTtsKey,
             onUpdateOpenAiStyle = onUpdateOpenAiActingStyle,
             onToggleAutoFallback = onToggleNeuralAutoFallback,
+            onSelectEdgeVoice = onSelectEdgeVoice,
             onSelectGeminiTtsModel = onSelectGeminiTtsModel,
             onSelectGeminiVoice = onSelectGeminiVoice,
             onUpdateGeminiActingStyle = onUpdateGeminiActingStyle,
@@ -1195,44 +1332,9 @@ private fun MultiProviderApiKeyCard(
 
             HorizontalDivider(color = PurpleBorder)
 
-            // Dedicated local-first input card for GEMINI_API_KEY
+            // Dedicated local-first input card for GROQ_API_KEY (Default)
             ProviderKeyEntryBox(
-                keyName = "GEMINI_API_KEY",
-                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GEMINI,
-                isConfigured = apiKeyState.geminiSource != ApiKeySource.NONE,
-                hasLocalKey = apiKeyState.hasLocalGeminiKey,
-                maskedPreview = apiKeyState.geminiMaskedPreview,
-                draft = geminiDraft,
-                revealKey = revealGemini,
-                placeholder = stringResource(R.string.ai_provider_gemini_hint),
-                inputTestTag = "local_api_key_input",
-                pasteTestTag = "local_api_key_paste_button",
-                saveTestTag = "local_api_key_save_button",
-                clearTestTag = "local_api_key_clear_button",
-                onDraftChange = { geminiDraft = it },
-                onToggleReveal = { revealGemini = !revealGemini },
-                onPasteClick = {
-                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (clip.isNotEmpty()) {
-                        geminiDraft = clip
-                    } else {
-                        inlineFeedback = clipboardEmptyMsg to false
-                    }
-                },
-                onSaveClick = {
-                    onSaveGeminiKey(geminiDraft)
-                    geminiDraft = ""
-                    inlineFeedback = geminiSavedMsg to true
-                },
-                onClearClick = {
-                    onClearGeminiKey()
-                    inlineFeedback = keyClearedMsg to false
-                },
-            )
-
-            // Dedicated local-first input card for GROQ_API_KEY
-            ProviderKeyEntryBox(
-                keyName = "GROQ_API_KEY",
+                keyName = "GROQ_API_KEY (Default)",
                 isActiveProvider = apiKeyState.selectedProvider == AiProvider.GROQ,
                 isConfigured = apiKeyState.groqSource != ApiKeySource.NONE,
                 hasLocalKey = apiKeyState.hasLocalGroqKey,
@@ -1261,6 +1363,41 @@ private fun MultiProviderApiKeyCard(
                 },
                 onClearClick = {
                     onClearGroqKey()
+                    inlineFeedback = keyClearedMsg to false
+                },
+            )
+
+            // Dedicated local-first input card for GEMINI_API_KEY (Optional)
+            ProviderKeyEntryBox(
+                keyName = "GEMINI_API_KEY (Optional)",
+                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GEMINI,
+                isConfigured = apiKeyState.geminiSource != ApiKeySource.NONE,
+                hasLocalKey = apiKeyState.hasLocalGeminiKey,
+                maskedPreview = apiKeyState.geminiMaskedPreview,
+                draft = geminiDraft,
+                revealKey = revealGemini,
+                placeholder = stringResource(R.string.ai_provider_gemini_hint),
+                inputTestTag = "local_api_key_input",
+                pasteTestTag = "local_api_key_paste_button",
+                saveTestTag = "local_api_key_save_button",
+                clearTestTag = "local_api_key_clear_button",
+                onDraftChange = { geminiDraft = it },
+                onToggleReveal = { revealGemini = !revealGemini },
+                onPasteClick = {
+                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (clip.isNotEmpty()) {
+                        geminiDraft = clip
+                    } else {
+                        inlineFeedback = clipboardEmptyMsg to false
+                    }
+                },
+                onSaveClick = {
+                    onSaveGeminiKey(geminiDraft)
+                    geminiDraft = ""
+                    inlineFeedback = geminiSavedMsg to true
+                },
+                onClearClick = {
+                    onClearGeminiKey()
                     inlineFeedback = keyClearedMsg to false
                 },
             )

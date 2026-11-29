@@ -36,7 +36,7 @@ class NeuralHybridTtsSpeaker(
     context: Context,
     private val fallbackTts: TtsSpeaker,
     private val voiceStore: NeuralVoiceStore,
-    private val neuralEngine: NeuralVoiceEngine = NeuralVoiceEngine(),
+    private val neuralEngine: NeuralVoiceEngine = NeuralVoiceEngine(context = context.applicationContext),
 ) : TtsSpeaker {
 
     private val appContext = context.applicationContext
@@ -52,7 +52,7 @@ class NeuralHybridTtsSpeaker(
         _cloudState,
         voiceStore.state,
     ) { deviceState, cloudState, voiceCfg ->
-        val useCloud = voiceCfg.engine != NeuralVoiceEngineType.DEVICE_TTS && voiceCfg.isEngineReady(voiceCfg.engine)
+        val useCloud = shouldUseCloud(voiceCfg)
         when {
             cloudState.isSpeaking -> cloudState
             useCloud -> TtsPlaybackState(
@@ -113,21 +113,25 @@ class NeuralHybridTtsSpeaker(
 
                 val synthResult = withContext(Dispatchers.IO) {
                     runCatching {
+                        val tempMp3 = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.mp3")
                         val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
-                        neuralEngine.synthesizeToWavFileBlocking(
+                        val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
+                        val files = neuralEngine.synthesizeToAudioFilesBlocking(
                             text = text,
-                            outFile = tempWav,
+                            outWavFile = if (isFreeEdge) null else tempWav,
+                            outMp3File = tempMp3,
                             config = config,
                             profile = profile,
                             speechRate = speechRateMultiplier,
                             pitch = pitchMultiplier,
                             cacheDir = cacheDir,
                         )
+                        files.wavFile ?: files.mp3File ?: error("No synthesized audio output")
                     }
                 }
 
-                val wavFile = synthResult.getOrNull()
-                if (wavFile == null) {
+                val audioFile = synthResult.getOrNull()
+                if (audioFile == null) {
                     val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
                     Log.w(HYBRID_TTS_TAG, "Cloud neural playback failed: $errMsg")
                     _cloudState.value = TtsPlaybackState(
@@ -152,9 +156,9 @@ class NeuralHybridTtsSpeaker(
                 }
 
                 try {
-                    playWavFileSuspending(wavFile)
+                    playWavFileSuspending(audioFile)
                 } finally {
-                    runCatching { wavFile.delete() }
+                    runCatching { audioFile.delete() }
                 }
             }
 
@@ -187,24 +191,28 @@ class NeuralHybridTtsSpeaker(
             val rate = speechRateOverride ?: 1.0f
             val synthResult = withContext(Dispatchers.IO) {
                 runCatching {
+                    val tempMp3 = File(cacheDir, "cue_${System.nanoTime()}.mp3")
                     val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
-                    neuralEngine.synthesizeToWavFileBlocking(
+                    val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
+                    val files = neuralEngine.synthesizeToAudioFilesBlocking(
                         text = cleaned,
-                        outFile = tempWav,
+                        outWavFile = if (isFreeEdge) null else tempWav,
+                        outMp3File = tempMp3,
                         config = config,
                         profile = profile,
                         speechRate = rate,
                         pitch = 1.0f,
                         cacheDir = cacheDir,
                     )
+                    files.wavFile ?: files.mp3File ?: error("No synthesized cue output")
                 }
             }
-            val wavFile = synthResult.getOrNull()
-            if (wavFile != null) {
+            val audioFile = synthResult.getOrNull()
+            if (audioFile != null) {
                 try {
-                    playWavFileSuspending(wavFile)
+                    playWavFileSuspending(audioFile)
                 } finally {
-                    runCatching { wavFile.delete() }
+                    runCatching { audioFile.delete() }
                 }
             } else if (config.autoFallbackToDevice) {
                 fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
@@ -286,8 +294,72 @@ class NeuralHybridTtsSpeaker(
         return null
     }
 
+    suspend fun synthesizeCueToMp3AndWav(
+        text: String,
+        utteranceId: String,
+        outWavFile: File,
+        outMp3File: File,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ): SynthesizedAudioFiles {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return SynthesizedAudioFiles(null, null)
+
+        val config = voiceStore.state.value
+        if (!shouldUseCloud(config)) {
+            val wav = fallbackTts.synthesizeCueToWavTuned(
+                text = cleaned,
+                utteranceId = utteranceId,
+                outFile = outWavFile,
+                profile = profile,
+                speechRateMultiplier = speechRateMultiplier,
+                pitchMultiplier = pitchMultiplier,
+            )
+            return SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+        }
+
+        val cloudResult = withContext(Dispatchers.IO) {
+            runCatching {
+                neuralEngine.synthesizeToAudioFilesBlocking(
+                    text = cleaned,
+                    outWavFile = outWavFile,
+                    outMp3File = outMp3File,
+                    config = config,
+                    profile = profile,
+                    speechRate = speechRateMultiplier,
+                    pitch = pitchMultiplier,
+                    cacheDir = cacheDir,
+                )
+            }
+        }
+
+        val files = cloudResult.getOrNull()
+        if (files?.wavFile != null && files.wavFile.exists() && files.wavFile.length() > 44L) {
+            return files
+        }
+
+        val err = cloudResult.exceptionOrNull()?.message ?: "Cloud synthesis failed"
+        Log.w(HYBRID_TTS_TAG, "synthesizeCueToMp3AndWav failed ($err)")
+        if (config.autoFallbackToDevice) {
+            _cloudState.value = _cloudState.value.copy(
+                statusNotice = appContext.getString(R.string.nv_fallback_notice, err)
+            )
+            val wav = fallbackTts.synthesizeCueToWavTuned(
+                text = cleaned,
+                utteranceId = utteranceId,
+                outFile = outWavFile,
+                profile = profile,
+                speechRateMultiplier = speechRateMultiplier,
+                pitchMultiplier = pitchMultiplier,
+            )
+            return SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+        }
+        return SynthesizedAudioFiles(wavFile = null, mp3File = null)
+    }
+
     private fun shouldUseCloud(config: NeuralVoiceConfig): Boolean {
-        return config.engine != NeuralVoiceEngineType.DEVICE_TTS && config.isEngineReady(config.engine)
+        return config.engine != NeuralVoiceEngineType.DEVICE_TTS
     }
 
     private suspend fun playWavFileSuspending(wavFile: File) = suspendCancellableCoroutine<Unit> { cont ->

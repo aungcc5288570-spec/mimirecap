@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Log
 import android.util.Patterns
@@ -322,6 +323,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
             copyrightShield = copyrightShieldStore.state.value,
         )
     )
@@ -344,6 +346,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private val _audioOutputState = MutableStateFlow<AudioOutputUiState>(AudioOutputUiState.Idle)
     val audioOutputState: StateFlow<AudioOutputUiState> = _audioOutputState.asStateFlow()
+
+    private val _isGeneratedAudioPlaying = MutableStateFlow(false)
+    val isGeneratedAudioPlaying: StateFlow<Boolean> = _isGeneratedAudioPlaying.asStateFlow()
+    private var generatedAudioPlayer: MediaPlayer? = null
 
     private val _geminiPrompt = MutableStateFlow("")
     val geminiPrompt: StateFlow<String> = _geminiPrompt.asStateFlow()
@@ -1124,9 +1130,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val cues = InlineScriptSrtEditorEngine.ensureAlignedCues(base)
         if (index !in cues.indices) return
         val app = getApplication<Application>()
-        val key = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        if (key.isEmpty()) {
-            _snackbarEvents.tryEmit(app.getString(R.string.inline_editor_ai_key_needed))
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.gemini_text_key_needed))
             return
         }
 
@@ -1141,11 +1148,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _rewritingCueIndex.value = index
             runCatching {
-                geminiRepository.generateTextOutput(
+                executeTextWithProviderFallback(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = currentCueText.ifBlank { base.sourceTitle },
-                )
+                    targetLang = base.targetLanguage,
+                    rawMode = false,
+                ).first
             }.onSuccess { polished ->
                 val cleaned = polished.lineSequence()
                     .map { it.trim() }
@@ -1368,12 +1377,34 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     request
                 }
 
-                val result = activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
-                    _uiState.value = RecapUiState.Processing(
-                        stage = stage,
-                        progress = progress,
-                        statusDetail = detail,
-                    )
+                val result = try {
+                    activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
+                        _uiState.value = RecapUiState.Processing(
+                            stage = stage,
+                            progress = progress,
+                            statusDetail = detail,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (activeRepository === geminiRepository && isGeminiLocationUnsupportedError(e)) {
+                        val fallbackGroqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+                        if (fallbackGroqKey.isNotEmpty()) {
+                            _snackbarEvents.tryEmit(app.getString(R.string.msg_gemini_location_failover_groq))
+                            groqRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
+                                _uiState.value = RecapUiState.Processing(
+                                    stage = stage,
+                                    progress = progress,
+                                    statusDetail = detail,
+                                )
+                            }
+                        } else {
+                            throw IllegalStateException(app.getString(R.string.err_gemini_location_no_groq), e)
+                        }
+                    } else {
+                        throw e
+                    }
                 }
                 _rawSuccessResult = result
                 _initialRawSuccessResult = result
@@ -1409,16 +1440,30 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private fun resolveRepository(): RecapAiRepository {
         if (repository != null) return repository
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
         return when (apiKeyState.value.selectedProvider) {
-            AiProvider.GROQ -> {
-                val groqKey = apiKeyStore.getEffectiveGroqKey()
-                if (!groqKey.isNullOrBlank()) groqRepository else placeholderRepository
+            AiProvider.GROQ -> when {
+                groqKey.isNotEmpty() -> groqRepository
+                geminiKey.isNotEmpty() -> geminiRepository
+                else -> placeholderRepository
             }
-            AiProvider.GEMINI -> {
-                val geminiKey = apiKeyStore.getEffectiveGeminiKey()
-                if (!geminiKey.isNullOrBlank()) geminiRepository else placeholderRepository
+            AiProvider.GEMINI -> when {
+                geminiKey.isNotEmpty() -> geminiRepository
+                groqKey.isNotEmpty() -> groqRepository
+                else -> placeholderRepository
             }
         }
+    }
+
+    private fun isGeminiLocationUnsupportedError(t: Throwable): Boolean {
+        val msg = generateSequence(t) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" | ")
+            .lowercase()
+        return msg.contains("location is not supported") ||
+            msg.contains("user location") ||
+            msg.contains("failed_precondition")
     }
 
     fun selectVoice(profile: BurmeseVoiceProfile) {
@@ -1463,6 +1508,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _syncedVoiceWavPath.value = null
     }
 
+    fun selectEdgeNeuralVoice(voiceName: String) {
+        neuralVoiceStore.selectEdgeVoice(voiceName)
+        _syncedVoiceWavPath.value = null
+    }
+
     fun updateGeminiVoiceActingStyle(style: String) {
         neuralVoiceStore.updateGeminiActingStyle(style)
         _syncedVoiceWavPath.value = null
@@ -1473,12 +1523,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
         presetOverride: NeuralVoicePreset? = null,
     ) {
         syncNeuralGeminiKeyFromStore()
+        stopGeneratedAudioPlayback()
         val app = getApplication<Application>()
 
         if (presetOverride != null) {
             activeTtsSpeaker.stop()
             neuralVoiceStore.selectEngine(presetOverride.engine)
             when (presetOverride.engine) {
+                NeuralVoiceEngineType.EDGE_TTS -> neuralVoiceStore.selectEdgeVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.GEMINI_TTS -> neuralVoiceStore.selectGeminiVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.AZURE_NEURAL_MM -> neuralVoiceStore.selectAzureVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.ELEVENLABS -> neuralVoiceStore.selectElevenLabsVoice(presetOverride.voiceIdOrName)
@@ -1489,12 +1541,6 @@ class MiniRecapViewModel @JvmOverloads constructor(
             _syncedVoiceWavPath.value = null
         } else if (ttsState.value.isSpeaking) {
             activeTtsSpeaker.stop()
-            return
-        }
-
-        val cfg = neuralVoiceStore.state.value
-        if (cfg.engine != NeuralVoiceEngineType.DEVICE_TTS && !cfg.isEngineReady(cfg.engine)) {
-            _snackbarEvents.tryEmit(app.getString(R.string.nv_need_key_hint, cfg.engine.displayName))
             return
         }
 
@@ -1510,6 +1556,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun stopVoicePreview() {
+        stopGeneratedAudioPlayback()
         activeTtsSpeaker.stop()
     }
 
@@ -1766,6 +1813,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun generateAudioOutputWav(textOverride: String? = null) {
         if (_audioOutputState.value is AudioOutputUiState.Generating) return
+        stopGeneratedAudioPlayback()
         val app = getApplication<Application>()
         val chunks = if (!textOverride.isNullOrBlank()) {
             textOverride.split(Regex("""\n\s*\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -1786,28 +1834,46 @@ class MiniRecapViewModel @JvmOverloads constructor(
             runCatching {
                 val outDir = File(app.cacheDir, "audio_output").apply { mkdirs() }
                 val pcmOut = ByteArrayOutputStream()
+                val mp3Out = ByteArrayOutputStream()
                 var sampleRate = PcmWavUtils.TARGET_SAMPLE_RATE
                 var totalSamples = 0L
                 val profile = _selectedVoice.value
                 val rate = _ttsSpeechRate.value
                 val pitch = _ttsPitch.value
+                val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
 
                 chunks.forEachIndexed { idx, line ->
-                    val segFile = File(outDir, "tts_seg_${idx}.wav")
+                    val segWavFile = File(outDir, "tts_seg_${idx}.wav")
+                    val segMp3File = File(outDir, "tts_seg_${idx}.mp3")
                     try {
                         val synthesized = withContext(Dispatchers.IO) {
-                            activeTtsSpeaker.synthesizeCueToWavTuned(
-                                text = line,
-                                utteranceId = "synth_audio_out_$idx",
-                                outFile = segFile,
-                                profile = profile,
-                                speechRateMultiplier = rate,
-                                pitchMultiplier = pitch,
-                            )
+                            if (hybridSpeaker != null) {
+                                hybridSpeaker.synthesizeCueToMp3AndWav(
+                                    text = line,
+                                    utteranceId = "synth_audio_out_$idx",
+                                    outWavFile = segWavFile,
+                                    outMp3File = segMp3File,
+                                    profile = profile,
+                                    speechRateMultiplier = rate,
+                                    pitchMultiplier = pitch,
+                                )
+                            } else {
+                                val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
+                                    text = line,
+                                    utteranceId = "synth_audio_out_$idx",
+                                    outFile = segWavFile,
+                                    profile = profile,
+                                    speechRateMultiplier = rate,
+                                    pitchMultiplier = pitch,
+                                )
+                                com.example.data.SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+                            }
                         }
-                        if (synthesized != null && synthesized.exists()) {
+
+                        val wavFile = synthesized.wavFile
+                        if (wavFile != null && wavFile.exists()) {
                             val parsed = withContext(Dispatchers.IO) {
-                                PcmWavUtils.parseWavPcm(synthesized.readBytes())
+                                PcmWavUtils.parseWavPcm(wavFile.readBytes())
                             }
                             if (parsed.samplesMono.isNotEmpty()) {
                                 sampleRate = parsed.sampleRate
@@ -1823,8 +1889,22 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                 totalSamples += parsed.samplesMono.size + pauseSamples
                             }
                         }
+
+                        val mp3File = synthesized.mp3File
+                        if (mp3File != null && mp3File.exists() && mp3File.length() > 0L) {
+                            val mp3Bytes = withContext(Dispatchers.IO) { mp3File.readBytes() }
+                            val cleanChunk = if (mp3Out.size() > 0) {
+                                stripLeadingId3v2Header(mp3Bytes)
+                            } else {
+                                mp3Bytes
+                            }
+                            if (cleanChunk.isNotEmpty()) {
+                                mp3Out.write(cleanChunk)
+                            }
+                        }
                     } finally {
-                        runCatching { segFile.delete() }
+                        runCatching { segWavFile.delete() }
+                        runCatching { segMp3File.delete() }
                     }
                     _audioOutputState.value = AudioOutputUiState.Generating(
                         stepLabel = app.getString(R.string.audio_gen_generating),
@@ -1836,13 +1916,24 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     error(app.getString(R.string.tts_not_ready))
                 }
 
-                val outWav = File(outDir, "mini_recap_audio_${System.currentTimeMillis()}.wav")
+                val stamp = System.currentTimeMillis()
+                val outWav = File(outDir, "mini_recap_audio_$stamp.wav")
+                val mp3BytesCombined = mp3Out.toByteArray()
+                val outMp3 = if (mp3BytesCombined.isNotEmpty()) {
+                    File(outDir, "mini_recap_audio_$stamp.mp3")
+                } else {
+                    null
+                }
                 withContext(Dispatchers.IO) {
                     PcmWavUtils.writeWavPcmBytes(outWav, pcmOut.toByteArray(), sampleRate)
+                    if (outMp3 != null) {
+                        outMp3.writeBytes(mp3BytesCombined)
+                    }
                 }
                 val durationMs = (totalSamples * 1000L) / sampleRate.coerceAtLeast(1)
                 AudioOutputUiState.Ready(
                     wavFilePath = outWav.absolutePath,
+                    mp3FilePath = outMp3?.absolutePath,
                     durationMs = durationMs,
                     voiceName = neuralVoiceStore.state.value.activeVoiceLabel(profile),
                     sampleRate = sampleRate,
@@ -1851,12 +1942,68 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }.onSuccess { readyState ->
                 _audioOutputState.value = readyState
             }.onFailure { e ->
-                Log.e(TAG, "Audio WAV synthesis failed", e)
+                Log.e(TAG, "Audio synthesis failed", e)
                 _audioOutputState.value = AudioOutputUiState.Error(
                     e.message ?: app.getString(R.string.tts_unavailable)
                 )
             }
         }
+    }
+
+    private fun stripLeadingId3v2Header(bytes: ByteArray): ByteArray {
+        if (bytes.size > 10 &&
+            bytes[0] == 'I'.code.toByte() &&
+            bytes[1] == 'D'.code.toByte() &&
+            bytes[2] == '3'.code.toByte()
+        ) {
+            val tagSize = ((bytes[6].toInt() and 0x7F) shl 21) or
+                ((bytes[7].toInt() and 0x7F) shl 14) or
+                ((bytes[8].toInt() and 0x7F) shl 7) or
+                (bytes[9].toInt() and 0x7F)
+            val offset = (10 + tagSize).coerceAtMost(bytes.size)
+            return bytes.copyOfRange(offset, bytes.size)
+        }
+        return bytes
+    }
+
+    fun togglePlayGeneratedAudio() {
+        val ready = _audioOutputState.value as? AudioOutputUiState.Ready ?: return
+        if (_isGeneratedAudioPlaying.value) {
+            stopGeneratedAudioPlayback()
+            return
+        }
+        activeTtsSpeaker.stop()
+        val playablePath = ready.mp3FilePath?.takeIf { File(it).exists() && File(it).length() > 0L }
+            ?: ready.wavFilePath.takeIf { File(it).exists() && File(it).length() > 44L }
+            ?: return
+
+        runCatching {
+            val player = MediaPlayer().apply {
+                setDataSource(playablePath)
+                setOnCompletionListener {
+                    stopGeneratedAudioPlayback()
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopGeneratedAudioPlayback()
+                    true
+                }
+                prepare()
+                start()
+            }
+            generatedAudioPlayer = player
+            _isGeneratedAudioPlaying.value = true
+        }.onFailure { e ->
+            Log.w(TAG, "Generated audio playback failed", e)
+            stopGeneratedAudioPlayback()
+            _snackbarEvents.tryEmit(e.message ?: getApplication<Application>().getString(R.string.tts_unavailable))
+        }
+    }
+
+    private fun stopGeneratedAudioPlayback() {
+        runCatching { generatedAudioPlayer?.stop() }
+        runCatching { generatedAudioPlayer?.release() }
+        generatedAudioPlayer = null
+        _isGeneratedAudioPlaying.value = false
     }
 
     fun saveGeneratedAudioWavToUri(targetUri: Uri) {
@@ -1879,9 +2026,92 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun saveGeneratedAudioMp3ToUri(targetUri: Uri) {
+        val ready = _audioOutputState.value as? AudioOutputUiState.Ready ?: return
+        val mp3Path = ready.mp3FilePath ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(mp3Path)
+                    require(src.exists() && src.length() > 0L)
+                    app.contentResolver.openOutputStream(targetUri)?.use { out ->
+                        src.inputStream().use { input -> input.copyTo(out) }
+                        out.flush()
+                    } ?: error("OutputStream was null")
+                }.isSuccess
+            }
+            _snackbarEvents.tryEmit(
+                app.getString(if (saved) R.string.msg_audio_mp3_saved else R.string.msg_audio_mp3_save_failed)
+            )
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // Gemini Text Studio Output / Generation
+    // AI Text Output / Generation (Groq Default + Gemini Optional Failover)
     // -------------------------------------------------------------------------
+
+    private suspend fun executeTextWithProviderFallback(
+        userPrompt: String,
+        style: GeminiTextGenerationStyle,
+        contextText: String?,
+        targetLang: RecapTargetLanguage,
+        rawMode: Boolean,
+    ): Pair<String, String> {
+        val app = getApplication<Application>()
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        val selectedProvider = apiKeyState.value.selectedProvider
+        val groqModelName = apiKeyState.value.groqLlmModel.displayName
+        val geminiModelName = apiKeyState.value.geminiModel.displayName
+
+        suspend fun callGroq(): String = if (rawMode) {
+            groqRepository.generateRawText(prompt = userPrompt, targetLang = targetLang)
+        } else {
+            groqRepository.generateTextOutput(
+                userPrompt = userPrompt,
+                style = style,
+                contextText = contextText,
+                targetLang = targetLang,
+            )
+        }
+
+        suspend fun callGemini(): String = if (rawMode) {
+            geminiRepository.generateRawText(userPrompt)
+        } else {
+            geminiRepository.generateTextOutput(
+                userPrompt = userPrompt,
+                style = style,
+                contextText = contextText,
+            )
+        }
+
+        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
+            error(app.getString(R.string.gemini_text_key_needed))
+        }
+
+        val tryGeminiFirst = selectedProvider == AiProvider.GEMINI && geminiKey.isNotEmpty()
+        return if (!tryGeminiFirst && groqKey.isNotEmpty()) {
+            callGroq() to groqModelName
+        } else {
+            try {
+                callGemini() to geminiModelName
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isGeminiLocationUnsupportedError(e)) {
+                    if (groqKey.isNotEmpty()) {
+                        _snackbarEvents.tryEmit(app.getString(R.string.msg_gemini_location_failover_groq))
+                        callGroq() to groqModelName
+                    } else {
+                        throw IllegalStateException(app.getString(R.string.err_gemini_location_no_groq), e)
+                    }
+                } else {
+                    throw e
+                }
+            }
+        }
+    }
 
     fun updateGeminiPrompt(prompt: String) {
         _geminiPrompt.value = prompt
@@ -1898,8 +2128,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun generateTextWithGemini() {
         if (_geminiTextState.value is GeminiTextUiState.Generating) return
         val app = getApplication<Application>()
-        val key = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        if (key.isEmpty()) {
+        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
+        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
+        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
             _geminiTextState.value = GeminiTextUiState.Error(app.getString(R.string.gemini_text_key_needed))
             return
         }
@@ -1919,25 +2150,27 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
 
         val style = _geminiStyle.value
-        val activeModel = apiKeyState.value.geminiModel.displayName
+        val targetLang = (_uiState.value as? RecapUiState.Success)?.result?.targetLanguage ?: _targetLanguage.value
 
         viewModelScope.launch {
             _geminiTextState.value = GeminiTextUiState.Generating(style.label)
             runCatching {
-                geminiRepository.generateTextOutput(
+                executeTextWithProviderFallback(
                     userPrompt = prompt,
                     style = style,
                     contextText = contextSource,
+                    targetLang = targetLang,
+                    rawMode = false,
                 )
-            }.onSuccess { generated ->
+            }.onSuccess { (generated, usedModelName) ->
                 _geminiTextState.value = GeminiTextUiState.Ready(
                     text = generated,
-                    modelName = activeModel,
+                    modelName = usedModelName,
                     style = style,
                     promptUsed = prompt.ifBlank { style.label },
                 )
             }.onFailure { e ->
-                Log.e(TAG, "Gemini text generation failed", e)
+                Log.e(TAG, "AI text generation failed", e)
                 _geminiTextState.value = GeminiTextUiState.Error(
                     e.message ?: app.getString(R.string.err_processing_failed)
                 )
@@ -2001,18 +2234,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _socialKitState.value = SocialKitUiState.Generating(platform.label)
             runCatching {
-                val rawResponse = if (useGroq) {
-                    withContext(Dispatchers.IO) {
-                        groqRepository.completeWithGroqLlm(
-                            prompt = prompt,
-                            apiKey = groqKey,
-                            model = apiKeyState.value.groqLlmModel,
-                            targetLang = result.targetLanguage,
-                        )
-                    }
-                } else {
-                    geminiRepository.generateRawText(prompt)
-                }
+                val rawResponse = executeTextWithProviderFallback(
+                    userPrompt = prompt,
+                    style = GeminiTextGenerationStyle.RECAP_SCRIPT,
+                    contextText = null,
+                    targetLang = result.targetLanguage,
+                    rawMode = true,
+                ).first
                 AutoSocialKitGenerator.parseAiSocialKitResponse(
                     rawResponse = rawResponse,
                     fallbackTitle = result.sourceTitle,
@@ -2106,18 +2334,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _viralScriptState.value = ViralScriptUiState.Analyzing(config.narrativeTone.shortLabel)
             runCatching {
-                val rawResponse = if (useGroq) {
-                    withContext(Dispatchers.IO) {
-                        groqRepository.completeWithGroqLlm(
-                            prompt = prompt,
-                            apiKey = groqKey,
-                            model = apiKeyState.value.groqLlmModel,
-                            targetLang = base.targetLanguage,
-                        )
-                    }
-                } else {
-                    geminiRepository.generateRawText(prompt)
-                }
+                val rawResponse = executeTextWithProviderFallback(
+                    userPrompt = prompt,
+                    style = GeminiTextGenerationStyle.RECAP_SCRIPT,
+                    contextText = null,
+                    targetLang = base.targetLanguage,
+                    rawMode = true,
+                ).first
                 ViralHookScriptEngine.parseHookAnalysisResponse(
                     rawResponse = rawResponse,
                     sourceTitle = base.sourceTitle,
@@ -2176,18 +2399,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _isRewritingFullScript.value = true
             runCatching {
-                val raw = if (useGroq) {
-                    withContext(Dispatchers.IO) {
-                        groqRepository.completeWithGroqLlm(
-                            prompt = prompt,
-                            apiKey = groqKey,
-                            model = apiKeyState.value.groqLlmModel,
-                            targetLang = base.targetLanguage,
-                        )
-                    }
-                } else {
-                    geminiRepository.generateRawText(prompt)
-                }
+                val raw = executeTextWithProviderFallback(
+                    userPrompt = prompt,
+                    style = GeminiTextGenerationStyle.RECAP_SCRIPT,
+                    contextText = null,
+                    targetLang = base.targetLanguage,
+                    rawMode = true,
+                ).first
                 val doubleSplit = raw.split(Regex("""\n\s*\n+"""))
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
@@ -2221,12 +2439,104 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun toggleAudioDucking(enabled: Boolean) {
         _syncConfig.update { it.copy(duckOriginalAudio = enabled) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
         _muxExportState.value = MuxExportState.Idle
     }
 
     fun updateDuckedOriginalGain(gain: Float) {
-        _syncConfig.update { it.copy(duckedOriginalGain = gain.coerceIn(0f, 1f)) }
+        val clamped = gain.coerceIn(0f, 1f)
+        _syncConfig.update { it.copy(duckedOriginalGain = clamped) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
         _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun toggleBackgroundBoost(enabled: Boolean) {
+        _syncConfig.update { it.copy(backgroundBoostEnabled = enabled) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun updateBackgroundBoostGain(gain: Float) {
+        val clamped = gain.coerceIn(0f, 1f)
+        _syncConfig.update {
+            it.copy(
+                backgroundBoostGain = clamped,
+                originalAudioGain = clamped,
+            )
+        }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun updateEnvelopeFadeMs(fadeMs: Long) {
+        val clamped = fadeMs.coerceIn(80L, 1_500L)
+        _syncConfig.update { it.copy(envelopeFadeMs = clamped) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun updateOriginalAudioEnvelope(transform: (com.example.model.OriginalAudioEnvelopeConfig) -> com.example.model.OriginalAudioEnvelopeConfig) {
+        val currentEnv = _timelineEditorState.value.originalAudioEnvelope
+        val nextEnv = transform(currentEnv).let {
+            it.copy(
+                duckedOriginalGain = it.duckedOriginalGain.coerceIn(0f, 1f),
+                backgroundBoostGain = it.backgroundBoostGain.coerceIn(0f, 1f),
+                fadeTransitionMs = it.fadeTransitionMs.coerceIn(80L, 1_500L),
+            )
+        }
+        _syncConfig.update {
+            it.copy(
+                duckOriginalAudio = nextEnv.duckOriginalAudio,
+                duckedOriginalGain = nextEnv.duckedOriginalGain,
+                backgroundBoostEnabled = nextEnv.backgroundBoostEnabled,
+                backgroundBoostGain = nextEnv.backgroundBoostGain,
+                originalAudioGain = if (nextEnv.backgroundBoostEnabled) nextEnv.backgroundBoostGain else it.originalAudioGain,
+                envelopeFadeMs = nextEnv.fadeTransitionMs,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = nextEnv,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
     }
 
     fun updateVoiceOverGain(gain: Float) {
@@ -2551,11 +2861,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
             )
         }
 
+        val sourceW = pickedVideo?.width?.takeIf { it > 0 } ?: 1920
+        val sourceH = pickedVideo?.height?.takeIf { it > 0 } ?: 1080
+        val isSameSource = existing.clips.isNotEmpty() &&
+            existing.clips.firstOrNull()?.sourceUri == pickedVideo?.uri
+
         _isTimelinePlaying.value = false
         activeTtsSpeaker.stop()
         _timelineEditorState.value = existing.copy(
             isOpen = true,
             sourceTitle = sourceTitle,
+            sourceWidthPx = sourceW,
+            sourceHeightPx = sourceH,
             clips = initializedClips,
             selectedClipId = existing.selectedClipId
                 ?.takeIf { id -> initializedClips.any { it.id == id } }
@@ -2563,12 +2880,15 @@ class MiniRecapViewModel @JvmOverloads constructor(
             playheadMs = existing.playheadMs.coerceIn(0L, initializedClips.sumOf { it.effectiveDurationMs }),
             isPlaying = false,
             subtitleCues = cues,
+            canvasRatio = if (isSameSource) existing.canvasRatio else CanvasAspectRatio.ORIGINAL,
+            cropSpec = if (isSameSource) existing.cropSpec else com.example.model.CropSpec(canvasBackgroundArgb = existing.cropSpec.canvasBackgroundArgb),
             exportedFilePath = null,
             exportError = null,
             disclaimerConfig = disclaimerStore.state.value,
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
             copyrightShield = copyrightShieldStore.state.value,
             saveState = DeviceSaveState.Idle,
         )
@@ -2689,9 +3009,44 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateScaleMode(mode: com.example.model.VideoScaleMode) {
+        _timelineEditorState.update {
+            it.copy(
+                scaleMode = mode,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun updateBackgroundStyle(style: com.example.model.CanvasBackgroundStyle) {
+        _timelineEditorState.update {
+            it.copy(
+                backgroundStyle = style,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+    }
+
+    fun updateResolvedSourceDimensions(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        _timelineEditorState.update { state ->
+            if (state.sourceWidthPx == width && state.sourceHeightPx == height) {
+                state
+            } else {
+                state.copy(
+                    sourceWidthPx = width,
+                    sourceHeightPx = height,
+                )
+            }
+        }
+    }
+
     fun updateCanvasBackground(colorArgb: Long) {
         _timelineEditorState.update {
             it.copy(
+                backgroundStyle = com.example.model.CanvasBackgroundStyle.CUSTOM_COLOR,
                 cropSpec = it.cropSpec.copy(canvasBackgroundArgb = colorArgb),
                 exportedFilePath = null,
                 exportError = null,
@@ -2701,10 +3056,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun applyCropPreset(presetLabel: String, targetAspect: Float?) {
         _timelineEditorState.update { state ->
+            val srcAspect = (state.sourceWidthPx.toFloat() / state.sourceHeightPx.toFloat().coerceAtLeast(1f))
+                .coerceIn(0.25f, 4.0f)
             val newCrop = TimelineEditorEngine.buildCenteredCrop(
                 presetLabel = presetLabel,
                 targetAspect = targetAspect,
-                sourceAspect = 16f / 9f,
+                sourceAspect = srcAspect,
                 existingBgColor = state.cropSpec.canvasBackgroundArgb,
             )
             state.copy(
@@ -2962,6 +3319,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     watermarkConfig = watermarkStore.state.value,
                     hardsubMask = hardsubMaskStore.state.value,
                     bgmConfig = bgmStore.state.value,
+                    originalAudioEnvelope = _timelineEditorState.value.originalAudioEnvelope,
                     copyrightShield = copyrightShieldStore.state.value,
                 )
             }
@@ -3274,18 +3632,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _thumbnailMakerState.update { it.copy(isGeneratingSuggestions = true) }
             runCatching {
-                val raw = if (useGroq) {
-                    withContext(Dispatchers.IO) {
-                        groqRepository.completeWithGroqLlm(
-                            prompt = prompt,
-                            apiKey = groqKey,
-                            model = apiKeyState.value.groqLlmModel,
-                            targetLang = targetLang,
-                        )
-                    }
-                } else {
-                    geminiRepository.generateRawText(prompt)
-                }
+                val raw = executeTextWithProviderFallback(
+                    userPrompt = prompt,
+                    style = GeminiTextGenerationStyle.RECAP_SCRIPT,
+                    contextText = null,
+                    targetLang = targetLang,
+                    rawMode = true,
+                ).first
                 raw.lineSequence()
                     .map { line ->
                         line.trim()
@@ -3807,6 +4160,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            originalAudioEnvelope = com.example.model.OriginalAudioEnvelopeConfig(
+                duckOriginalAudio = false,
+                backgroundBoostEnabled = false,
+            ),
             copyrightShield = copyrightShieldStore.state.value,
         )
 
@@ -3962,6 +4319,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun resetAll() {
         if (_uiState.value is RecapUiState.Processing) return
+        stopGeneratedAudioPlayback()
         activeTtsSpeaker.stop()
         thumbnailFrameJob?.cancel()
         splitterThumbJob?.cancel()
@@ -4000,6 +4358,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermarkConfig = watermarkStore.state.value,
             hardsubMask = hardsubMaskStore.state.value,
             bgmConfig = bgmStore.state.value,
+            originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
             copyrightShield = copyrightShieldStore.state.value,
         )
         _uiState.value = RecapUiState.Idle
@@ -4007,6 +4366,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         super.onCleared()
+        stopGeneratedAudioPlayback()
         activeTtsSpeaker.shutdown()
     }
 
@@ -4141,6 +4501,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 watermarkConfig = watermarkStore.state.value,
                 hardsubMask = hardsubMaskStore.state.value,
                 bgmConfig = bgmStore.state.value,
+                originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
                 copyrightShield = copyrightShieldStore.state.value,
                 saveState = DeviceSaveState.Idle,
             )

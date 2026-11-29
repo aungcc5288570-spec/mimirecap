@@ -12,8 +12,8 @@ enum class ApiKeySource {
 }
 
 enum class AiProvider(val displayName: String) {
-    GEMINI("Google Gemini"),
-    GROQ("Groq (Whisper + LLM)"),
+    GROQ("Groq • Default (Llama 3.3)"),
+    GEMINI("Google Gemini (Optional)"),
 }
 
 enum class GeminiModelOption(
@@ -59,7 +59,7 @@ data class ApiKeyConfigState(
     val hasLocalKey: Boolean = false,
     val maskedPreview: String = "",
     val activeSource: ApiKeySource = ApiKeySource.NONE,
-    val selectedProvider: AiProvider = AiProvider.GEMINI,
+    val selectedProvider: AiProvider = AiProvider.GROQ,
     val geminiModel: GeminiModelOption = GeminiModelOption.FLASH_2_5,
     val groqWhisperModel: GroqWhisperModel = GroqWhisperModel.WHISPER_V3_TURBO,
     val groqLlmModel: GroqLlmModel = GroqLlmModel.LLAMA_3_3_70B,
@@ -388,7 +388,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     private fun computeState(): ApiKeyConfigState {
         val provider = prefs.getString(KEY_ACTIVE_PROVIDER, null)
             ?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() }
-            ?: AiProvider.GEMINI
+            ?: AiProvider.GROQ
 
         val geminiModel = prefs.getString(KEY_GEMINI_MODEL, null)
             ?.let { runCatching { GeminiModelOption.valueOf(it) }.getOrNull() }

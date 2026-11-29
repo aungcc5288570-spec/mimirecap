@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 interface NeuralVoiceStore {
     val state: StateFlow<NeuralVoiceConfig>
     fun selectEngine(engine: NeuralVoiceEngineType)
+    fun selectEdgeVoice(voiceName: String)
     fun syncFromProfile(profile: BurmeseVoiceProfile)
     fun syncGeminiApiKey(apiKey: String)
     fun selectGeminiTtsModel(model: GeminiTtsModelOption)
@@ -91,9 +92,30 @@ class SharedPreferencesNeuralVoiceStore(
         _state.value = loadConfig()
     }
 
+    override fun selectEdgeVoice(voiceName: String) {
+        val cleaned = voiceName.trim()
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_EDGE_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
     override fun syncFromProfile(profile: BurmeseVoiceProfile) {
         val editor = prefs.edit()
         var changed = false
+
+        val currentEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
+        val shouldSwitchEdge = currentEdge == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE ||
+            currentEdge == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE ||
+            currentEdge.isBlank()
+        if (shouldSwitchEdge) {
+            val mappedEdge = if (profile == BurmeseVoiceProfile.NILA) {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+            }
+            editor.putString(KEY_EDGE_VOICE, mappedEdge)
+            changed = true
+        }
 
         val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
         val shouldSwitchAzure = currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE ||
@@ -289,7 +311,7 @@ class SharedPreferencesNeuralVoiceStore(
     private fun loadConfig(): NeuralVoiceConfig {
         val engine = prefs.getString(KEY_ENGINE, null)
             ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
-            ?: NeuralVoiceEngineType.DEVICE_TTS
+            ?: NeuralVoiceEngineType.EDGE_TTS
 
         val geminiModel = prefs.getString(KEY_GEMINI_TTS_MODEL, null)
             ?.let { runCatching { GeminiTtsModelOption.valueOf(it) }.getOrNull() }
@@ -301,6 +323,8 @@ class SharedPreferencesNeuralVoiceStore(
 
         return NeuralVoiceConfig(
             engine = engine,
+            edgeVoiceName = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
+                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE },
             geminiApiKey = syncedGeminiApiKey,
             geminiTtsModel = geminiModel,
             geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
@@ -332,6 +356,7 @@ class SharedPreferencesNeuralVoiceStore(
     companion object {
         private const val PREFS_NAME = "mini_recap_neural_voice_prefs"
         private const val KEY_ENGINE = "nv_engine"
+        private const val KEY_EDGE_VOICE = "nv_edge_voice"
         private const val KEY_GEMINI_TTS_MODEL = "nv_gemini_tts_model"
         private const val KEY_GEMINI_VOICE = "nv_gemini_voice"
         private const val KEY_GEMINI_STYLE = "nv_gemini_style"

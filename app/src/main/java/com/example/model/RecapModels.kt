@@ -363,6 +363,7 @@ sealed interface AudioOutputUiState {
     ) : AudioOutputUiState
     data class Ready(
         val wavFilePath: String,
+        val mp3FilePath: String? = null,
         val durationMs: Long,
         val voiceName: String,
         val sampleRate: Int,

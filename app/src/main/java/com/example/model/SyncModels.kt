@@ -14,6 +14,20 @@ enum class SegmentSyncStatus {
     FADE_CAPPED,
 }
 
+data class OriginalAudioEnvelopeConfig(
+    val duckOriginalAudio: Boolean = true,
+    val duckedOriginalGain: Float = 0.18f,
+    val backgroundBoostEnabled: Boolean = true,
+    val backgroundBoostGain: Float = 1.0f,
+    val fadeTransitionMs: Long = 320L,
+) {
+    fun needsAudioProcessing(): Boolean {
+        if (duckOriginalAudio) return true
+        val targetGain = if (backgroundBoostEnabled) backgroundBoostGain.coerceIn(0f, 1.5f) else 1.0f
+        return kotlin.math.abs(targetGain - 1.0f) > 0.01f
+    }
+}
+
 data class AudioVideoSyncConfig(
     val voiceProfile: BurmeseVoiceProfile = BurmeseVoiceProfile.THIHA,
     val pacingStrategy: PacingMismatchStrategy = PacingMismatchStrategy.FIT_TO_TIMELINE,
@@ -24,7 +38,27 @@ data class AudioVideoSyncConfig(
     val timelineOffsetMs: Long = 0L,
     val includeSubtitleTrack: Boolean = true,
     val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
-)
+    val backgroundBoostEnabled: Boolean = true,
+    val backgroundBoostGain: Float = 1.0f,
+    val envelopeFadeMs: Long = 320L,
+) {
+    fun toOriginalAudioEnvelopeConfig(): OriginalAudioEnvelopeConfig {
+        val nonSpeechTarget = if (backgroundBoostEnabled) {
+            backgroundBoostGain.coerceIn(0f, 1.0f)
+        } else if (duckOriginalAudio) {
+            duckedOriginalGain.coerceIn(0f, 1.0f)
+        } else {
+            originalAudioGain.coerceIn(0f, 1.5f)
+        }
+        return OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = duckOriginalAudio,
+            duckedOriginalGain = duckedOriginalGain.coerceIn(0f, 1.0f),
+            backgroundBoostEnabled = backgroundBoostEnabled,
+            backgroundBoostGain = nonSpeechTarget,
+            fadeTransitionMs = envelopeFadeMs.coerceIn(80L, 1_500L),
+        )
+    }
+}
 
 data class SyncedSegmentPlan(
     val cueIndex: Int,

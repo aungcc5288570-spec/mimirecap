@@ -99,7 +99,7 @@ class MultiProviderDisclaimerSaveTest {
         )
 
         val initial = store.state.value
-        assertEquals(AiProvider.GEMINI, initial.selectedProvider)
+        assertEquals(AiProvider.GROQ, initial.selectedProvider)
         assertEquals(ApiKeySource.BUILD_CONFIG, initial.geminiSource)
         assertEquals(ApiKeySource.NONE, initial.groqSource)
         assertFalse(initial.hasLocalGeminiKey)

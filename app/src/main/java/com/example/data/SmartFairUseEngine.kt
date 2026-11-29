@@ -336,6 +336,11 @@ object SmartFairUseEngine {
             } else {
                 currentSyncConfig.originalAudioGain
             },
+            backgroundBoostGain = if (config.lowerRawMovieAudio) {
+                min(currentSyncConfig.backgroundBoostGain, 0.45f).coerceIn(0.0f, 1.0f)
+            } else {
+                currentSyncConfig.backgroundBoostGain
+            },
             voiceOverGain = currentSyncConfig.voiceOverGain.coerceAtLeast(1.05f),
         )
 

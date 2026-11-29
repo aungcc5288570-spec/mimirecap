@@ -5,6 +5,11 @@ enum class NeuralVoiceEngineType(
     val badge: String,
     val requiresKey: Boolean,
 ) {
+    EDGE_TTS(
+        displayName = "Edge Free Neural",
+        badge = "Free • No API Key",
+        requiresKey = false,
+    ),
     DEVICE_TTS(
         displayName = "Device TTS",
         badge = "Offline • Free",
@@ -90,6 +95,152 @@ sealed interface VoiceCloneUiState {
 
 object NeuralVoicePresets {
     val all: List<NeuralVoicePreset> = listOf(
+        // Edge Free Neural Voices (Zero API Key Required — Burmese + Global Voices)
+        NeuralVoicePreset(
+            id = "edge_mm_thiha",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Thiha Neural (MM Free)",
+            subtitle = "မြန်မာ အမျိုးသား Neural အသံ (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_nilar",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Nilar Neural (MM Free)",
+            subtitle = "မြန်မာ အမျိုးသမီး Neural အသံ (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_andrew",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Andrew Multilingual",
+            subtitle = "Warm Cinema Recap (Free)",
+            isFemale = false,
+            voiceIdOrName = "en-US-AndrewMultilingualNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_ava",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Ava Multilingual",
+            subtitle = "Expressive Storyteller (Free)",
+            isFemale = true,
+            voiceIdOrName = "en-US-AvaMultilingualNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_brian",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Brian Multilingual",
+            subtitle = "Deep Documentary & Trailer (Free)",
+            isFemale = false,
+            voiceIdOrName = "en-US-BrianMultilingualNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_emma",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Emma Multilingual",
+            subtitle = "Smooth Bright Narrator (Free)",
+            isFemale = true,
+            voiceIdOrName = "en-US-EmmaMultilingualNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_guy",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Guy (US Male)",
+            subtitle = "Punchy News & Recap (Free)",
+            isFemale = false,
+            voiceIdOrName = "en-US-GuyNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_en_jenny",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Jenny (US Female)",
+            subtitle = "Clear Conversational (Free)",
+            isFemale = true,
+            voiceIdOrName = "en-US-JennyNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_gb_ryan",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Ryan (UK Male)",
+            subtitle = "Crisp British Narrator (Free)",
+            isFemale = false,
+            voiceIdOrName = "en-GB-RyanNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_gb_sonia",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Sonia (UK Female)",
+            subtitle = "Smooth British Storyteller (Free)",
+            isFemale = true,
+            voiceIdOrName = "en-GB-SoniaNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_th_niwat",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Niwat (Thai M)",
+            subtitle = "Thai Drama Recap (Free)",
+            isFemale = false,
+            voiceIdOrName = "th-TH-NiwatNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_th_premwadee",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Premwadee (Thai F)",
+            subtitle = "Thai Soft Narrator (Free)",
+            isFemale = true,
+            voiceIdOrName = "th-TH-PremwadeeNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_ja_keita",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Keita (Japanese M)",
+            subtitle = "Anime & J-Drama Recap (Free)",
+            isFemale = false,
+            voiceIdOrName = "ja-JP-KeitaNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_ja_nanami",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Nanami (Japanese F)",
+            subtitle = "Bright Anime Storyteller (Free)",
+            isFemale = true,
+            voiceIdOrName = "ja-JP-NanamiNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_ko_injoon",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "InJoon (Korean M)",
+            subtitle = "K-Drama Thriller Voice (Free)",
+            isFemale = false,
+            voiceIdOrName = "ko-KR-InJoonNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_ko_sunhi",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "SunHi (Korean F)",
+            subtitle = "Warm K-Drama Narrator (Free)",
+            isFemale = true,
+            voiceIdOrName = "ko-KR-SunHiNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_zh_yunxi",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Yunxi (Chinese M)",
+            subtitle = "C-Drama Recap Voice (Free)",
+            isFemale = false,
+            voiceIdOrName = "zh-CN-YunxiNeural",
+        ),
+        NeuralVoicePreset(
+            id = "edge_zh_xiaoxiao",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "Xiaoxiao (Chinese F)",
+            subtitle = "Expressive C-Drama (Free)",
+            isFemale = true,
+            voiceIdOrName = "zh-CN-XiaoxiaoNeural",
+        ),
+
         // Gemini Native AI Voices (2.5 Flash / Pro TTS)
         NeuralVoicePreset(
             id = "gemini_charon",
@@ -363,7 +514,8 @@ object NeuralVoicePresets {
 }
 
 data class NeuralVoiceConfig(
-    val engine: NeuralVoiceEngineType = NeuralVoiceEngineType.DEVICE_TTS,
+    val engine: NeuralVoiceEngineType = NeuralVoiceEngineType.EDGE_TTS,
+    val edgeVoiceName: String = DEFAULT_EDGE_VOICE_MALE,
     val geminiApiKey: String = "",
     val geminiTtsModel: GeminiTtsModelOption = GeminiTtsModelOption.FLASH_2_5_TTS,
     val geminiVoiceName: String = DEFAULT_GEMINI_VOICE,
@@ -398,6 +550,7 @@ data class NeuralVoiceConfig(
         get() = openAiKey.isNotBlank()
 
     fun isEngineReady(target: NeuralVoiceEngineType): Boolean = when (target) {
+        NeuralVoiceEngineType.EDGE_TTS -> true
         NeuralVoiceEngineType.DEVICE_TTS -> true
         NeuralVoiceEngineType.GEMINI_TTS -> hasGeminiKey
         NeuralVoiceEngineType.AZURE_NEURAL_MM -> hasAzureKey
@@ -407,6 +560,10 @@ data class NeuralVoiceConfig(
     }
 
     fun activeVoiceLabel(profile: BurmeseVoiceProfile): String = when (engine) {
+        NeuralVoiceEngineType.EDGE_TTS -> {
+            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
+                .firstOrNull { it.voiceIdOrName == edgeVoiceName }?.label ?: edgeVoiceName
+        }
         NeuralVoiceEngineType.DEVICE_TTS -> "${profile.shortBurmeseName} (Device)"
         NeuralVoiceEngineType.GEMINI_TTS -> {
             NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS)
@@ -435,6 +592,8 @@ data class NeuralVoiceConfig(
     }
 
     companion object {
+        const val DEFAULT_EDGE_VOICE_MALE = "my-MM-ThihaNeural"
+        const val DEFAULT_EDGE_VOICE_FEMALE = "my-MM-NilarNeural"
         const val DEFAULT_GEMINI_VOICE = "Charon"
         const val DEFAULT_GEMINI_VOICE_FEMALE = "Kore"
         const val DEFAULT_GEMINI_STYLE =

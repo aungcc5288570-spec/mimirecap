@@ -212,6 +212,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
                 duckPrimaryOnVoice = config.duckOriginalAudio,
                 primaryDuckedGain = config.duckedOriginalGain,
                 voiceGain = config.voiceOverGain,
+                originalEnvelopeConfig = config.toOriginalAudioEnvelopeConfig(),
             )
         } else {
             PcmWavUtils.mixWithDucking(
@@ -377,6 +378,9 @@ class VideoAudioMuxer @JvmOverloads constructor(
             } ?: error("Selected file has no video track")
 
             val sourceVideoFormat = extractor.getTrackFormat(videoTrackIdx)
+            if (sourceVideoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                muxer.setOrientationHint(sourceVideoFormat.getInteger(MediaFormat.KEY_ROTATION))
+            }
             val muxVideoTrack = muxer.addTrack(sourceVideoFormat)
 
             // Configure AAC audio output track

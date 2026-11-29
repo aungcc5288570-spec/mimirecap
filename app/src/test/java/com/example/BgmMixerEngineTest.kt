@@ -3,6 +3,7 @@ package com.example
 import com.example.data.BgmMixerEngine
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
+import com.example.model.OriginalAudioEnvelopeConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,5 +151,102 @@ class BgmMixerEngineTest {
         assertEquals(4_000, mixed[sampleRate / 2].toInt())
         // At 2.0s (voice active = 8_000, ducked BGM = 10_000 * 0.10 = 1_000): expected = 9_000
         assertEquals(9_000, mixed[sampleRate * 2].toInt())
+    }
+
+    @Test
+    fun computeOriginalBackgroundGainAtMs_ducksDuringSpeechAndSmoothlyBoostsInGapsAndEnd() {
+        val windows = BgmMixerEngine.mergeAndPadWindows(
+            windows = listOf(1_000L..2_000L),
+            padMs = 60L,
+        ) // 940..2060ms
+        val config = OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = true,
+            duckedOriginalGain = 0.20f,
+            backgroundBoostEnabled = true,
+            backgroundBoostGain = 0.85f,
+            fadeTransitionMs = 400L,
+        )
+
+        // Initial gap well before fade-down -> full target boost 0.85
+        assertEquals(0.85f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(200L, windows, config), 0.001f)
+
+        // Pre-speech fade-down (540ms..940ms) is strictly monotonically decreasing
+        val fadeDownEarly = BgmMixerEngine.computeOriginalBackgroundGainAtMs(640L, windows, config)
+        val fadeDownLate = BgmMixerEngine.computeOriginalBackgroundGainAtMs(840L, windows, config)
+        assertTrue(fadeDownEarly in 0.21f..0.84f)
+        assertTrue(fadeDownLate in 0.21f..0.84f)
+        assertTrue("Expected smooth monotonic fade down: $fadeDownEarly > $fadeDownLate", fadeDownEarly > fadeDownLate)
+
+        // Inside speech -> ducked 0.20
+        assertEquals(0.20f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(1_500L, windows, config), 0.001f)
+
+        // Post-speech fade-up to end (2060ms..2460ms) is strictly monotonically increasing
+        val fadeUpEarly = BgmMixerEngine.computeOriginalBackgroundGainAtMs(2_160L, windows, config)
+        val fadeUpMid = BgmMixerEngine.computeOriginalBackgroundGainAtMs(2_260L, windows, config)
+        val fadeUpLate = BgmMixerEngine.computeOriginalBackgroundGainAtMs(2_360L, windows, config)
+        assertTrue(fadeUpEarly in 0.21f..0.84f)
+        assertTrue(fadeUpMid in 0.21f..0.84f)
+        assertTrue(fadeUpLate in 0.21f..0.84f)
+        assertTrue("Expected smooth monotonic fade up", fadeUpEarly < fadeUpMid && fadeUpMid < fadeUpLate)
+
+        // Video end tail remains boosted at 0.85 all the way to the end
+        assertEquals(0.85f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(3_000L, windows, config), 0.001f)
+        assertEquals(0.85f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(12_000L, windows, config), 0.001f)
+    }
+
+    @Test
+    fun computeOriginalBackgroundGainAtMs_keepsDuckedWhenBoostDisabled() {
+        val windows = listOf(1_000L..2_000L)
+        val config = OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = true,
+            duckedOriginalGain = 0.15f,
+            backgroundBoostEnabled = false,
+            backgroundBoostGain = 0.95f,
+            fadeTransitionMs = 300L,
+        )
+
+        assertEquals(0.15f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(300L, windows, config), 0.001f)
+        assertEquals(0.15f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(1_500L, windows, config), 0.001f)
+        assertEquals(0.15f, BgmMixerEngine.computeOriginalBackgroundGainAtMs(5_000L, windows, config), 0.001f)
+    }
+
+    @Test
+    fun mixAudioTracksWithBgm_appliesSmoothBackgroundBoostToEndEvenWhenBgmDisabled() {
+        val sampleRate = 16_000
+        val totalSamples = sampleRate * 4 // 4 seconds
+        val primaryPcm = ShortArray(totalSamples) { 10_000 }
+        val voicePcm = ShortArray(totalSamples) { idx ->
+            val tMs = (idx * 1000L) / sampleRate
+            if (tMs in 1_000L..2_000L) 4_000 else 0
+        }
+        val envelope = OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = true,
+            duckedOriginalGain = 0.20f,
+            backgroundBoostEnabled = true,
+            backgroundBoostGain = 0.85f,
+            fadeTransitionMs = 400L,
+        )
+
+        val mixed = BgmMixerEngine.mixAudioTracksWithBgm(
+            primaryAudioPcm = primaryPcm,
+            voiceOverPcm = voicePcm,
+            bgmMonoPcm = null,
+            sampleRate = sampleRate,
+            activeSpeechWindowsMs = listOf(1_000L..2_000L),
+            bgmConfig = BgmMixerConfig(enabled = false),
+            voiceGain = 1.0f,
+            originalEnvelopeConfig = envelope,
+        )
+
+        assertEquals(totalSamples, mixed.size)
+        // t = 0.2s (silent gap before speech) -> 10_000 * 0.85 = 8_500
+        assertEquals(8_500, mixed[(sampleRate * 0.2).roundToInt()].toInt())
+        // t = 1.5s (speech active) -> 10_000 * 0.20 + 4_000 = 6_000
+        assertEquals(6_000, mixed[(sampleRate * 1.5).roundToInt()].toInt())
+        // t = 2.26s (mid post-speech ramp) -> strictly between 2_000 and 8_500
+        val midRamp = mixed[(sampleRate * 2.26).roundToInt()].toInt()
+        assertTrue("Expected smooth post-speech ramp sample between 2_500 and 8_000, got $midRamp", midRamp in 2_500..8_000)
+        // t = 3.5s (video end tail after speech) -> boosted back to 8_500
+        assertEquals(8_500, mixed[(sampleRate * 3.5).roundToInt()].toInt())
     }
 }

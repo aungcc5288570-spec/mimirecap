@@ -108,6 +108,7 @@ fun NeuralVoiceQuickBar(
     onSelectFishReferenceId: (String) -> Unit,
     onSelectOpenAiVoice: (String) -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
@@ -196,10 +197,11 @@ fun NeuralVoiceQuickBar(
                                 color = if (selected) Gold300 else PureWhite,
                             )
                             Text(
-                                text = if (engine == NeuralVoiceEngineType.DEVICE_TTS || ready) {
-                                    engine.badge
-                                } else {
-                                    "Key Needed"
+                                text = when {
+                                    engine == NeuralVoiceEngineType.DEVICE_TTS ||
+                                        engine == NeuralVoiceEngineType.EDGE_TTS ||
+                                        ready -> engine.badge
+                                    else -> stringResource(R.string.nv_free_fallback_badge)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when {
@@ -276,6 +278,7 @@ fun NeuralVoiceQuickBar(
 
                     presets.forEach { preset ->
                         val currentId = when (config.engine) {
+                            NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
                             NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName
                             NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName
                             NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
@@ -293,6 +296,7 @@ fun NeuralVoiceQuickBar(
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     when (config.engine) {
+                                        NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
                                         NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
@@ -327,7 +331,7 @@ fun NeuralVoiceQuickBar(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = stringResource(R.string.nv_need_key_hint, config.engine.displayName),
+                                text = stringResource(R.string.nv_free_fallback_banner, config.engine.displayName),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Gold300,
                                 modifier = Modifier.weight(1f),
@@ -400,6 +404,7 @@ fun PreRecapVoicePreviewCard(
     onPreviewSample: (String, NeuralVoicePreset?) -> Unit,
     onStopPreview: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
+    onSelectEdgeVoice: (String) -> Unit = {},
 ) {
     val defaultSample = stringResource(R.string.nv_preview_default_sample)
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -578,10 +583,11 @@ fun PreRecapVoicePreviewCard(
                                         color = if (selected) Gold300 else PureWhite,
                                     )
                                     Text(
-                                        text = if (engine == NeuralVoiceEngineType.DEVICE_TTS || ready) {
-                                            engine.badge
-                                        } else {
-                                            "Key Needed"
+                                        text = when {
+                                            engine == NeuralVoiceEngineType.DEVICE_TTS ||
+                                                engine == NeuralVoiceEngineType.EDGE_TTS ||
+                                                ready -> engine.badge
+                                            else -> stringResource(R.string.nv_free_fallback_badge)
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when {
@@ -683,6 +689,7 @@ fun PreRecapVoicePreviewCard(
 
                             presets.forEach { preset ->
                                 val currentId = when (config.engine) {
+                                    NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
                                     NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName
                                     NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName
                                     NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
@@ -700,6 +707,7 @@ fun PreRecapVoicePreviewCard(
                                         .minimumInteractiveComponentSize()
                                         .clickable(enabled = enabled) {
                                             when (preset.engine) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
                                                 NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
                                                 NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
                                                 NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
@@ -746,7 +754,7 @@ fun PreRecapVoicePreviewCard(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.nv_need_key_hint, config.engine.displayName),
+                                        text = stringResource(R.string.nv_free_fallback_banner, config.engine.displayName),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Gold300,
                                         modifier = Modifier.weight(1f),
@@ -883,6 +891,7 @@ fun NeuralVoiceAccountCard(
     onClearOpenAiKey: () -> Unit,
     onUpdateOpenAiStyle: (String) -> Unit,
     onToggleAutoFallback: (Boolean) -> Unit,
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onUpdateGeminiActingStyle: (String) -> Unit = {},
@@ -1109,6 +1118,88 @@ fun NeuralVoiceAccountCard(
             }
 
             HorizontalDivider(color = PurpleBorder)
+
+            // Free Edge Neural TTS Voices (Zero API Key)
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("nv_edge_free_box"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = EmeraldSuccessDark,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.nv_edge_box_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        Text(
+                            text = "100% Free ✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccessDark,
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.nv_edge_box_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EmeraldSuccessDark,
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS).forEach { preset ->
+                            val picked = config.edgeVoiceName == preset.voiceIdOrName
+                            Surface(
+                                color = if (picked) EmeraldTintDark else PurpleCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (picked) EmeraldSuccessDark else PurpleBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        onSelectEdgeVoice(preset.voiceIdOrName)
+                                        onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                    }
+                                    .testTag("account_edge_voice_${preset.id}"),
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (picked) EmeraldSuccessDark else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // 0) Gemini Native AI Voices (Zero extra key required when Gemini Key exists)
             Surface(

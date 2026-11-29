@@ -1,11 +1,15 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.view.Surface as AndroidSurface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +22,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,12 +39,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Image
@@ -79,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,8 +95,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.Font
@@ -105,24 +114,30 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
+import com.example.data.BgmMixerEngine
+import com.example.data.CanvasLayoutMath
 import com.example.data.CopyrightShieldEngine
 import com.example.data.HardsubMaskPreset
+import com.example.data.NormalizedCanvasLayout
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.CanvasAspectRatio
+import com.example.model.CanvasBackgroundStyle
 import com.example.model.CopyrightShieldConfig
 import com.example.model.CopyrightShieldPreset
 import com.example.model.DeviceSaveState
 import com.example.model.HardsubMaskConfig
+import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.ShieldColorTone
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
 import com.example.model.TimelineToolPanel
+import com.example.model.VideoScaleMode
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import com.example.ui.theme.EmeraldSuccessDark
@@ -145,14 +160,19 @@ import com.example.ui.theme.PurpleDeepBgTop
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
 fun VideoTimelineEditorScreen(
     state: TimelineEditorState,
+    videoThumbnail: Bitmap? = null,
     onClose: () -> Unit,
     onSelectToolPanel: (TimelineToolPanel) -> Unit,
     onSelectClip: (String) -> Unit,
@@ -163,7 +183,10 @@ fun VideoTimelineEditorScreen(
     onSelectedClipSpeedChange: (Float) -> Unit,
     onUpdateSubtitleStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
     onSelectCanvasRatio: (CanvasAspectRatio) -> Unit,
+    onSelectScaleMode: (VideoScaleMode) -> Unit = {},
+    onSelectBackgroundStyle: (CanvasBackgroundStyle) -> Unit = {},
     onSelectCanvasBgColor: (Long) -> Unit,
+    onResolvedSourceDimensions: (Int, Int) -> Unit = { _, _ -> },
     onApplyCropPreset: (String, Float?) -> Unit,
     onAdjustCropBounds: (Float, Float, Float) -> Unit,
     onResetCrop: () -> Unit,
@@ -184,6 +207,7 @@ fun VideoTimelineEditorScreen(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    onUpdateOriginalAudioEnvelope: ((OriginalAudioEnvelopeConfig) -> OriginalAudioEnvelopeConfig) -> Unit = {},
     onUpdateCopyrightShield: ((CopyrightShieldConfig) -> CopyrightShieldConfig) -> Unit = {},
     onApplyCopyrightShieldPreset: (CopyrightShieldPreset) -> Unit = {},
     onSliceTimelineWithShield: () -> Unit = {},
@@ -201,6 +225,12 @@ fun VideoTimelineEditorScreen(
     val activeCue = remember(state.subtitleCues, state.playheadMs) {
         state.subtitleCues.firstOrNull { state.playheadMs in it.startMs..it.endMs }
     }
+    val mergedSpeechWindows = remember(state.subtitleCues) {
+        BgmMixerEngine.mergeAndPadWindows(
+            windows = state.subtitleCues.map { it.startMs..it.endMs },
+            padMs = 60L,
+        )
+    }
 
     var videoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isPlayerPrepared by remember { mutableStateOf(false) }
@@ -208,7 +238,8 @@ fun VideoTimelineEditorScreen(
     var isBgmPrepared by remember { mutableStateOf(false) }
 
     val latestBgmConfig by rememberUpdatedState(state.bgmConfig)
-    val latestActiveCue by rememberUpdatedState(activeCue)
+    val latestOriginalEnvelope by rememberUpdatedState(state.originalAudioEnvelope)
+    val latestMergedWindows by rememberUpdatedState(mergedSpeechWindows)
     val latestIsPlaying by rememberUpdatedState(state.isPlaying)
 
     val mappedPos = remember(state.clips, state.playheadMs) {
@@ -306,18 +337,27 @@ fun VideoTimelineEditorScreen(
                         }
                     }
                 }
-                if (isBgmPrepared && bgmPlayer != null) {
-                    val bgmCfg = latestBgmConfig
-                    val baseVol = bgmCfg.bgmVolume.coerceIn(0f, 1f)
-                    val targetVol = if (bgmCfg.autoDuckEnabled && latestActiveCue != null) {
-                        (baseVol * bgmCfg.duckedBgmScale.coerceIn(0.05f, 0.9f))
-                    } else {
-                        baseVol
+                val origGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                    positionMs = cursor,
+                    mergedSpeechWindowsMs = latestMergedWindows,
+                    config = latestOriginalEnvelope,
+                )
+                runCatching {
+                    if (isPlayerPrepared) {
+                        videoPlayer?.setVolume(origGain, origGain)
                     }
+                }
+                if (isBgmPrepared && bgmPlayer != null) {
+                    val targetVol = BgmMixerEngine.computeBgmGainAtMs(
+                        positionMs = cursor,
+                        totalDurationMs = totalMs,
+                        mergedSpeechWindowsMs = latestMergedWindows,
+                        config = latestBgmConfig,
+                    )
                     runCatching { bgmPlayer?.setVolume(targetVol, targetVol) }
                 }
-                delay(50L)
-                cursor += 50L
+                delay(33L)
+                cursor += 33L
                 if (cursor >= totalMs) {
                     onPlayheadChange(0L)
                     onTogglePlay(false)
@@ -341,6 +381,39 @@ fun VideoTimelineEditorScreen(
         if (!state.isPlaying && isPlayerPrepared) {
             val targetMs = mappedPos?.sourcePositionMs ?: state.playheadMs
             runCatching { videoPlayer?.seekTo(targetMs.toInt()) }
+        }
+    }
+
+    // Sync original background & BGM envelope volumes immediately on pause/scrub/slider changes
+    LaunchedEffect(
+        state.playheadMs,
+        state.isPlaying,
+        isPlayerPrepared,
+        isBgmPrepared,
+        state.originalAudioEnvelope,
+        state.bgmConfig,
+        mergedSpeechWindows,
+    ) {
+        if (!state.isPlaying) {
+            val origGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                positionMs = state.playheadMs,
+                mergedSpeechWindowsMs = mergedSpeechWindows,
+                config = state.originalAudioEnvelope,
+            )
+            runCatching {
+                if (isPlayerPrepared) {
+                    videoPlayer?.setVolume(origGain, origGain)
+                }
+            }
+            if (isBgmPrepared && bgmPlayer != null) {
+                val targetVol = BgmMixerEngine.computeBgmGainAtMs(
+                    positionMs = state.playheadMs,
+                    totalDurationMs = totalMs,
+                    mergedSpeechWindowsMs = mergedSpeechWindows,
+                    config = state.bgmConfig,
+                )
+                runCatching { bgmPlayer?.setVolume(targetVol, targetVol) }
+            }
         }
     }
 
@@ -498,9 +571,11 @@ fun VideoTimelineEditorScreen(
             // Live Canvas + Crop + Mask + Animated Subtitle + Watermark Viewport
             TimelinePreviewViewport(
                 state = state,
+                videoThumbnail = videoThumbnail,
                 activeCue = activeCue,
                 selectedClip = selectedClip,
                 onDragHardsubMask = onDragHardsubMask,
+                onResolvedSourceDimensions = onResolvedSourceDimensions,
                 onBindVideoPlayer = { mp, prepared ->
                     videoPlayer = mp
                     isPlayerPrepared = prepared
@@ -542,7 +617,7 @@ fun VideoTimelineEditorScreen(
                             modifier = Modifier.testTag("timeline_timecode_label"),
                         )
                         Text(
-                            text = "${state.clips.size} clip(s) • ${state.canvasRatio.label} • ${state.subtitleStyle.font.displayName}",
+                            text = "${state.clips.size} clip(s) • ${state.canvasRatio.label} • ${state.scaleMode.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Slate400,
                         )
@@ -654,12 +729,20 @@ fun VideoTimelineEditorScreen(
                         )
                         TimelineToolPanel.CANVAS -> CanvasAspectPanel(
                             selectedRatio = state.canvasRatio,
+                            scaleMode = state.scaleMode,
+                            backgroundStyle = state.backgroundStyle,
                             selectedBgArgb = state.cropSpec.canvasBackgroundArgb,
+                            sourceWidthPx = state.sourceWidthPx,
+                            sourceHeightPx = state.sourceHeightPx,
                             onSelectRatio = onSelectCanvasRatio,
+                            onSelectScaleMode = onSelectScaleMode,
+                            onSelectBackgroundStyle = onSelectBackgroundStyle,
                             onSelectBgColor = onSelectCanvasBgColor,
                         )
                         TimelineToolPanel.CROP -> CropToolsPanel(
                             cropSpec = state.cropSpec,
+                            scaleMode = state.scaleMode,
+                            onSelectScaleMode = onSelectScaleMode,
                             onApplyPreset = onApplyCropPreset,
                             onAdjustBounds = onAdjustCropBounds,
                             onResetCrop = onResetCrop,
@@ -676,13 +759,21 @@ fun VideoTimelineEditorScreen(
                             onApplyPreset = onApplyHardsubMaskPreset,
                             onResetMask = onResetHardsubMask,
                         )
-                        TimelineToolPanel.BGM -> BgmMixerControlPanel(
-                            config = state.bgmConfig,
-                            onUpdateBgm = onUpdateBgm,
-                            onPickCustomBgmFile = onPickBgmFile,
-                            onClearCustomBgmFile = onClearBgmFile,
-                            onResetBgm = onResetBgm,
-                        )
+                        TimelineToolPanel.BGM -> {
+                            OriginalAudioEnvelopeCard(
+                                envelope = state.originalAudioEnvelope,
+                                onUpdateEnvelope = onUpdateOriginalAudioEnvelope,
+                                testTagPrefix = "timeline",
+                            )
+                            HorizontalDivider(color = PurpleBorder.copy(alpha = 0.65f))
+                            BgmMixerControlPanel(
+                                config = state.bgmConfig,
+                                onUpdateBgm = onUpdateBgm,
+                                onPickCustomBgmFile = onPickBgmFile,
+                                onClearCustomBgmFile = onClearBgmFile,
+                                onResetBgm = onResetBgm,
+                            )
+                        }
                         TimelineToolPanel.SHIELD -> TimelineCopyrightShieldPanel(
                             config = state.copyrightShield,
                             onUpdateShield = onUpdateCopyrightShield,
@@ -786,56 +877,161 @@ private fun TimelineTopBar(
 @Composable
 private fun TimelinePreviewViewport(
     state: TimelineEditorState,
+    videoThumbnail: Bitmap?,
     activeCue: SrtCue?,
     selectedClip: TimelineClip?,
     onDragHardsubMask: (Float, Float) -> Unit,
+    onResolvedSourceDimensions: (Int, Int) -> Unit,
     onBindVideoPlayer: (MediaPlayer?, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     val firstUri = state.clips.firstOrNull { it.sourceUri != null }?.sourceUri
     val fontFamily = remember(state.subtitleStyle.font) {
         FontFamily(Font(state.subtitleStyle.font.fontResId))
     }
     val crop = state.cropSpec
+    val shield = state.copyrightShield
 
-    Box(
+    val exportSize = remember(state.canvasRatio, state.sourceWidthPx, state.sourceHeightPx) {
+        CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = state.canvasRatio,
+            sourceWidth = state.sourceWidthPx,
+            sourceHeight = state.sourceHeightPx,
+        )
+    }
+    val canvasAspect = exportSize.aspectRatio
+    val canvasLayout = remember(
+        state.sourceWidthPx,
+        state.sourceHeightPx,
+        exportSize.width,
+        exportSize.height,
+        state.scaleMode,
+        crop,
+    ) {
+        CanvasLayoutMath.computeNormalizedLayout(
+            sourceWidth = state.sourceWidthPx,
+            sourceHeight = state.sourceHeightPx,
+            targetWidth = exportSize.width,
+            targetHeight = exportSize.height,
+            scaleMode = state.scaleMode,
+            cropSpec = crop,
+        )
+    }
+
+    val blurredBackdrop by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = videoThumbnail,
+        key2 = firstUri,
+        key3 = state.backgroundStyle,
+    ) {
+        if (state.backgroundStyle != CanvasBackgroundStyle.BLUR_BACKGROUND) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            val baseBmp = videoThumbnail ?: if (firstUri != null) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, firstUri)
+                    val rw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                    val rh = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                    val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    if (rw != null && rw > 0 && rh != null && rh > 0) {
+                        val (dw, dh) = CanvasLayoutMath.computeDisplayDimensions(rw, rh, rot)
+                        withContext(Dispatchers.Main) {
+                            onResolvedSourceDimensions(dw, dh)
+                        }
+                    }
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } else {
+                null
+            }
+            baseBmp?.let { createFastBlurredBitmap(it, radius = 8) }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 195.dp, max = 250.dp)
+            .height(248.dp)
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Obsidian950)
             .border(1.dp, PurpleBorder, RoundedCornerShape(16.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        // Canvas Container matching selected CanvasAspectRatio + Canvas Background Color
+        val availW = maxWidth
+        val availH = maxHeight
+        val targetCanvasW = if (availW / availH > canvasAspect) availH * canvasAspect else availW
+        val targetCanvasH = targetCanvasW / canvasAspect
+
+        val canvasBgColor = when (state.backgroundStyle) {
+            CanvasBackgroundStyle.BLACK_BARS,
+            CanvasBackgroundStyle.BLUR_BACKGROUND -> Color.Black
+            CanvasBackgroundStyle.CUSTOM_COLOR -> Color(crop.canvasBackgroundArgb)
+        }
+
+        // Exact Canvas Container matching Export Aspect Ratio (Never clamped or stretched)
         Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(state.canvasRatio.ratio, matchHeightConstraintsFirst = true)
-                .background(Color(crop.canvasBackgroundArgb))
+                .size(targetCanvasW, targetCanvasH)
+                .background(canvasBgColor)
                 .clipToBounds()
                 .testTag("timeline_canvas_preview"),
             contentAlignment = Alignment.Center,
         ) {
-            // Video or Storyboard Surface with Crop + Zoom + Anti-Copyright Shield transform
-            val cropCenterX = (crop.left + crop.right) / 2f
-            val cropCenterY = (crop.top + crop.bottom) / 2f
-            val cropScale = (1f / crop.widthFraction.coerceAtLeast(0.35f)) * crop.zoomScale
-            val shield = state.copyrightShield
+            // Optional Blurred Backdrop Layer when FIT + BLUR_BACKGROUND is active
+            if (state.scaleMode == VideoScaleMode.FIT &&
+                state.backgroundStyle == CanvasBackgroundStyle.BLUR_BACKGROUND
+            ) {
+                val blurBmp = blurredBackdrop
+                if (blurBmp != null) {
+                    Image(
+                        bitmap = blurBmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.34f)),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(PurpleCardElevated.copy(alpha = 0.7f), Obsidian950),
+                                )
+                            ),
+                    )
+                }
+            }
+
+            // Proportional Foreground Frame matching CanvasLayoutMath exactly
+            val fgW = targetCanvasW * canvasLayout.dstWidthFraction
+            val fgH = targetCanvasH * canvasLayout.dstHeightFraction
             val shieldZoom = if (shield.enabled) CopyrightShieldEngine.computeEffectiveScale(shield) else 1f
-            val finalScaleX = cropScale * shieldZoom * (if (shield.enabled && shield.mirrorHorizontal) -1f else 1f)
-            val finalScaleY = cropScale * shieldZoom
+            val shieldMirror = if (shield.enabled && shield.mirrorHorizontal) -1f else 1f
             val shieldTiltDeg = if (shield.enabled) shield.subtleRotationDeg else 0f
+
+            val latestLayout by rememberUpdatedState(canvasLayout)
 
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(fgW, fgH)
+                    .clipToBounds()
                     .graphicsLayer {
-                        scaleX = finalScaleX
-                        scaleY = finalScaleY
+                        scaleX = shieldZoom * shieldMirror
+                        scaleY = shieldZoom
                         rotationZ = shieldTiltDeg
-                        translationX = (0.5f - cropCenterX) * size.width * cropScale * 0.45f
-                        translationY = (0.5f - cropCenterY) * size.height * cropScale * 0.45f
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -860,12 +1056,14 @@ private fun TimelinePreviewViewport(
                         AndroidView(
                             factory = { ctx ->
                                 TextureView(ctx).apply {
+                                    isOpaque = false
                                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                         override fun onSurfaceTextureAvailable(
                                             surfaceTexture: android.graphics.SurfaceTexture,
                                             width: Int,
                                             height: Int,
                                         ) {
+                                            applyProportionalTextureTransform(this@apply, width, height, latestLayout)
                                             val surface = AndroidSurface(surfaceTexture)
                                             attachedSurface = surface
                                             val mp = MediaPlayer()
@@ -873,6 +1071,7 @@ private fun TimelinePreviewViewport(
                                                 mp.setDataSource(ctx, firstUri)
                                                 mp.setSurface(surface)
                                                 mp.setOnPreparedListener { preparedMp ->
+                                                    applyProportionalTextureTransform(this@apply, width, height, latestLayout)
                                                     onBindVideoPlayer(preparedMp, true)
                                                 }
                                                 mp.setOnErrorListener { _, _, _ ->
@@ -896,7 +1095,9 @@ private fun TimelinePreviewViewport(
                                             surfaceTexture: android.graphics.SurfaceTexture,
                                             width: Int,
                                             height: Int,
-                                        ) = Unit
+                                        ) {
+                                            applyProportionalTextureTransform(this@apply, width, height, latestLayout)
+                                        }
 
                                         override fun onSurfaceTextureDestroyed(
                                             surfaceTexture: android.graphics.SurfaceTexture,
@@ -916,6 +1117,11 @@ private fun TimelinePreviewViewport(
                                             surfaceTexture: android.graphics.SurfaceTexture,
                                         ) = Unit
                                     }
+                                }
+                            },
+                            update = { tv ->
+                                if (tv.width > 0 && tv.height > 0) {
+                                    applyProportionalTextureTransform(tv, tv.width, tv.height, canvasLayout)
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -949,7 +1155,7 @@ private fun TimelinePreviewViewport(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${String.format(Locale.US, "%.2fx", selectedClip?.speed ?: 1f)} • ${state.canvasRatio.label} • Crop: ${crop.presetLabel}",
+                            text = "${exportSize.width}×${exportSize.height} • ${state.canvasRatio.label} • ${state.scaleMode.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Slate400,
                         )
@@ -1034,6 +1240,59 @@ private fun TimelinePreviewViewport(
                 fontFamily = fontFamily,
                 modifier = Modifier.align(BiasAlignment(0f, yBias)),
             )
+        }
+
+        // Live Original Audio Ducking / Background Boost envelope HUD badge
+        val envSpeechWindows = remember(state.subtitleCues) {
+            BgmMixerEngine.mergeAndPadWindows(
+                windows = state.subtitleCues.map { it.startMs..it.endMs },
+                padMs = 60L,
+            )
+        }
+        val liveOrigGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+            positionMs = state.playheadMs,
+            mergedSpeechWindowsMs = envSpeechWindows,
+            config = state.originalAudioEnvelope,
+        )
+        val env = state.originalAudioEnvelope
+        val isDucked = env.duckOriginalAudio && activeCue != null
+        val isBoosted = !isDucked && env.backgroundBoostEnabled &&
+            (env.duckOriginalAudio || kotlin.math.abs(env.backgroundBoostGain - 1f) > 0.01f)
+        if (isDucked || isBoosted) {
+            val badgeColor = if (isDucked) Gold400 else EmeraldSuccessDark
+            val badgeTextColor = if (isDucked) Gold300 else EmeraldSuccessDark
+            val gainPct = (liveOrigGain.coerceIn(0f, 1f) * 100f).roundToInt()
+            Surface(
+                color = Obsidian950.copy(alpha = 0.84f),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .testTag("timeline_live_envelope_badge"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isDucked) {
+                            Icons.AutoMirrored.Rounded.VolumeDown
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        },
+                        contentDescription = null,
+                        tint = badgeColor,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isDucked) "Duck $gainPct%" else "BG Boost $gainPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeTextColor,
+                    )
+                }
+            }
         }
     }
 }
@@ -1235,7 +1494,7 @@ private fun TimelineToolSelectorBar(
             modifier = chipWidthModifier.testTag("timeline_tab_watermark"),
         )
         ToolPanelTabChip(
-            label = stringResource(R.string.timeline_tab_bgm),
+            label = stringResource(R.string.timeline_tab_audio_bgm),
             icon = Icons.Rounded.LibraryMusic,
             selected = activePanel == TimelineToolPanel.BGM,
             onClick = { onSelectPanel(TimelineToolPanel.BGM) },
@@ -1693,22 +1952,56 @@ private fun SubtitleStylePanel(
 @Composable
 private fun CanvasAspectPanel(
     selectedRatio: CanvasAspectRatio,
+    scaleMode: VideoScaleMode,
+    backgroundStyle: CanvasBackgroundStyle,
     selectedBgArgb: Long,
+    sourceWidthPx: Int,
+    sourceHeightPx: Int,
     onSelectRatio: (CanvasAspectRatio) -> Unit,
+    onSelectScaleMode: (VideoScaleMode) -> Unit,
+    onSelectBackgroundStyle: (CanvasBackgroundStyle) -> Unit,
     onSelectBgColor: (Long) -> Unit,
 ) {
-    Text(
-        text = "Canvas Aspect Ratio",
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = Slate200,
+    val activeExportSize = CanvasLayoutMath.computeExportDimensions(
+        canvasRatio = selectedRatio,
+        sourceWidth = sourceWidthPx,
+        sourceHeight = sourceHeightPx,
     )
+
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = stringResource(R.string.canvas_ratio_title),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Slate200,
+        )
+        Surface(
+            color = PurpleTintDark,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+            modifier = Modifier.testTag("timeline_export_resolution_badge"),
+        ) {
+            Text(
+                text = "${activeExportSize.width}×${activeExportSize.height}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Gold300,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         CanvasAspectRatio.entries.forEach { ratio ->
             val selected = selectedRatio == ratio
+            val ratioSize = CanvasLayoutMath.computeExportDimensions(ratio, sourceWidthPx, sourceHeightPx)
             Surface(
                 color = if (selected) GoldTintDark else Obsidian950,
                 shape = RoundedCornerShape(12.dp),
@@ -1721,19 +2014,20 @@ private fun CanvasAspectPanel(
                     .testTag("timeline_canvas_${ratio.name}"),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = ratio.label,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) Gold300 else PureWhite,
+                        maxLines = 1,
                     )
                     Text(
-                        text = ratio.description.substringBefore(" /"),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        text = "${ratioSize.width}×${ratioSize.height}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         color = if (selected) Gold400 else Slate400,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1744,27 +2038,131 @@ private fun CanvasAspectPanel(
     }
 
     Text(
-        text = "Canvas Background",
+        text = stringResource(R.string.canvas_scale_mode_title),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = Slate200,
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val canvasBgs = listOf(
-            "obsidian" to 0xFF090711L,
-            "black" to 0xFF000000L,
-            "plum" to 0xFF23133AL,
-            "indigo" to 0xFF1E1B4BL,
-            "slate" to 0xFF1E293BL,
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        VideoScaleMode.entries.forEach { mode ->
+            val selected = scaleMode == mode
+            Surface(
+                color = if (selected) GoldTintDark else Obsidian950,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable { onSelectScaleMode(mode) }
+                    .testTag("timeline_scale_mode_${mode.name}"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (mode == VideoScaleMode.FIT) Icons.Rounded.FitScreen else Icons.Rounded.Crop,
+                            contentDescription = null,
+                            tint = if (selected) Gold300 else Slate400,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (mode == VideoScaleMode.FIT) {
+                                stringResource(R.string.canvas_scale_fit_title)
+                            } else {
+                                stringResource(R.string.canvas_scale_crop_title)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Gold300 else PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (mode == VideoScaleMode.FIT) {
+                            stringResource(R.string.canvas_scale_fit_desc)
+                        } else {
+                            stringResource(R.string.canvas_scale_crop_desc)
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = if (selected) Gold400 else Slate400,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+
+    if (scaleMode == VideoScaleMode.FIT) {
+        Text(
+            text = stringResource(R.string.canvas_bg_style_title),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Slate200,
         )
-        canvasBgs.forEach { (key, argb) ->
-            ColorSwatchDot(
-                color = Color(argb),
-                selected = selectedBgArgb == argb,
-                contentDesc = "Canvas background $key",
-                onClick = { onSelectBgColor(argb) },
-                modifier = Modifier.testTag("timeline_canvas_bg_$key"),
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CanvasBackgroundStyle.entries.forEach { bgStyle ->
+                val selected = backgroundStyle == bgStyle
+                Surface(
+                    color = if (selected) PurpleTintDark else Obsidian950,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { onSelectBackgroundStyle(bgStyle) }
+                        .testTag("timeline_bg_style_${bgStyle.name}"),
+                ) {
+                    Text(
+                        text = when (bgStyle) {
+                            CanvasBackgroundStyle.BLUR_BACKGROUND -> stringResource(R.string.canvas_bg_blur)
+                            CanvasBackgroundStyle.BLACK_BARS -> stringResource(R.string.canvas_bg_black)
+                            CanvasBackgroundStyle.CUSTOM_COLOR -> stringResource(R.string.canvas_bg_color)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) Gold300 else Slate200,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
+        if (backgroundStyle == CanvasBackgroundStyle.CUSTOM_COLOR) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val canvasBgs = listOf(
+                    "obsidian" to 0xFF090711L,
+                    "black" to 0xFF000000L,
+                    "plum" to 0xFF23133AL,
+                    "indigo" to 0xFF1E1B4BL,
+                    "slate" to 0xFF1E293BL,
+                )
+                canvasBgs.forEach { (key, argb) ->
+                    ColorSwatchDot(
+                        color = Color(argb),
+                        selected = selectedBgArgb == argb,
+                        contentDesc = "Canvas background $key",
+                        onClick = { onSelectBgColor(argb) },
+                        modifier = Modifier.testTag("timeline_canvas_bg_$key"),
+                    )
+                }
+            }
         }
     }
 }
@@ -1773,6 +2171,8 @@ private fun CanvasAspectPanel(
 @Composable
 private fun CropToolsPanel(
     cropSpec: com.example.model.CropSpec,
+    scaleMode: VideoScaleMode,
+    onSelectScaleMode: (VideoScaleMode) -> Unit,
     onApplyPreset: (String, Float?) -> Unit,
     onAdjustBounds: (Float, Float, Float) -> Unit,
     onResetCrop: () -> Unit,
@@ -1804,6 +2204,39 @@ private fun CropToolsPanel(
                 style = MaterialTheme.typography.labelSmall,
                 color = Gold300,
             )
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        VideoScaleMode.entries.forEach { mode ->
+            val selected = scaleMode == mode
+            Surface(
+                color = if (selected) GoldTintDark else Obsidian950,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable { onSelectScaleMode(mode) }
+                    .testTag("timeline_crop_scale_${mode.name}"),
+            ) {
+                Text(
+                    text = if (mode == VideoScaleMode.FIT) {
+                        stringResource(R.string.canvas_scale_fit_title)
+                    } else {
+                        stringResource(R.string.canvas_scale_crop_title)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Gold300 else Slate200,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                )
+            }
         }
     }
 
@@ -1961,3 +2394,86 @@ private fun ColorSwatchDot(
         }
     }
 }
+
+private fun applyProportionalTextureTransform(
+    textureView: TextureView,
+    viewWidth: Int,
+    viewHeight: Int,
+    layout: NormalizedCanvasLayout,
+) {
+    if (viewWidth <= 0 || viewHeight <= 0) return
+    val spanX = (layout.fgSrcRight - layout.fgSrcLeft).coerceIn(0.05f, 1f)
+    val spanY = (layout.fgSrcBottom - layout.fgSrcTop).coerceIn(0.05f, 1f)
+    val scaleX = 1f / spanX
+    val scaleY = 1f / spanY
+    val transX = -layout.fgSrcLeft * viewWidth * scaleX
+    val transY = -layout.fgSrcTop * viewHeight * scaleY
+
+    val matrix = Matrix().apply {
+        setScale(scaleX, scaleY)
+        postTranslate(transX, transY)
+    }
+    textureView.setTransform(matrix)
+}
+
+private fun createFastBlurredBitmap(source: Bitmap, radius: Int = 8): Bitmap {
+    val maxDim = 72
+    val srcW = source.width.coerceAtLeast(1)
+    val srcH = source.height.coerceAtLeast(1)
+    val scale = maxDim.toFloat() / max(srcW, srcH).toFloat()
+    val w = (srcW * scale).roundToInt().coerceAtLeast(8)
+    val h = (srcH * scale).roundToInt().coerceAtLeast(8)
+    val small = Bitmap.createScaledBitmap(source, w, h, true)
+    val copy = small.copy(Bitmap.Config.ARGB_8888, true)
+    if (small != source && small != copy) small.recycle()
+
+    val r = radius.coerceIn(2, 12)
+    val pixels = IntArray(w * h)
+    val temp = IntArray(w * h)
+    copy.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    // 2-pass separable box blur (fast ~0.3ms for 72px texture, works on API 24+)
+    repeat(2) {
+        // Horizontal pass
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                var rr = 0
+                var gg = 0
+                var bb = 0
+                var count = 0
+                for (dx in -r..r) {
+                    val sx = min(w - 1, max(0, x + dx))
+                    val c = pixels[rowOff + sx]
+                    rr += (c shr 16) and 0xFF
+                    gg += (c shr 8) and 0xFF
+                    bb += c and 0xFF
+                    count++
+                }
+                temp[rowOff + x] = (0xFF shl 24) or ((rr / count) shl 16) or ((gg / count) shl 8) or (bb / count)
+            }
+        }
+        // Vertical pass
+        for (x in 0 until w) {
+            for (y in 0 until h) {
+                var rr = 0
+                var gg = 0
+                var bb = 0
+                var count = 0
+                for (dy in -r..r) {
+                    val sy = min(h - 1, max(0, y + dy))
+                    val c = temp[sy * w + x]
+                    rr += (c shr 16) and 0xFF
+                    gg += (c shr 8) and 0xFF
+                    bb += c and 0xFF
+                    count++
+                }
+                pixels[y * w + x] = (0xFF shl 24) or ((rr / count) shl 16) or ((gg / count) shl 8) or (bb / count)
+            }
+        }
+    }
+
+    copy.setPixels(pixels, 0, w, 0, 0, w, h)
+    return copy
+}
+

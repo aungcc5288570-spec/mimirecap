@@ -229,8 +229,9 @@ object PcmWavUtils {
 
     /**
      * Mixes the original video's mono PCM audio with the synced Burmese voice-over track.
-     * When `config.duckOriginalAudio` is enabled, smoothly attenuates original audio to
-     * `config.duckedOriginalGain` during active voice-over cue windows with a 120ms ramp.
+     * Applies smooth raised-cosine transitions over [AudioVideoSyncConfig.envelopeFadeMs] between
+     * [AudioVideoSyncConfig.duckedOriginalGain] during speech and [AudioVideoSyncConfig.backgroundBoostGain]
+     * during silent gaps and through the end of the video.
      */
     fun mixWithDucking(
         originalMonoPcm: ShortArray?,
@@ -240,16 +241,26 @@ object PcmWavUtils {
         config: AudioVideoSyncConfig,
     ): ShortArray {
         val outLen = max(originalMonoPcm?.size ?: 0, voiceOverMonoPcm.size).coerceAtLeast(1)
-        val rampSamples = (sampleRate * 0.12).roundToInt().coerceAtLeast(1)
-        val baseGain = config.originalAudioGain.coerceIn(0f, 1.5f)
-        val duckedGain = if (config.duckOriginalAudio) {
-            config.duckedOriginalGain.coerceIn(0f, 1.0f)
+        val env = config.toOriginalAudioEnvelopeConfig()
+        val rampSamples = ((env.fadeTransitionMs.coerceIn(60L, 1_500L) / 1000.0) * sampleRate)
+            .roundToInt()
+            .coerceAtLeast(1)
+
+        val nonSpeechGain = when {
+            !env.duckOriginalAudio && env.backgroundBoostEnabled -> env.backgroundBoostGain.coerceIn(0f, 1.5f)
+            !env.duckOriginalAudio && !env.backgroundBoostEnabled -> config.originalAudioGain.coerceIn(0f, 1.5f)
+            env.backgroundBoostEnabled -> env.backgroundBoostGain.coerceIn(0f, 1.5f)
+            else -> env.duckedOriginalGain.coerceIn(0f, 1.0f)
+        }
+        val speechGain = if (env.duckOriginalAudio) {
+            min(env.duckedOriginalGain.coerceIn(0f, 1.0f), nonSpeechGain)
         } else {
-            baseGain
+            nonSpeechGain
         }
         val voiceGain = config.voiceOverGain.coerceIn(0f, 1.5f)
 
-        val windowSamples = activeWindowsMs.map { range ->
+        val mergedWindows = BgmMixerEngine.mergeAndPadWindows(activeWindowsMs, padMs = 0L)
+        val windowSamples = mergedWindows.map { range ->
             val s = ((range.first / 1000.0) * sampleRate).roundToInt().coerceIn(0, outLen)
             val e = ((range.last / 1000.0) * sampleRate).roundToInt().coerceIn(s, outLen)
             s..e
@@ -267,40 +278,20 @@ object PcmWavUtils {
                 0f
             }
 
-            val origGain = if (!config.duckOriginalAudio || windowSamples.isEmpty()) {
-                baseGain
+            val origGain = if (!env.duckOriginalAudio || windowSamples.isEmpty() || nonSpeechGain == speechGain) {
+                nonSpeechGain
             } else {
-                computeDuckEnvelopeGain(idx, windowSamples, rampSamples, baseGain, duckedGain)
+                BgmMixerEngine.computeSmoothDuckGain(
+                    sampleIndex = idx,
+                    windowSamples = windowSamples,
+                    rampSamples = rampSamples,
+                    baseGain = nonSpeechGain,
+                    duckedGain = speechGain,
+                )
             }
 
             val mixed = (origSample * origGain) + (voiceSample * voiceGain)
             mixed.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-    }
-
-    private fun computeDuckEnvelopeGain(
-        sampleIndex: Int,
-        windowSamples: List<IntRange>,
-        rampSamples: Int,
-        baseGain: Float,
-        duckedGain: Float,
-    ): Float {
-        var minFactor = 1.0f // 1.0 -> baseGain, 0.0 -> duckedGain
-        for (range in windowSamples) {
-            if (sampleIndex in range) {
-                return duckedGain
-            }
-            val distBefore = range.first - sampleIndex
-            if (distBefore in 1..rampSamples) {
-                val factor = distBefore.toFloat() / rampSamples.toFloat()
-                if (factor < minFactor) minFactor = factor
-            }
-            val distAfter = sampleIndex - range.last
-            if (distAfter in 1..rampSamples) {
-                val factor = distAfter.toFloat() / rampSamples.toFloat()
-                if (factor < minFactor) minFactor = factor
-            }
-        }
-        return duckedGain + (baseGain - duckedGain) * minFactor
     }
 }

@@ -157,6 +157,7 @@ fun UploadSection(
     ttsSpeechRate: Float = 1.0f,
     onSelectVoiceProfile: (BurmeseVoiceProfile) -> Unit = {},
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
+    onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
@@ -277,6 +278,7 @@ fun UploadSection(
                 onPreviewSample = onPreviewVoiceSample,
                 onStopPreview = onStopVoicePreview,
                 onOpenVoiceSettings = onOpenVoiceSettings,
+                onSelectEdgeVoice = onSelectEdgeVoice,
             )
 
             AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {

@@ -23,10 +23,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.Presentation
-import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -88,24 +85,14 @@ class TimelineVideoExporter(
             }
         }
 
-        val crop = state.cropSpec
-        val videoEffectsPerClip = buildList<Effect> {
-            val hasCrop = crop.left > 0.005f || crop.top > 0.005f || crop.right < 0.995f || crop.bottom < 0.995f
-            if (hasCrop) {
-                val ndcLeft = (crop.left * 2f - 1f).coerceIn(-1f, 0.8f)
-                val ndcRight = (crop.right * 2f - 1f).coerceIn(ndcLeft + 0.1f, 1f)
-                val ndcBottom = (1f - crop.bottom * 2f).coerceIn(-1f, 0.8f)
-                val ndcTop = (1f - crop.top * 2f).coerceIn(ndcBottom + 0.1f, 1f)
-                add(Crop(ndcLeft, ndcRight, ndcBottom, ndcTop))
-            }
-            if (abs(crop.zoomScale - 1.0f) > 0.01f) {
-                add(
-                    ScaleAndRotateTransformation.Builder()
-                        .setScale(crop.zoomScale, crop.zoomScale)
-                        .build()
-                )
-            }
-        }
+        val canvasFrameEffect = CanvasFrameGlEffect(
+            canvasRatio = state.canvasRatio,
+            scaleMode = state.scaleMode,
+            backgroundStyle = state.backgroundStyle,
+            cropSpec = state.cropSpec,
+            sourceWidthHint = state.sourceWidthPx,
+            sourceHeightHint = state.sourceHeightPx,
+        )
 
         val shield = state.copyrightShield
         val exportClips = if (shield.enabled) {
@@ -140,7 +127,7 @@ class TimelineVideoExporter(
                 .build()
 
             val audioProcessors = mutableListOf<AudioProcessor>()
-            val clipVideoEffects = videoEffectsPerClip.toMutableList()
+            val clipVideoEffects = mutableListOf<Effect>(canvasFrameEffect)
 
             if (abs(clip.speed - 1.0f) > 0.01f) {
                 val speed = clip.speed.coerceIn(0.5f, 2.0f)
@@ -159,12 +146,7 @@ class TimelineVideoExporter(
                 .build()
         }
 
-        val compositionVideoEffects = mutableListOf<Effect>(
-            Presentation.createForAspectRatio(
-                state.canvasRatio.ratio,
-                Presentation.LAYOUT_SCALE_TO_FIT,
-            )
-        )
+        val compositionVideoEffects = mutableListOf<Effect>()
 
         if (shield.enabled) {
             compositionVideoEffects.add(CopyrightShieldGlEffect(shield))
@@ -223,7 +205,8 @@ class TimelineVideoExporter(
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
 
-        if (!state.bgmConfig.enabled) {
+        val needsAudioEnvelopePass = state.bgmConfig.enabled || state.originalAudioEnvelope.needsAudioProcessing()
+        if (!needsAudioEnvelopePass) {
             runTransformer(composition, outputFile, onProgress)
             outputFile
         } else {
@@ -237,10 +220,11 @@ class TimelineVideoExporter(
                 val didMix = AndroidAudioCodecHelper.mixBgmIntoRenderedMp4(
                     context = context,
                     renderedVideoFile = renderedTemp,
-                    subtitleCues = effectiveCues,
+                    subtitleCues = state.subtitleCues,
                     timelineDurationMs = effectiveTotalDurationMs,
                     bgmConfig = state.bgmConfig,
                     outputFile = outputFile,
+                    originalAudioEnvelope = state.originalAudioEnvelope,
                 )
                 if (!didMix) {
                     renderedTemp.copyTo(outputFile, overwrite = true)
