@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -101,6 +102,12 @@ fun MiniRecapScreen(
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.toastEvents.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -247,6 +254,8 @@ fun MiniRecapScreen(
         }
 
         FullScreenOverlaysHost(viewModel = viewModel)
+
+        AppUpdateOverlayHost(viewModel = viewModel)
     }
 }
 

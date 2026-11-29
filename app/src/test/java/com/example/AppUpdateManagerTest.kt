@@ -1,12 +1,19 @@
 package com.example
 
 import com.example.data.AppUpdateManager
+import com.example.model.AppUpdateCheckResult
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class AppUpdateManagerTest {
 
@@ -85,13 +92,15 @@ class AppUpdateManagerTest {
     }
 
     @Test
-    fun isRemoteVersionNewer_comparesSemVerAccurately() {
+    fun isRemoteVersionNewer_comparesSemVerAndVersionCodeAccurately() {
         assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.2", "1.0"))
         assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.2", "1.0.0"))
         assertTrue(AppUpdateManager.isRemoteVersionNewer("1.1.0", "1.0.9"))
         assertTrue(AppUpdateManager.isRemoteVersionNewer("v2.0.0", "v1.9.9"))
         assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.2", "1.0.2-beta.1"))
+        assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.0+5", "1.0", currentVersionCode = 1))
 
+        assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0.0+3", "1.0", currentVersionCode = 5))
         assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0.0", "1.0"))
         assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0", "1.0.0"))
         assertFalse(AppUpdateManager.isRemoteVersionNewer("v0.9.9", "1.0"))
@@ -103,5 +112,88 @@ class AppUpdateManagerTest {
         assertEquals("v1.0.2", AppUpdateManager.normalizeDisplayVersion("1.0.2"))
         assertEquals("v1.0.2", AppUpdateManager.normalizeDisplayVersion("v1.0.2"))
         assertEquals("v1.0.2", AppUpdateManager.normalizeDisplayVersion("V1.0.2"))
+    }
+
+    @Test
+    fun checkLatestReleaseDetailedBlocking_distinguishesUpdateUpToDateMissingApkAndErrors() {
+        fun managerWithHttpResponse(code: Int, body: String): AppUpdateManager {
+            val client = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("Mock HTTP $code")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                .build()
+            return AppUpdateManager(httpClient = client)
+        }
+
+        val newerJson = """
+            {
+              "tag_name": "v1.0.12",
+              "draft": false,
+              "html_url": "https://github.com/aungcc5/mimirecap/releases/tag/v1.0.12",
+              "body": "Latest CI build",
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "size": 12345678,
+                  "browser_download_url": "https://github.com/aungcc5/mimirecap/releases/download/v1.0.12/app-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val updateResult = managerWithHttpResponse(200, newerJson)
+            .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+        assertTrue(updateResult is AppUpdateCheckResult.UpdateAvailable)
+        assertEquals("v1.0.12", (updateResult as AppUpdateCheckResult.UpdateAvailable).release.tagName)
+
+        val sameVersionJson = """
+            {
+              "tag_name": "v1.0.0",
+              "draft": false,
+              "assets": [
+                {
+                  "name": "app-debug.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://example.com/app-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val upToDateResult = managerWithHttpResponse(200, sameVersionJson)
+            .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+        assertTrue(upToDateResult is AppUpdateCheckResult.UpToDate)
+
+        val noApkNewerJson = """
+            {
+              "tag_name": "v1.0.15",
+              "draft": false,
+              "html_url": "https://github.com/aungcc5/mimirecap/releases/tag/v1.0.15",
+              "assets": []
+            }
+        """.trimIndent()
+        val missingApkResult = managerWithHttpResponse(200, noApkNewerJson)
+            .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+        assertTrue(missingApkResult is AppUpdateCheckResult.MissingApkAsset)
+
+        val error404 = managerWithHttpResponse(404, """{"message":"Not Found"}""")
+            .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+        assertTrue(error404 is AppUpdateCheckResult.Error)
+        assertEquals(404, (error404 as AppUpdateCheckResult.Error).httpCode)
+        assertTrue(error404.message.contains("Not Found"))
+
+        val ioExceptionManager = AppUpdateManager(
+            httpClient = OkHttpClient.Builder()
+                .addInterceptor { throw IOException("Network unreachable") }
+                .build(),
+        )
+        val networkErr = ioExceptionManager.checkLatestReleaseDetailedBlocking("1.0", 1)
+        assertTrue(networkErr is AppUpdateCheckResult.Error)
+        assertNull((networkErr as AppUpdateCheckResult.Error).httpCode)
+        assertTrue(networkErr.message.contains("Network unreachable"))
     }
 }

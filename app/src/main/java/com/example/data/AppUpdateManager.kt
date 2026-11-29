@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
+import com.example.model.AppUpdateCheckResult
 import com.example.model.AppUpdateReleaseInfo
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,27 +37,120 @@ class AppUpdateManager(
 
     fun checkLatestReleaseBlocking(
         currentVersionName: String,
+        currentVersionCode: Int = 1,
         endpointUrl: String = GITHUB_LATEST_RELEASE_URL,
     ): AppUpdateReleaseInfo? {
+        return when (
+            val result = checkLatestReleaseDetailedBlocking(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                endpointUrl = endpointUrl,
+            )
+        ) {
+            is AppUpdateCheckResult.UpdateAvailable -> result.release
+            else -> null
+        }
+    }
+
+    fun checkLatestReleaseDetailedBlocking(
+        currentVersionName: String,
+        currentVersionCode: Int = 1,
+        endpointUrl: String = GITHUB_LATEST_RELEASE_URL,
+    ): AppUpdateCheckResult {
+        safeLogD("Checking latest release: url=$endpointUrl, local=$currentVersionName (code=$currentVersionCode)")
         val request = Request.Builder()
             .url(endpointUrl)
             .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Cache-Control", "no-cache")
             .header("User-Agent", "MiniRecapStudio-Updater")
             .get()
             .build()
 
-        val responseBody = runCatching {
+        return try {
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                response.body?.string().orEmpty()
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val apiMsg = extractGitHubErrorMessage(rawBody)
+                        ?: response.message.takeIf { it.isNotBlank() }
+                        ?: "HTTP ${response.code}"
+                    safeLogW("GitHub latest release HTTP ${response.code}: $apiMsg")
+                    return AppUpdateCheckResult.Error(
+                        httpCode = response.code,
+                        message = "HTTP ${response.code}: $apiMsg",
+                    )
+                }
+
+                if (rawBody.isBlank()) {
+                    safeLogW("GitHub latest release returned empty response body")
+                    return AppUpdateCheckResult.Error(
+                        httpCode = response.code,
+                        message = "Empty response from GitHub Releases API",
+                    )
+                }
+
+                val parsed = parseGitHubReleasePayload(rawBody)
+                if (parsed == null) {
+                    safeLogW("Failed to parse GitHub release JSON")
+                    return AppUpdateCheckResult.Error(
+                        httpCode = response.code,
+                        message = "Invalid release metadata from GitHub",
+                    )
+                }
+
+                if (parsed.isDraft) {
+                    safeLogD("Latest release ${parsed.tagName} is marked draft; treating as up to date")
+                    return AppUpdateCheckResult.UpToDate(
+                        latestTagName = parsed.tagName.ifBlank { currentVersionName },
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode,
+                    )
+                }
+
+                if (parsed.tagName.isBlank()) {
+                    safeLogW("GitHub release payload missing tag_name")
+                    return AppUpdateCheckResult.Error(
+                        httpCode = response.code,
+                        message = "GitHub release tag_name is missing",
+                    )
+                }
+
+                val newer = isRemoteVersionNewer(
+                    remoteVersion = parsed.tagName,
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                )
+                safeLogD(
+                    "Release comparison: remote=${parsed.tagName} vs local=$currentVersionName (code=$currentVersionCode) -> newer=$newer, hasApk=${parsed.release != null}"
+                )
+
+                if (!newer) {
+                    return AppUpdateCheckResult.UpToDate(
+                        latestTagName = parsed.tagName,
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode,
+                    )
+                }
+
+                val release = parsed.release
+                if (release == null) {
+                    safeLogW("Newer release ${parsed.tagName} found but no .apk asset attached")
+                    return AppUpdateCheckResult.MissingApkAsset(
+                        releaseTag = parsed.tagName,
+                        releaseUrl = parsed.htmlUrl,
+                    )
+                }
+
+                safeLogD("Update available: ${release.displayVersion} (${release.apkFileName})")
+                AppUpdateCheckResult.UpdateAvailable(release)
             }
-        }.getOrNull().orEmpty()
-
-        if (responseBody.isBlank()) return null
-
-        val release = parseGitHubReleaseJson(responseBody) ?: return null
-        if (!isRemoteVersionNewer(release.tagName, currentVersionName)) return null
-        return release
+        } catch (e: Exception) {
+            safeLogE("GitHub release check failed", e)
+            AppUpdateCheckResult.Error(
+                httpCode = null,
+                message = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName,
+            )
+        }
     }
 
     fun downloadApkBlocking(
@@ -131,8 +226,105 @@ class AppUpdateManager(
     }
 
     companion object {
+        private const val TAG = "AppUpdateManager"
+
         const val GITHUB_LATEST_RELEASE_URL =
             "https://api.github.com/repos/aungcc5/mimirecap/releases/latest"
+
+        private val SEMVER_REGEX = Regex("""(\d+(?:\.\d+)*)(-[0-9A-Za-z.-]+)?(?:\+(\d+))?""")
+
+        private fun safeLogD(msg: String) {
+            try {
+                Log.d(TAG, msg)
+            } catch (_: Throwable) {
+                // Ignored in pure JVM unit tests without Android runtime
+            }
+        }
+
+        private fun safeLogW(msg: String) {
+            try {
+                Log.w(TAG, msg)
+            } catch (_: Throwable) {
+                // Ignored in pure JVM unit tests
+            }
+        }
+
+        private fun safeLogE(msg: String, tr: Throwable? = null) {
+            try {
+                if (tr != null) Log.e(TAG, msg, tr) else Log.e(TAG, msg)
+            } catch (_: Throwable) {
+                // Ignored in pure JVM unit tests
+            }
+        }
+
+        private fun extractGitHubErrorMessage(rawBody: String): String? {
+            if (rawBody.isBlank()) return null
+            val root = runCatching { MiniJsonReader(rawBody).parseValue() as? Map<*, *> }.getOrNull()
+                ?: return null
+            return (root["message"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+        internal data class ParsedGitHubReleasePayload(
+            val isDraft: Boolean,
+            val tagName: String,
+            val htmlUrl: String,
+            val release: AppUpdateReleaseInfo?,
+        )
+
+        internal fun parseGitHubReleasePayload(jsonText: String): ParsedGitHubReleasePayload? {
+            val root = runCatching { MiniJsonReader(jsonText).parseValue() as? Map<*, *> }.getOrNull()
+                ?: return null
+
+            val isDraft = root["draft"] == true
+            val rawTag = (root["tag_name"] as? String).orEmpty().trim()
+            val htmlUrl = (root["html_url"] as? String).orEmpty().trim()
+            if (isDraft || rawTag.isEmpty()) {
+                return ParsedGitHubReleasePayload(
+                    isDraft = isDraft,
+                    tagName = rawTag,
+                    htmlUrl = htmlUrl,
+                    release = null,
+                )
+            }
+
+            val assets = (root["assets"] as? List<*>)
+                ?.mapNotNull { it as? Map<*, *> }
+                .orEmpty()
+
+            val apkAsset = assets.firstOrNull { asset ->
+                val name = (asset["name"] as? String).orEmpty()
+                val url = (asset["browser_download_url"] as? String).orEmpty()
+                val contentType = (asset["content_type"] as? String).orEmpty()
+                name.endsWith(".apk", ignoreCase = true) ||
+                    url.substringBefore('?').endsWith(".apk", ignoreCase = true) ||
+                    contentType.equals("application/vnd.android.package-archive", ignoreCase = true)
+            }
+
+            val downloadUrl = (apkAsset?.get("browser_download_url") as? String).orEmpty().trim()
+            val releaseInfo = if (apkAsset != null && downloadUrl.isNotEmpty()) {
+                val assetName = (apkAsset["name"] as? String).orEmpty().trim()
+                    .ifEmpty { "mini-recap-update.apk" }
+                val assetSize = (apkAsset["size"] as? Number)?.toLong() ?: 0L
+                val releaseNotes = (root["body"] as? String).orEmpty().trim()
+                AppUpdateReleaseInfo(
+                    tagName = rawTag,
+                    displayVersion = normalizeDisplayVersion(rawTag),
+                    releaseNotes = releaseNotes,
+                    apkDownloadUrl = downloadUrl,
+                    apkFileName = assetName,
+                    apkSizeBytes = assetSize,
+                )
+            } else {
+                null
+            }
+
+            return ParsedGitHubReleasePayload(
+                isDraft = false,
+                tagName = rawTag,
+                htmlUrl = htmlUrl,
+                release = releaseInfo,
+            )
+        }
 
         fun launchApkInstaller(
             context: Context,
@@ -175,41 +367,7 @@ class AppUpdateManager(
         }
 
         fun parseGitHubReleaseJson(jsonText: String): AppUpdateReleaseInfo? {
-            val root = runCatching { MiniJsonReader(jsonText).parseValue() as? Map<*, *> }.getOrNull()
-                ?: return null
-
-            if (root["draft"] == true) return null
-
-            val rawTag = (root["tag_name"] as? String).orEmpty().trim()
-            if (rawTag.isEmpty()) return null
-
-            val assets = (root["assets"] as? List<*>)
-                ?.mapNotNull { it as? Map<*, *> }
-                .orEmpty()
-
-            val apkAsset = assets.firstOrNull { asset ->
-                val name = (asset["name"] as? String).orEmpty()
-                val url = (asset["browser_download_url"] as? String).orEmpty()
-                name.endsWith(".apk", ignoreCase = true) ||
-                    url.substringBefore('?').endsWith(".apk", ignoreCase = true)
-            } ?: return null
-
-            val downloadUrl = (apkAsset["browser_download_url"] as? String).orEmpty().trim()
-            if (downloadUrl.isEmpty()) return null
-
-            val assetName = (apkAsset["name"] as? String).orEmpty().trim()
-                .ifEmpty { "mini-recap-update.apk" }
-            val assetSize = (apkAsset["size"] as? Number)?.toLong() ?: 0L
-            val releaseNotes = (root["body"] as? String).orEmpty().trim()
-
-            return AppUpdateReleaseInfo(
-                tagName = rawTag,
-                displayVersion = normalizeDisplayVersion(rawTag),
-                releaseNotes = releaseNotes,
-                apkDownloadUrl = downloadUrl,
-                apkFileName = assetName,
-                apkSizeBytes = assetSize,
-            )
+            return parseGitHubReleasePayload(jsonText)?.release
         }
 
         fun normalizeDisplayVersion(rawTag: String): String {
@@ -223,8 +381,20 @@ class AppUpdateManager(
         }
 
         fun isRemoteVersionNewer(remoteVersion: String, currentVersion: String): Boolean {
+            return isRemoteVersionNewer(
+                remoteVersion = remoteVersion,
+                currentVersionName = currentVersion,
+                currentVersionCode = 1,
+            )
+        }
+
+        fun isRemoteVersionNewer(
+            remoteVersion: String,
+            currentVersionName: String,
+            currentVersionCode: Int,
+        ): Boolean {
             val remote = parseSemVer(remoteVersion) ?: return false
-            val current = parseSemVer(currentVersion) ?: return false
+            val current = parseSemVer(currentVersionName) ?: return false
 
             val maxLen = maxOf(remote.numbers.size, current.numbers.size, 3)
             for (i in 0 until maxLen) {
@@ -234,24 +404,31 @@ class AppUpdateManager(
             }
             // Equal numeric core: stable (no prerelease) > prerelease
             if (!remote.isPrerelease && current.isPrerelease) return true
+            if (remote.isPrerelease && !current.isPrerelease) return false
+
+            val remoteBuild = remote.buildCode
+            if (remoteBuild != null && remoteBuild > currentVersionCode) return true
             return false
         }
 
         private data class ParsedSemVer(
             val numbers: List<Int>,
             val isPrerelease: Boolean,
+            val buildCode: Int?,
         )
 
         private fun parseSemVer(raw: String): ParsedSemVer? {
-            val trimmed = raw.trim().removePrefix("v").removePrefix("V")
-            if (trimmed.isEmpty()) return null
-            val corePart = trimmed.substringBefore('-').substringBefore('+')
-            val isPre = trimmed.contains('-')
-            val parts = corePart.split('.').mapNotNull { seg ->
-                seg.takeWhile { it.isDigit() }.toIntOrNull()
-            }
+            val match = SEMVER_REGEX.find(raw.trim()) ?: return null
+            val corePart = match.groupValues[1]
+            val prePart = match.groupValues[2]
+            val buildPart = match.groupValues[3]
+            val parts = corePart.split('.').mapNotNull { it.toIntOrNull() }
             if (parts.isEmpty()) return null
-            return ParsedSemVer(numbers = parts, isPrerelease = isPre)
+            return ParsedSemVer(
+                numbers = parts,
+                isPrerelease = prePart.isNotEmpty(),
+                buildCode = buildPart.toIntOrNull(),
+            )
         }
     }
 }

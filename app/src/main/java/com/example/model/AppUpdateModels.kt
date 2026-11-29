@@ -14,6 +14,10 @@ sealed interface AppUpdateUiState {
 
     data object Checking : AppUpdateUiState
 
+    data class UpToDate(
+        val latestTagName: String,
+    ) : AppUpdateUiState
+
     data class Available(
         val release: AppUpdateReleaseInfo,
     ) : AppUpdateUiState
@@ -35,7 +39,34 @@ sealed interface AppUpdateUiState {
         val message: String,
     ) : AppUpdateUiState
 
+    data class CheckFailed(
+        val message: String,
+        val httpCode: Int? = null,
+    ) : AppUpdateUiState
+
     data class Dismissed(
         val release: AppUpdateReleaseInfo,
     ) : AppUpdateUiState
+}
+
+sealed interface AppUpdateCheckResult {
+    data class UpdateAvailable(
+        val release: AppUpdateReleaseInfo,
+    ) : AppUpdateCheckResult
+
+    data class UpToDate(
+        val latestTagName: String,
+        val currentVersionName: String,
+        val currentVersionCode: Int,
+    ) : AppUpdateCheckResult
+
+    data class MissingApkAsset(
+        val releaseTag: String,
+        val releaseUrl: String,
+    ) : AppUpdateCheckResult
+
+    data class Error(
+        val httpCode: Int? = null,
+        val message: String,
+    ) : AppUpdateCheckResult
 }

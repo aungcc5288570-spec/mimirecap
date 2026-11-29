@@ -33,11 +33,13 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +84,7 @@ import com.example.data.GroqLlmModel
 import com.example.data.GroqWhisperModel
 import com.example.data.WatchlistNoteEntity
 import com.example.model.AppLanguage
+import com.example.model.AppUpdateUiState
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.DashboardTab
@@ -92,6 +95,7 @@ import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.ProjectDraft
 import com.example.model.VoiceCloneUiState
+import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
@@ -694,6 +698,7 @@ fun AccountTab(
     onUpdateGeminiActingStyle: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
+    appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -721,6 +726,130 @@ fun AccountTab(
             style = MaterialTheme.typography.bodySmall,
             color = Slate400,
         )
+
+        // App Version & In-App Auto Update Check (Prominent at top of Settings/Account)
+        val hasPendingUpdate = appUpdateState is AppUpdateUiState.Available ||
+            appUpdateState is AppUpdateUiState.Dismissed ||
+            appUpdateState is AppUpdateUiState.ReadyToInstall
+        val updateStatusText = when (appUpdateState) {
+            is AppUpdateUiState.Checking -> stringResource(R.string.update_checking_msg)
+            is AppUpdateUiState.Available -> stringResource(
+                R.string.update_available_status,
+                appUpdateState.release.displayVersion,
+            )
+            is AppUpdateUiState.Dismissed -> stringResource(
+                R.string.update_available_status,
+                appUpdateState.release.displayVersion,
+            )
+            is AppUpdateUiState.Downloading -> stringResource(
+                R.string.update_downloading_pct,
+                appUpdateState.progressPercent,
+            )
+            is AppUpdateUiState.ReadyToInstall -> stringResource(R.string.update_ready_install_hint)
+            is AppUpdateUiState.UpToDate -> stringResource(
+                R.string.update_up_to_date_msg,
+                appUpdateState.latestTagName,
+            )
+            is AppUpdateUiState.CheckFailed -> stringResource(
+                R.string.update_check_error_toast,
+                appUpdateState.message,
+            )
+            is AppUpdateUiState.Error -> appUpdateState.message
+            AppUpdateUiState.Idle -> stringResource(R.string.update_direct_install_note)
+        }
+        val updateStatusColor = when (appUpdateState) {
+            is AppUpdateUiState.Available,
+            is AppUpdateUiState.Dismissed,
+            is AppUpdateUiState.ReadyToInstall,
+            -> Gold300
+            is AppUpdateUiState.UpToDate -> EmeraldSuccessDark
+            is AppUpdateUiState.CheckFailed,
+            is AppUpdateUiState.Error,
+            -> CrimsonErrorDark
+            else -> Slate400
+        }
+
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (hasPendingUpdate) PurpleCardElevated else PurpleCardSurface,
+            border = BorderStroke(
+                width = if (hasPendingUpdate) 1.2.dp else 1.dp,
+                color = if (hasPendingUpdate) Gold400.copy(alpha = 0.7f) else PurpleBorder,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("account_app_update_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.update_card_version_label,
+                                stringResource(R.string.app_name),
+                                BuildConfig.VERSION_NAME,
+                                BuildConfig.VERSION_CODE,
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                    }
+                    Text(
+                        text = updateStatusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = updateStatusColor,
+                        modifier = Modifier.testTag("account_app_update_status"),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                OutlinedButton(
+                    onClick = onCheckForUpdate,
+                    enabled = !isCheckingUpdate,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("check_app_update_button"),
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            color = Gold300,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.update_check_btn),
+                            tint = Gold300,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.update_check_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Gold300,
+                    )
+                }
+            }
+        }
 
         // Server preference card
         Surface(
@@ -961,65 +1090,6 @@ fun AccountTab(
                         text = stringResource(R.string.account_privacy_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate400,
-                    )
-                }
-            }
-        }
-
-        // App Version & In-App Auto Update Check
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = PurpleCardSurface,
-            border = BorderStroke(1.dp, PurpleBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("account_app_update_card"),
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                    )
-                    Text(
-                        text = if (isCheckingUpdate) {
-                            stringResource(R.string.update_checking_msg)
-                        } else {
-                            stringResource(R.string.update_direct_install_note)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                OutlinedButton(
-                    onClick = onCheckForUpdate,
-                    enabled = !isCheckingUpdate,
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("check_app_update_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.update_check_btn),
-                        tint = Gold300,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.update_check_btn),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Gold300,
                     )
                 }
             }

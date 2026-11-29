@@ -70,6 +70,7 @@ import com.example.data.WatchlistNoteEntity
 import com.example.data.WatchlistRepository
 import com.example.data.WatermarkStore
 import com.example.model.AppLanguage
+import com.example.model.AppUpdateCheckResult
 import com.example.model.AppUpdateReleaseInfo
 import com.example.model.AppUpdateUiState
 import com.example.model.AudioOutputUiState
@@ -134,6 +135,7 @@ import com.example.model.VoiceCloneUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,6 +145,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -473,6 +476,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _toastEvents = Channel<String>(Channel.BUFFERED)
+    val toastEvents = _toastEvents.receiveAsFlow()
 
     val watchlistNotes: StateFlow<List<WatchlistNoteEntity>> = watchlistRepository.allNotes
         .stateIn(
@@ -4522,30 +4528,71 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun checkForAppUpdate(manual: Boolean = true) {
         val currentState = _appUpdateState.value
         if (currentState is AppUpdateUiState.Downloading) return
-        if (!manual && currentState is AppUpdateUiState.Available) return
+        if (!manual && (currentState is AppUpdateUiState.Available || currentState is AppUpdateUiState.ReadyToInstall)) {
+            return
+        }
 
         updateCheckJob?.cancel()
         updateCheckJob = viewModelScope.launch(Dispatchers.IO) {
             if (manual) {
                 _appUpdateState.value = AppUpdateUiState.Checking
             }
-            val latestRelease = runCatching {
-                appUpdateManager.checkLatestReleaseBlocking(
-                    currentVersionName = BuildConfig.VERSION_NAME,
-                )
-            }.getOrNull()
+            val app = getApplication<Application>()
+            val result = appUpdateManager.checkLatestReleaseDetailedBlocking(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+            )
 
-            if (latestRelease != null) {
-                _appUpdateState.value = AppUpdateUiState.Available(latestRelease)
-            } else {
-                if (_appUpdateState.value is AppUpdateUiState.Checking) {
-                    _appUpdateState.value = AppUpdateUiState.Idle
-                }
-                if (manual) {
-                    val app = getApplication<Application>()
-                    _snackbarEvents.tryEmit(
-                        app.getString(R.string.update_up_to_date_msg, "v${BuildConfig.VERSION_NAME}")
+            when (result) {
+                is AppUpdateCheckResult.UpdateAvailable -> {
+                    Log.i(
+                        TAG,
+                        "App update available: remote=${result.release.tagName}, local=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     )
+                    _appUpdateState.value = AppUpdateUiState.Available(result.release)
+                }
+
+                is AppUpdateCheckResult.UpToDate -> {
+                    Log.d(
+                        TAG,
+                        "App is up to date: remote=${result.latestTagName}, local=${result.currentVersionName} (${result.currentVersionCode})",
+                    )
+                    _appUpdateState.value = AppUpdateUiState.UpToDate(result.latestTagName)
+                    if (manual) {
+                        val upToDateMsg = app.getString(
+                            R.string.update_up_to_date_msg,
+                            "v${BuildConfig.VERSION_NAME}",
+                        )
+                        _snackbarEvents.tryEmit(upToDateMsg)
+                        _toastEvents.trySend(upToDateMsg)
+                    }
+                }
+
+                is AppUpdateCheckResult.MissingApkAsset -> {
+                    Log.w(
+                        TAG,
+                        "Newer GitHub release ${result.releaseTag} has no .apk asset (${result.releaseUrl})",
+                    )
+                    val msg = app.getString(R.string.update_missing_apk_toast, result.releaseTag)
+                    _appUpdateState.value = AppUpdateUiState.CheckFailed(message = msg)
+                    _toastEvents.trySend(msg)
+                    _snackbarEvents.tryEmit(msg)
+                }
+
+                is AppUpdateCheckResult.Error -> {
+                    Log.e(
+                        TAG,
+                        "App update check failed (http=${result.httpCode}): ${result.message}",
+                    )
+                    val errorToast = app.getString(R.string.update_check_error_toast, result.message)
+                    _appUpdateState.value = AppUpdateUiState.CheckFailed(
+                        message = result.message,
+                        httpCode = result.httpCode,
+                    )
+                    _toastEvents.trySend(errorToast)
+                    if (manual) {
+                        _snackbarEvents.tryEmit(errorToast)
+                    }
                 }
             }
         }

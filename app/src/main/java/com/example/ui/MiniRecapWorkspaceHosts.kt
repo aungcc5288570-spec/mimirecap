@@ -478,24 +478,21 @@ internal fun AccountTabHost(
         onUpdateGeminiActingStyle = viewModel::updateGeminiVoiceActingStyle,
         isPreviewSpeaking = ttsState.isSpeaking,
         onPreviewVoice = { viewModel.previewVoiceSample() },
+        appUpdateState = appUpdateState,
         isCheckingUpdate = appUpdateState is AppUpdateUiState.Checking,
         onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
     )
 }
 
 @Composable
-internal fun FullScreenOverlaysHost(
+internal fun AppUpdateOverlayHost(
     viewModel: MiniRecapViewModel,
 ) {
-    val timelineEditorState by viewModel.timelineEditorState.collectAsStateWithLifecycle()
-    val thumbnailMakerState by viewModel.thumbnailMakerState.collectAsStateWithLifecycle()
-    val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
-    val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var autoLaunchedApkPath by remember { mutableStateOf<String?>(null) }
 
-    val triggerApkInstall = { apkPath: String ->
+    val triggerApkInstall: (String) -> Unit = { apkPath ->
         when (val result = AppUpdateManager.launchApkInstaller(context, File(apkPath))) {
             ApkInstallLaunchResult.LaunchedInstaller -> Unit
             ApkInstallLaunchResult.NeedsUnknownSourcesPermission -> {
@@ -516,6 +513,23 @@ internal fun FullScreenOverlaysHost(
             triggerApkInstall(ready.apkFilePath)
         }
     }
+
+    AppUpdateModalDialog(
+        state = appUpdateState,
+        onStartUpdate = viewModel::startAppUpdateDownload,
+        onInstallDownloadedApk = { apkPath -> triggerApkInstall(apkPath) },
+        onDismiss = viewModel::dismissAppUpdateDialog,
+    )
+}
+
+@Composable
+internal fun FullScreenOverlaysHost(
+    viewModel: MiniRecapViewModel,
+) {
+    val timelineEditorState by viewModel.timelineEditorState.collectAsStateWithLifecycle()
+    val thumbnailMakerState by viewModel.thumbnailMakerState.collectAsStateWithLifecycle()
+    val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
+    val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
 
     val createTimelineMp4Launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
@@ -687,11 +701,4 @@ internal fun FullScreenOverlaysHost(
             onToggleFastKeyframeCut = viewModel::toggleFastKeyframeCut,
         )
     }
-
-    AppUpdateModalDialog(
-        state = appUpdateState,
-        onStartUpdate = viewModel::startAppUpdateDownload,
-        onInstallDownloadedApk = { apkPath -> triggerApkInstall(apkPath) },
-        onDismiss = viewModel::dismissAppUpdateDialog,
-    )
 }

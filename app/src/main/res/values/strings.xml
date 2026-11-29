@@ -621,9 +621,13 @@
     <string name="update_downloading_pct">ဒေါင်းလုဒ်ဆွဲနေသည်… %1$d%%</string>
     <string name="update_ready_install_hint">APK ဒေါင်းလုဒ် ပြီးဆုံးပါပြီ — Install ဖွင့်မပေးပါက ခလုတ်ကို ထပ်နှိပ်ပါ</string>
     <string name="update_perm_hint">Install Unknown Apps ခွင့်ပြုချက် ဖွင့်ပေးပြီးနောက် Package Installer ဖွင့်မည် ကို နှိပ်ပါ</string>
-    <string name="update_check_btn">Update စစ်ဆေးမည်</string>
+    <string name="update_check_btn">Check for Update</string>
+    <string name="update_card_version_label">%1$s • v%2$s (Code %3$d)</string>
     <string name="update_checking_msg">Version အသစ် စစ်ဆေးနေသည်…</string>
     <string name="update_up_to_date_msg">နောက်ဆုံးထွက် Version (%1$s) ကို အသုံးပြုနေပါသည်</string>
+    <string name="update_available_status">Version အသစ် (%1$s) ရရှိနေပါသည် — Popup ဖွင့်ရန် နှိပ်ပါ</string>
+    <string name="update_check_error_toast">Update စစ်ဆေးရာတွင် Error ဖြစ်နေပါသည် (%1$s)</string>
+    <string name="update_missing_apk_toast">Version အသစ် (%1$s) တွေ့ရှိသော်လည်း APK ဖိုင် မတင်ရသေးပါ</string>
 
     <!-- Wallet Groq API Key + Edge Free Neural TTS -->
     <string name="wallet_groq_title">Groq API Key (Default Recap &amp; Translate)</string>
