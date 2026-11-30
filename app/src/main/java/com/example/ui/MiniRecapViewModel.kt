@@ -14,12 +14,15 @@ import com.example.data.AppUpdateManager
 import com.example.data.AutoDisclaimerFormatter
 import com.example.data.AutoHighlightEngine
 import com.example.data.AutoSocialKitGenerator
+import com.example.data.BackgroundExportJobState
+import com.example.data.BatchSplitExportPlanner
 import com.example.data.BgmStore
 import com.example.data.CopyrightShieldEngine
 import com.example.data.CopyrightShieldStore
 import com.example.data.DeviceMediaSaver
 import com.example.data.DisclaimerStore
 import com.example.data.EdgeFreeTtsClient
+import com.example.data.ExportJobRegistry
 import com.example.data.ExternalSrtImporter
 import com.example.data.FastMp4KeyframeCutter
 import com.example.data.FileProjectDraftStore
@@ -71,6 +74,9 @@ import com.example.model.AppLanguage
 import com.example.model.AppUpdateCheckResult
 import com.example.model.AppUpdateReleaseInfo
 import com.example.model.AppUpdateUiState
+import com.example.model.BatchExportedPartItem
+import com.example.model.PartBadgeOverlayConfig
+import com.example.model.SplitExportDurationPreset
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
@@ -186,6 +192,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
             voiceStore = neuralVoiceStore,
             neuralEngine = neuralVoiceEngine,
         )
+    }
+
+    val backgroundExportState: StateFlow<BackgroundExportJobState> = ExportJobRegistry.state
+
+    fun cancelActiveBackgroundExport() {
+        ExportJobRegistry.cancelActiveExport()
+        val app = getApplication<Application>()
+        _snackbarEvents.tryEmit(app.getString(R.string.export_fg_cancelled_msg))
     }
 
     private val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager() }
@@ -2593,11 +2607,19 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
             neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
 
-        viewModelScope.launch {
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Mini Recap • Synced MP4",
+            initialDetail = "Preparing audio-video mux pipeline…",
+            totalParts = 1,
+            onCancelled = {
+                _muxExportState.value = MuxExportState.Idle
+            },
+        ) { reporter ->
             _muxSaveState.value = DeviceSaveState.Idle
             _muxExportState.value = MuxExportState.Muxing("Starting Audio-Video mux pipeline…", 0.05f)
-            runCatching {
-                videoAudioMuxer.muxSyncedVideo(
+            try {
+                val muxResult = videoAudioMuxer.muxSyncedVideo(
                     sourceVideoUri = sourceVideo.uri,
                     result = result,
                     config = _syncConfig.value,
@@ -2605,9 +2627,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     allowParallelSynthesis = useParallelTts,
                     onProgress = { label, p ->
                         _muxExportState.value = MuxExportState.Muxing(label, p)
+                        reporter.report(label, p)
                     },
                 )
-            }.onSuccess { muxResult ->
                 val measured = muxResult.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
                 _measuredCueDurations.value = measured
                 _muxExportState.value = MuxExportState.Ready(
@@ -2616,12 +2638,17 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     report = muxResult.report,
                     hasSubtitleTrackInMp4 = muxResult.hasSubtitleTrackInMp4,
                 )
-                _snackbarEvents.tryEmit(app.getString(R.string.msg_mux_ready))
-            }.onFailure { e ->
+                val doneMsg = app.getString(R.string.msg_mux_ready)
+                _snackbarEvents.tryEmit(doneMsg)
+                doneMsg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _muxExportState.value = MuxExportState.Idle
+                throw e
+            } catch (e: Exception) {
                 Log.e(TAG, "MP4 muxing failed", e)
-                _muxExportState.value = MuxExportState.Error(
-                    e.message ?: app.getString(R.string.err_processing_failed)
-                )
+                val errMsg = e.message ?: app.getString(R.string.err_processing_failed)
+                _muxExportState.value = MuxExportState.Error(errMsg)
+                throw e
             }
         }
     }
@@ -3265,28 +3292,38 @@ class MiniRecapViewModel @JvmOverloads constructor(
             _snackbarEvents.tryEmit(app.getString(R.string.timeline_export_no_video))
             return
         }
-        if (current.isExporting) return
+        if (current.isExporting || current.isBatchExporting) return
 
-        viewModelScope.launch {
-            _timelineEditorState.update {
-                it.copy(
-                    isExporting = true,
-                    exportProgress = 0.05f,
-                    exportError = null,
-                    saveState = DeviceSaveState.Idle,
-                    disclaimerConfig = disclaimerStore.state.value,
-                    watermarkConfig = watermarkStore.state.value,
-                    hardsubMask = hardsubMaskStore.state.value,
-                    bgmConfig = bgmStore.state.value,
-                    originalAudioEnvelope = _timelineEditorState.value.originalAudioEnvelope,
-                    copyrightShield = copyrightShieldStore.state.value,
-                )
-            }
-            runCatching {
-                timelineVideoExporter.exportTimelineVideo(_timelineEditorState.value) { progress ->
-                    _timelineEditorState.update { it.copy(exportProgress = progress) }
+        val snapshotState = current.copy(
+            isExporting = true,
+            exportProgress = 0.05f,
+            exportError = null,
+            saveState = DeviceSaveState.Idle,
+            disclaimerConfig = disclaimerStore.state.value,
+            watermarkConfig = watermarkStore.state.value,
+            hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
+            originalAudioEnvelope = current.originalAudioEnvelope,
+            copyrightShield = copyrightShieldStore.state.value,
+        )
+        _timelineEditorState.value = snapshotState
+
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Mini Recap • Timeline Export",
+            initialDetail = "Rendering edited MP4…",
+            totalParts = 1,
+            onCancelled = {
+                _timelineEditorState.update {
+                    it.copy(isExporting = false, exportProgress = 0f)
                 }
-            }.onSuccess { file ->
+            },
+        ) { reporter ->
+            try {
+                val file = timelineVideoExporter.exportTimelineVideo(snapshotState) { progress ->
+                    _timelineEditorState.update { it.copy(exportProgress = progress) }
+                    reporter.report("Rendering edited MP4…", progress)
+                }
                 _timelineEditorState.update {
                     it.copy(
                         isExporting = false,
@@ -3295,15 +3332,222 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         exportError = null,
                     )
                 }
-                _snackbarEvents.tryEmit(app.getString(R.string.timeline_export_done))
-            }.onFailure { e ->
+                val doneMsg = app.getString(R.string.timeline_export_done)
+                _snackbarEvents.tryEmit(doneMsg)
+                doneMsg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _timelineEditorState.update {
+                    it.copy(isExporting = false, exportProgress = 0f)
+                }
+                throw e
+            } catch (e: Exception) {
                 Log.e(TAG, "Timeline video export failed", e)
+                val errMsg = e.message ?: app.getString(R.string.err_processing_failed)
+                _timelineEditorState.update {
+                    it.copy(isExporting = false, exportError = errMsg)
+                }
+                throw e
+            }
+        }
+    }
+
+    fun selectTimelineBatchPreset(preset: SplitExportDurationPreset) {
+        _timelineEditorState.update { it.copy(batchSplitDurationPreset = preset) }
+    }
+
+    fun toggleTimelineBatchPartBadge(enabled: Boolean) {
+        _timelineEditorState.update {
+            it.copy(
+                batchIncludePartBadge = enabled,
+                partBadge = it.partBadge.copy(enabled = enabled),
+            )
+        }
+    }
+
+    fun exportTimelineBatchSplitParts() {
+        val current = _timelineEditorState.value
+        val app = getApplication<Application>()
+        if (current.clips.none { it.sourceUri != null }) {
+            _timelineEditorState.update {
+                it.copy(exportError = app.getString(R.string.timeline_export_no_video))
+            }
+            _snackbarEvents.tryEmit(app.getString(R.string.timeline_export_no_video))
+            return
+        }
+        if (current.isExporting || current.isBatchExporting) return
+
+        val hydratedState = current.copy(
+            disclaimerConfig = disclaimerStore.state.value,
+            watermarkConfig = watermarkStore.state.value,
+            hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
+        )
+        val partDurationMs = hydratedState.batchSplitDurationPreset.durationSec * 1000L
+        val plannedParts = BatchSplitExportPlanner.planTimelineSplitParts(
+            state = hydratedState,
+            partDurationMs = partDurationMs,
+            includePartBadge = hydratedState.batchIncludePartBadge,
+        )
+        if (plannedParts.isEmpty()) return
+
+        val totalParts = plannedParts.size
+        _timelineEditorState.update {
+            it.copy(
+                isBatchExporting = true,
+                batchExportProgress = 0.02f,
+                batchExportStatusLabel = app.getString(R.string.batch_split_exporting_part, 1, totalParts, 0),
+                batchExportedParts = emptyList(),
+                exportError = null,
+            )
+        }
+
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Mini Recap • Batch Split (${hydratedState.batchSplitDurationPreset.label})",
+            initialDetail = "Preparing $totalParts MP4 parts…",
+            totalParts = totalParts,
+            onCancelled = {
+                _timelineEditorState.update {
+                    it.copy(isBatchExporting = false, batchExportProgress = 0f, batchExportStatusLabel = "")
+                }
+            },
+        ) { reporter ->
+            try {
+                val exportedItems = mutableListOf<BatchExportedPartItem>()
+                plannedParts.forEachIndexed { idx, planned ->
+                    val prefix = "mini_recap_part_${planned.partNumber}_of_${totalParts}"
+                    val outFile = timelineVideoExporter.exportTimelineVideo(
+                        state = planned.editorState,
+                        outputFilePrefix = prefix,
+                    ) { partProgress ->
+                        val overall = ((idx + partProgress.coerceIn(0f, 1f)) / totalParts.toFloat()).coerceIn(0f, 1f)
+                        val pct = (partProgress * 100f).toInt().coerceIn(0, 100)
+                        val statusText = app.getString(
+                            R.string.batch_split_exporting_part,
+                            planned.partNumber,
+                            totalParts,
+                            pct,
+                        )
+                        _timelineEditorState.update {
+                            it.copy(
+                                batchExportProgress = overall,
+                                batchExportStatusLabel = statusText,
+                            )
+                        }
+                        reporter.report(
+                            detail = "Rendering Part ${planned.partNumber}/$totalParts…",
+                            progress = overall,
+                            currentPart = planned.partNumber,
+                            totalParts = totalParts,
+                        )
+                    }
+                    exportedItems += BatchExportedPartItem(
+                        partNumber = planned.partNumber,
+                        totalParts = totalParts,
+                        durationMs = planned.durationMs,
+                        filePath = outFile.absolutePath,
+                    )
+                    _timelineEditorState.update {
+                        it.copy(batchExportedParts = exportedItems.toList())
+                    }
+                }
                 _timelineEditorState.update {
                     it.copy(
-                        isExporting = false,
-                        exportError = e.message ?: app.getString(R.string.err_processing_failed),
+                        isBatchExporting = false,
+                        batchExportProgress = 1f,
+                        batchExportStatusLabel = app.getString(R.string.batch_split_ready_title, exportedItems.size),
+                        batchExportedParts = exportedItems.toList(),
                     )
                 }
+                val doneMsg = app.getString(R.string.batch_split_ready_title, exportedItems.size)
+                _snackbarEvents.tryEmit(doneMsg)
+                doneMsg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _timelineEditorState.update {
+                    it.copy(isBatchExporting = false, batchExportProgress = 0f, batchExportStatusLabel = "")
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch split timeline export failed", e)
+                val errMsg = e.message ?: app.getString(R.string.err_processing_failed)
+                _timelineEditorState.update {
+                    it.copy(isBatchExporting = false, exportError = errMsg)
+                }
+                throw e
+            }
+        }
+    }
+
+    fun saveAllTimelineBatchPartsToGallery() {
+        val current = _timelineEditorState.value
+        val parts = current.batchExportedParts
+        if (parts.isEmpty() || current.isBatchSavingGallery) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            _timelineEditorState.update {
+                it.copy(isBatchSavingGallery = true, batchSaveCompletedCount = 0)
+            }
+            var savedCount = 0
+            val updatedList = parts.toMutableList()
+            for (idx in updatedList.indices) {
+                val item = updatedList[idx]
+                if (item.savedToGallery) {
+                    savedCount++
+                    continue
+                }
+                val res = runCatching {
+                    deviceMediaSaver.saveVideoToGallery(
+                        sourceFile = File(item.filePath),
+                        fileName = "mini_recap_part_${item.partNumber}_of_${item.totalParts}_${System.currentTimeMillis()}.mp4",
+                        onProgress = { _, _, _ -> },
+                    )
+                }
+                if (res.isSuccess) {
+                    savedCount++
+                    updatedList[idx] = item.copy(savedToGallery = true)
+                    _timelineEditorState.update {
+                        it.copy(
+                            batchExportedParts = updatedList.toList(),
+                            batchSaveCompletedCount = savedCount,
+                        )
+                    }
+                }
+            }
+            _timelineEditorState.update { it.copy(isBatchSavingGallery = false) }
+            if (savedCount > 0) {
+                _snackbarEvents.tryEmit(app.getString(R.string.batch_split_saved_all_toast, savedCount))
+            } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
+    fun saveSingleTimelineBatchPartToGallery(partNumber: Int) {
+        val current = _timelineEditorState.value
+        val item = current.batchExportedParts.firstOrNull { it.partNumber == partNumber } ?: return
+        if (current.isBatchSavingGallery) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            runCatching {
+                deviceMediaSaver.saveVideoToGallery(
+                    sourceFile = File(item.filePath),
+                    fileName = "mini_recap_part_${item.partNumber}_of_${item.totalParts}_${System.currentTimeMillis()}.mp4",
+                    onProgress = { _, _, _ -> },
+                )
+            }.onSuccess {
+                _timelineEditorState.update { state ->
+                    state.copy(
+                        batchExportedParts = state.batchExportedParts.map {
+                            if (it.partNumber == partNumber) it.copy(savedToGallery = true) else it
+                        }
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.save_completed_gallery))
+            }.onFailure {
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
             }
         }
     }
@@ -3931,13 +4175,43 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _episodeSplitterState.update {
             it.copy(
                 chunkMinutes = safeMinutes,
+                chunkDurationSec = safeMinutes * 60,
                 parts = rebuilt,
                 partThumbnails = emptyMap(),
                 selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
                 exportedCutFilePath = null,
+                batchSeparateParts = emptyList(),
                 saveState = DeviceSaveState.Idle,
             )
         }
+    }
+
+    fun setSplitterChunkDurationSec(seconds: Int) {
+        val safeSec = seconds.coerceIn(30, 1800)
+        val approxMin = (safeSec / 60).coerceAtLeast(1)
+        _chunkWindowMinutes.value = approxMin
+        val current = _episodeSplitterState.value
+        val rebuilt = if (current.totalDurationMs > 0L) {
+            VideoPartSplitterEngine.buildPartsByDurationMs(current.totalDurationMs, safeSec * 1000L)
+        } else {
+            emptyList()
+        }
+        _episodeSplitterState.update {
+            it.copy(
+                chunkMinutes = approxMin,
+                chunkDurationSec = safeSec,
+                parts = rebuilt,
+                partThumbnails = emptyMap(),
+                selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
+                exportedCutFilePath = null,
+                batchSeparateParts = emptyList(),
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
+    fun toggleSplitterPartBadge(enabled: Boolean) {
+        _episodeSplitterState.update { it.copy(addPartBadgeOverlay = enabled) }
     }
 
     fun selectSplitterTargetLanguage(lang: RecapTargetLanguage) {
@@ -4099,7 +4373,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }
             return
         }
-        if (state.isExportingCutParts) return
+        if (state.isExportingCutParts || state.isBatchExportingSeparate) return
 
         val clips = VideoPartSplitterEngine.buildTimelineClipsFromParts(uri, chosen)
         val cutState = TimelineEditorState(
@@ -4122,20 +4396,31 @@ class MiniRecapViewModel @JvmOverloads constructor(
             _turboConfig.value.enableFastKeyframeCut &&
             FastMp4KeyframeCutter.shouldUseFastCopyCut(cutState)
 
-        viewModelScope.launch {
-            _episodeSplitterState.update {
-                it.copy(
-                    isExportingCutParts = true,
-                    cutExportProgress = 0.05f,
-                    exportedCutFilePath = null,
-                    usedFastKeyframeCut = false,
-                    saveState = DeviceSaveState.Idle,
-                    errorMessage = null,
-                )
-            }
+        _episodeSplitterState.update {
+            it.copy(
+                isExportingCutParts = true,
+                cutExportProgress = 0.05f,
+                exportedCutFilePath = null,
+                usedFastKeyframeCut = false,
+                saveState = DeviceSaveState.Idle,
+                errorMessage = null,
+            )
+        }
+
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Mini Recap • Part Cut Export",
+            initialDetail = "Cutting & exporting selected parts…",
+            totalParts = 1,
+            onCancelled = {
+                _episodeSplitterState.update {
+                    it.copy(isExportingCutParts = false, cutExportProgress = 0f)
+                }
+            },
+        ) { reporter ->
             var usedFastCut = false
-            runCatching {
-                if (canAttemptFastCut) {
+            try {
+                val outFile = if (canAttemptFastCut) {
                     val fastResult = runCatching {
                         FastMp4KeyframeCutter.fastCutPartsToMp4(
                             context = app,
@@ -4143,19 +4428,26 @@ class MiniRecapViewModel @JvmOverloads constructor(
                             clips = clips,
                             onProgress = { p ->
                                 _episodeSplitterState.update { it.copy(cutExportProgress = p) }
+                                reporter.report("Instant Keyframe Cut…", p)
                             },
                         )
                     }
                     if (fastResult.isSuccess) {
                         usedFastCut = true
-                        return@runCatching fastResult.getOrThrow()
+                        fastResult.getOrThrow()
+                    } else {
+                        Log.w(TAG, "Fast keyframe cut fallback to Media3 exporter", fastResult.exceptionOrNull())
+                        timelineVideoExporter.exportTimelineVideo(cutState) { p ->
+                            _episodeSplitterState.update { it.copy(cutExportProgress = p) }
+                            reporter.report("Rendering MP4 parts…", p)
+                        }
                     }
-                    Log.w(TAG, "Fast keyframe cut fallback to Media3 exporter", fastResult.exceptionOrNull())
+                } else {
+                    timelineVideoExporter.exportTimelineVideo(cutState) { p ->
+                        _episodeSplitterState.update { it.copy(cutExportProgress = p) }
+                        reporter.report("Rendering MP4 parts…", p)
+                    }
                 }
-                timelineVideoExporter.exportTimelineVideo(cutState) { p ->
-                    _episodeSplitterState.update { it.copy(cutExportProgress = p) }
-                }
-            }.onSuccess { outFile ->
                 _episodeSplitterState.update {
                     it.copy(
                         isExportingCutParts = false,
@@ -4164,22 +4456,241 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         usedFastKeyframeCut = usedFastCut,
                     )
                 }
-                _snackbarEvents.tryEmit(
-                    if (usedFastCut) {
-                        app.getString(R.string.msg_splitter_fastcut_ready)
-                    } else {
-                        app.getString(R.string.msg_splitter_mp4_ready)
-                    }
-                )
-            }.onFailure { e ->
+                val msg = if (usedFastCut) {
+                    app.getString(R.string.msg_splitter_fastcut_ready)
+                } else {
+                    app.getString(R.string.msg_splitter_mp4_ready)
+                }
+                _snackbarEvents.tryEmit(msg)
+                msg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _episodeSplitterState.update {
+                    it.copy(isExportingCutParts = false, cutExportProgress = 0f, usedFastKeyframeCut = false)
+                }
+                throw e
+            } catch (e: Exception) {
                 Log.e(TAG, "Part splitter MP4 export failed", e)
+                val errMsg = e.message ?: app.getString(R.string.err_processing_failed)
                 _episodeSplitterState.update {
                     it.copy(
                         isExportingCutParts = false,
                         usedFastKeyframeCut = false,
-                        errorMessage = e.message ?: app.getString(R.string.err_processing_failed),
+                        errorMessage = errMsg,
                     )
                 }
+                throw e
+            }
+        }
+    }
+
+    fun exportSplitterSeparatePartsMp4() {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val uri = state.sourceVideoUri
+        val chosen = state.selectedParts
+        if (uri == null) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_video_for_cut))
+            }
+            return
+        }
+        if (chosen.isEmpty()) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_part_selected))
+            }
+            return
+        }
+        if (state.isExportingCutParts || state.isBatchExportingSeparate) return
+
+        val plannedParts = BatchSplitExportPlanner.planSeparateSplitterParts(
+            sourceTitle = state.sourceTitle,
+            sourceUri = uri,
+            selectedParts = chosen,
+            disclaimerConfig = disclaimerStore.state.value,
+            watermarkConfig = watermarkStore.state.value,
+            hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
+            includePartBadge = state.addPartBadgeOverlay,
+        )
+        if (plannedParts.isEmpty()) return
+
+        val totalParts = plannedParts.size
+        _episodeSplitterState.update {
+            it.copy(
+                isBatchExportingSeparate = true,
+                batchExportProgress = 0.02f,
+                batchExportStatusLabel = app.getString(R.string.batch_split_exporting_part, 1, totalParts, 0),
+                batchSeparateParts = emptyList(),
+                errorMessage = null,
+            )
+        }
+
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Mini Recap • Batch Parts ($totalParts MP4s)",
+            initialDetail = "Preparing $totalParts separate MP4 parts…",
+            totalParts = totalParts,
+            onCancelled = {
+                _episodeSplitterState.update {
+                    it.copy(isBatchExportingSeparate = false, batchExportProgress = 0f, batchExportStatusLabel = "")
+                }
+            },
+        ) { reporter ->
+            try {
+                val results = mutableListOf<BatchExportedPartItem>()
+                plannedParts.forEachIndexed { idx, planned ->
+                    val canFastCopy = state.enableFastKeyframeCut &&
+                        !state.addPartBadgeOverlay &&
+                        _turboConfig.value.enableFastKeyframeCut &&
+                        FastMp4KeyframeCutter.shouldUseFastCopyCut(planned.editorState)
+
+                    val outFile = if (canFastCopy) {
+                        val fastRes = runCatching {
+                            FastMp4KeyframeCutter.fastCutPartsToMp4(
+                                context = app,
+                                sourceUri = uri,
+                                clips = planned.editorState.clips,
+                                onProgress = { p ->
+                                    val overall = ((idx + p.coerceIn(0f, 1f)) / totalParts.toFloat()).coerceIn(0f, 1f)
+                                    val pct = (p * 100f).toInt().coerceIn(0, 100)
+                                    _episodeSplitterState.update {
+                                        it.copy(
+                                            batchExportProgress = overall,
+                                            batchExportStatusLabel = app.getString(
+                                                R.string.batch_split_exporting_part,
+                                                idx + 1,
+                                                totalParts,
+                                                pct,
+                                            ),
+                                        )
+                                    }
+                                    reporter.report("Part ${planned.partNumber} ($pct%)", overall, idx + 1, totalParts)
+                                },
+                            )
+                        }
+                        if (fastRes.isSuccess) {
+                            fastRes.getOrThrow()
+                        } else {
+                            timelineVideoExporter.exportTimelineVideo(
+                                state = planned.editorState,
+                                outputFilePrefix = "mini_recap_split_part_${planned.partNumber}",
+                            ) { p ->
+                                val overall = ((idx + p.coerceIn(0f, 1f)) / totalParts.toFloat()).coerceIn(0f, 1f)
+                                val pct = (p * 100f).toInt().coerceIn(0, 100)
+                                _episodeSplitterState.update {
+                                    it.copy(
+                                        batchExportProgress = overall,
+                                        batchExportStatusLabel = app.getString(
+                                            R.string.batch_split_exporting_part,
+                                            idx + 1,
+                                            totalParts,
+                                            pct,
+                                        ),
+                                    )
+                                }
+                                reporter.report("Part ${planned.partNumber} ($pct%)", overall, idx + 1, totalParts)
+                            }
+                        }
+                    } else {
+                        timelineVideoExporter.exportTimelineVideo(
+                            state = planned.editorState,
+                            outputFilePrefix = "mini_recap_split_part_${planned.partNumber}",
+                        ) { p ->
+                            val overall = ((idx + p.coerceIn(0f, 1f)) / totalParts.toFloat()).coerceIn(0f, 1f)
+                            val pct = (p * 100f).toInt().coerceIn(0, 100)
+                            _episodeSplitterState.update {
+                                it.copy(
+                                    batchExportProgress = overall,
+                                    batchExportStatusLabel = app.getString(
+                                        R.string.batch_split_exporting_part,
+                                        idx + 1,
+                                        totalParts,
+                                        pct,
+                                    ),
+                                )
+                            }
+                            reporter.report("Part ${planned.partNumber} ($pct%)", overall, idx + 1, totalParts)
+                        }
+                    }
+
+                    results += BatchExportedPartItem(
+                        partNumber = planned.partNumber,
+                        totalParts = totalParts,
+                        durationMs = planned.durationMs,
+                        filePath = outFile.absolutePath,
+                    )
+                    _episodeSplitterState.update { it.copy(batchSeparateParts = results.toList()) }
+                }
+
+                _episodeSplitterState.update {
+                    it.copy(
+                        isBatchExportingSeparate = false,
+                        batchExportProgress = 1f,
+                        batchExportStatusLabel = app.getString(R.string.batch_split_ready_title, results.size),
+                        batchSeparateParts = results.toList(),
+                    )
+                }
+                val doneMsg = app.getString(R.string.batch_split_ready_title, results.size)
+                _snackbarEvents.tryEmit(doneMsg)
+                doneMsg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _episodeSplitterState.update {
+                    it.copy(isBatchExportingSeparate = false, batchExportProgress = 0f, batchExportStatusLabel = "")
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch separate part MP4 export failed", e)
+                val errMsg = e.message ?: app.getString(R.string.err_processing_failed)
+                _episodeSplitterState.update {
+                    it.copy(isBatchExportingSeparate = false, errorMessage = errMsg)
+                }
+                throw e
+            }
+        }
+    }
+
+    fun saveAllSplitterBatchPartsToGallery() {
+        val current = _episodeSplitterState.value
+        val parts = current.batchSeparateParts
+        if (parts.isEmpty() || current.isSavingBatchGallery) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            _episodeSplitterState.update {
+                it.copy(isSavingBatchGallery = true, batchSaveCompletedCount = 0)
+            }
+            var savedCount = 0
+            val updated = parts.toMutableList()
+            for (idx in updated.indices) {
+                val item = updated[idx]
+                if (item.savedToGallery) {
+                    savedCount++
+                    continue
+                }
+                val res = runCatching {
+                    deviceMediaSaver.saveVideoToGallery(
+                        sourceFile = File(item.filePath),
+                        fileName = "mini_recap_part_${item.partNumber}_${System.currentTimeMillis()}.mp4",
+                        onProgress = { _, _, _ -> },
+                    )
+                }
+                if (res.isSuccess) {
+                    savedCount++
+                    updated[idx] = item.copy(savedToGallery = true)
+                    _episodeSplitterState.update {
+                        it.copy(
+                            batchSeparateParts = updated.toList(),
+                            batchSaveCompletedCount = savedCount,
+                        )
+                    }
+                }
+            }
+            _episodeSplitterState.update { it.copy(isSavingBatchGallery = false) }
+            if (savedCount > 0) {
+                _snackbarEvents.tryEmit(app.getString(R.string.batch_split_saved_all_toast, savedCount))
+            } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
             }
         }
     }

@@ -37,6 +37,7 @@ import com.example.model.BurmeseSubtitleFont
 import com.example.model.CaptionAnimationStyle
 import com.example.model.HardsubMaskConfig
 import com.example.model.HardsubMaskMode
+import com.example.model.PartBadgeOverlayConfig
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineEditorState
@@ -61,6 +62,7 @@ class TimelineVideoExporter(
 ) {
     suspend fun exportTimelineVideo(
         state: TimelineEditorState,
+        outputFilePrefix: String = "mini_recap_edited",
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.Main) {
         val validClips = state.clips.filter { it.sourceUri != null }
@@ -69,7 +71,9 @@ class TimelineVideoExporter(
         }
 
         val exportDir = File(context.cacheDir, "timeline_exports").apply { mkdirs() }
-        val outputFile = File(exportDir, "mini_recap_edited_${System.currentTimeMillis()}.mp4")
+        val safePrefix = outputFilePrefix.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+            .ifBlank { "mini_recap_edited" }
+        val outputFile = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.mp4")
         if (outputFile.exists()) outputFile.delete()
 
         val watermarkLogoBitmap: Bitmap? = withContext(Dispatchers.IO) {
@@ -192,6 +196,15 @@ class TimelineVideoExporter(
                 DisclaimerBannerBitmapOverlay(
                     context = context,
                     text = state.disclaimerConfig.text,
+                    font = state.subtitleStyle.font,
+                )
+            )
+        }
+        if (state.partBadge.enabled) {
+            overlays.add(
+                PartBadgeBitmapOverlay(
+                    context = context,
+                    config = state.partBadge,
                     font = state.subtitleStyle.font,
                 )
             )
@@ -805,6 +818,70 @@ private class HardsubCoverBitmapOverlay(
         return StaticOverlaySettings.Builder()
             .setOverlayFrameAnchor(0f, 0f)
             .setBackgroundFrameAnchor(ndcX, ndcY)
+            .build()
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class PartBadgeBitmapOverlay(
+    context: Context,
+    private val config: PartBadgeOverlayConfig,
+    font: BurmeseSubtitleFont,
+) : BitmapOverlay() {
+
+    private val renderedBitmap: Bitmap = run {
+        val typeface = runCatching {
+            ResourcesCompat.getFont(context, font.fontResId)
+        }.getOrNull() ?: Typeface.DEFAULT_BOLD
+
+        val label = if (config.totalParts > 1) {
+            "${config.prefixLabel} ${config.partNumber} / ${config.totalParts}"
+        } else {
+            "${config.prefixLabel} ${config.partNumber}"
+        }
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF5C451.toInt()
+            textSize = 34f
+            isFakeBoldText = true
+            this.typeface = typeface
+        }
+        val textW = textPaint.measureText(label)
+        val fm = textPaint.fontMetrics
+        val textH = (fm.descent - fm.ascent).coerceAtLeast(28f)
+        val padH = 26f
+        val padV = 14f
+        val w = (textW + padH * 2f).toInt().coerceAtLeast(96)
+        val h = (textH + padV * 2f).toInt().coerceAtLeast(44)
+
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+            val canvas = Canvas(bmp)
+            val rect = RectF(2f, 2f, w - 2f, h - 2f)
+            val radius = h / 2f
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xD90E081B.toInt()
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFF5C451.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawRoundRect(rect, radius, radius, bgPaint)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
+            val baseline = padV - fm.ascent
+            canvas.drawText(label, padH, baseline, textPaint)
+        }
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = renderedBitmap
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val overlayX = if (config.topRight) 1f else -1f
+        val anchorX = if (config.topRight) 0.90f else -0.90f
+        return StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(overlayX, 1f)
+            .setBackgroundFrameAnchor(anchorX, 0.88f)
             .build()
     }
 }

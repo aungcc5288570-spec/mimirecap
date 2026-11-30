@@ -397,6 +397,7 @@ internal fun ResultSectionHost(
         onToggleBackgroundBoost = viewModel::toggleBackgroundBoost,
         onBackgroundBoostGainChange = viewModel::updateBackgroundBoostGain,
         onEnvelopeFadeMsChange = viewModel::updateEnvelopeFadeMs,
+        onCancelMuxExport = viewModel::cancelActiveBackgroundExport,
     )
 }
 
@@ -648,6 +649,12 @@ internal fun FullScreenOverlaysHost(
             onOpenThumbnailMaker = { playhead -> viewModel.openThumbnailMaker(playhead) },
             smartFairUseScore = smartFairUseReport.overallScore,
             onAutoFixSmartFairUse = viewModel::applyOneTapSmartFairUseFix,
+            onCancelExport = viewModel::cancelActiveBackgroundExport,
+            onSelectBatchPreset = viewModel::selectTimelineBatchPreset,
+            onToggleBatchPartBadge = viewModel::toggleTimelineBatchPartBadge,
+            onExportBatchSplitParts = viewModel::exportTimelineBatchSplitParts,
+            onSaveAllBatchPartsToGallery = viewModel::saveAllTimelineBatchPartsToGallery,
+            onSaveSingleBatchPartToGallery = viewModel::saveSingleTimelineBatchPartToGallery,
         )
     }
 
@@ -698,6 +705,11 @@ internal fun FullScreenOverlaysHost(
                 createSplitterMp4Launcher.launch("mini_recap_part.mp4")
             },
             onToggleFastKeyframeCut = viewModel::toggleFastKeyframeCut,
+            onSelectChunkDurationSec = viewModel::setSplitterChunkDurationSec,
+            onTogglePartBadgeOverlay = viewModel::toggleSplitterPartBadge,
+            onExportSeparatePartsMp4 = viewModel::exportSplitterSeparatePartsMp4,
+            onSaveAllBatchPartsToGallery = viewModel::saveAllSplitterBatchPartsToGallery,
+            onCancelBackgroundExport = viewModel::cancelActiveBackgroundExport,
         )
     }
 }

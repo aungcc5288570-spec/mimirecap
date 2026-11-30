@@ -261,6 +261,7 @@ fun ResultSection(
     onToggleBackgroundBoost: (Boolean) -> Unit = {},
     onBackgroundBoostGainChange: (Float) -> Unit = {},
     onEnvelopeFadeMsChange: (Long) -> Unit = {},
+    onCancelMuxExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -499,6 +500,7 @@ fun ResultSection(
                     onToggleBackgroundBoost = onToggleBackgroundBoost,
                     onBackgroundBoostGainChange = onBackgroundBoostGainChange,
                     onEnvelopeFadeMsChange = onEnvelopeFadeMsChange,
+                    onCancelMuxExport = onCancelMuxExport,
                 )
 
                 // Source summary strip

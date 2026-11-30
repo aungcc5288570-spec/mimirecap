@@ -692,6 +692,27 @@
     <string name="subtitle_blur_pos_label">Blur နေရာ</string>
     <string name="subtitle_blur_width_label">Blur အကျယ်</string>
     <string name="subtitle_blur_height_label">Blur အမြင့်</string>
+
+    <!-- Background Foreground Export & One-Tap Part Splitter MP4 (TikTok / Reels 60s–3m) -->
+    <string name="export_fg_channel_name">Mini Recap Background Export</string>
+    <string name="export_fg_channel_desc">App မှ ထွက်သွားလည်း MP4 Export ဆက်လက်လုပ်ဆောင်ပေးနေသည့် အခြေအနေ</string>
+    <string name="export_fg_active_badge">Background Export Safe ✓</string>
+    <string name="export_fg_cancel_btn">Cancel</string>
+    <string name="export_fg_cancelled_msg">MP4 Export ကို ပယ်ဖျက်လိုက်ပါပြီ</string>
+    <string name="export_fg_done_notif_title">Mini Recap MP4 Export ပြီးဆုံးပါပြီ</string>
+    <string name="export_fg_failed_notif_title">Mini Recap MP4 Export မအောင်မြင်ပါ</string>
+
+    <string name="batch_split_section_title">One-Tap Part Split Export (TikTok / Reels)</string>
+    <string name="batch_split_section_subtitle">ဗီဒီယိုရှည်ကို 60s / 90s / 3m အပိုင်းလိုက် MP4 ဖိုင်ခွဲများ တစ်ခါတည်း ထုတ်ယူရန်</string>
+    <string name="batch_split_part_badge_toggle">ဗီဒီယိုထိပ်တွင် PART 1 / 2 Badge ထည့်မည်</string>
+    <string name="batch_split_part_badge_hint">TikTok / Reels Part ခွဲတင်သည့်အခါ ကြည့်ရှုသူ အလွယ်တကူ သိစေရန်</string>
+    <string name="batch_split_export_cta">Split &amp; Export %1$d MP4s (%2$s)</string>
+    <string name="batch_split_exporting_part">Background Export: Part %1$d/%2$d (%3$d%%)…</string>
+    <string name="batch_split_ready_title">Part ခွဲ MP4 %1$d ဖိုင် ထုတ်ယူပြီးပါပြီ ✓</string>
+    <string name="batch_split_save_all_btn">Save All %1$d MP4s to Gallery</string>
+    <string name="batch_split_saving_all_progress">Gallery ထဲ သိမ်းဆည်းနေသည် (%1$d/%2$d)…</string>
+    <string name="batch_split_saved_all_toast">Part %1$d ဖိုင်လုံးကို Gallery ထဲ သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="splitter_batch_separate_btn">Export Separate MP4s (%1$d)</string>
 </resources>
 
 

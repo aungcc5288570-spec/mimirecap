@@ -164,6 +164,32 @@ data class CropSpec(
         get() = (bottom - top).coerceIn(0.2f, 1f)
 }
 
+data class PartBadgeOverlayConfig(
+    val enabled: Boolean = false,
+    val partNumber: Int = 1,
+    val totalParts: Int = 1,
+    val prefixLabel: String = "PART",
+    val topRight: Boolean = false,
+)
+
+enum class SplitExportDurationPreset(
+    val durationSec: Int,
+    val label: String,
+    val subtitle: String,
+) {
+    TIKTOK_60S(60, "60s", "TikTok / Shorts"),
+    REELS_90S(90, "90s", "IG Reels"),
+    SHORT_3M(180, "3m", "Long Shorts / TikTok"),
+}
+
+data class BatchExportedPartItem(
+    val partNumber: Int,
+    val totalParts: Int,
+    val durationMs: Long,
+    val filePath: String,
+    val savedToGallery: Boolean = false,
+)
+
 data class TimelineEditorState(
     val isOpen: Boolean = false,
     val sourceTitle: String = "",
@@ -181,6 +207,7 @@ data class TimelineEditorState(
     val backgroundStyle: CanvasBackgroundStyle = CanvasBackgroundStyle.BLUR_BACKGROUND,
     val cropSpec: CropSpec = CropSpec(),
     val watermarkConfig: WatermarkConfig = WatermarkConfig(),
+    val partBadge: PartBadgeOverlayConfig = PartBadgeOverlayConfig(),
     val hardsubMask: HardsubMaskConfig = HardsubMaskConfig(),
     val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
     val originalAudioEnvelope: OriginalAudioEnvelopeConfig = OriginalAudioEnvelopeConfig(),
@@ -189,6 +216,14 @@ data class TimelineEditorState(
     val exportProgress: Float = 0f,
     val exportedFilePath: String? = null,
     val exportError: String? = null,
+    val batchSplitDurationPreset: SplitExportDurationPreset = SplitExportDurationPreset.TIKTOK_60S,
+    val batchIncludePartBadge: Boolean = true,
+    val isBatchExporting: Boolean = false,
+    val batchExportProgress: Float = 0f,
+    val batchExportStatusLabel: String = "",
+    val batchExportedParts: List<BatchExportedPartItem> = emptyList(),
+    val isBatchSavingGallery: Boolean = false,
+    val batchSaveCompletedCount: Int = 0,
     val disclaimerConfig: AutoDisclaimerConfig = AutoDisclaimerConfig(),
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
 ) {

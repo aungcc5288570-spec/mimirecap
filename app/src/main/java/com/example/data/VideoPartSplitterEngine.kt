@@ -23,14 +23,25 @@ import kotlin.math.min
 object VideoPartSplitterEngine {
 
     val PRESET_CHUNK_MINUTES: List<Int> = listOf(4, 5, 7, 8, 10, 15)
+    val PRESET_SHORT_SECONDS: List<Int> = listOf(60, 90, 180)
 
     fun buildParts(
         totalDurationMs: Long,
         chunkMinutes: Int = 5,
     ): List<VideoSplitPart> {
-        val clampedDuration = totalDurationMs.coerceIn(1_000L, MAX_VIDEO_DURATION_MS)
         val safeMinutes = chunkMinutes.coerceIn(1, 30)
-        val chunkMs = safeMinutes * 60_000L
+        return buildPartsByDurationMs(
+            totalDurationMs = totalDurationMs,
+            partDurationMs = safeMinutes * 60_000L,
+        )
+    }
+
+    fun buildPartsByDurationMs(
+        totalDurationMs: Long,
+        partDurationMs: Long,
+    ): List<VideoSplitPart> {
+        val clampedDuration = totalDurationMs.coerceIn(1_000L, MAX_VIDEO_DURATION_MS)
+        val chunkMs = partDurationMs.coerceIn(15_000L, 30 * 60_000L)
         if (clampedDuration <= chunkMs) {
             return listOf(
                 VideoSplitPart(
@@ -44,7 +55,7 @@ object VideoPartSplitterEngine {
 
         val partCount = ceil(clampedDuration.toDouble() / chunkMs.toDouble())
             .toInt()
-            .coerceIn(1, 90)
+            .coerceIn(1, 180)
 
         return (0 until partCount).map { idx ->
             val start = idx * chunkMs

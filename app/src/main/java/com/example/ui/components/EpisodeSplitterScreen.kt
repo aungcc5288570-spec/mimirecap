@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
@@ -132,9 +133,18 @@ fun EpisodeSplitterScreen(
     onSaveCutPartsToGallery: () -> Unit,
     onSaveCutPartsToFiles: () -> Unit,
     onToggleFastKeyframeCut: (Boolean) -> Unit = {},
+    onSelectChunkDurationSec: (Int) -> Unit = {},
+    onTogglePartBadgeOverlay: (Boolean) -> Unit = {},
+    onExportSeparatePartsMp4: () -> Unit = {},
+    onSaveAllBatchPartsToGallery: () -> Unit = {},
+    onCancelBackgroundExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
+
+    val startCutExportWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportCutPartsMp4)
+    val startSeparateBatchWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportSeparatePartsMp4)
+    val isAnyExportRunning = state.isExportingCutParts || state.isBatchExportingSeparate
 
     val selectedCount = state.selectedPartNumbers.size
     val selectedPartsDuration = state.selectedTotalDurationMs
@@ -201,7 +211,7 @@ fun EpisodeSplitterScreen(
 
                 OutlinedButton(
                     onClick = onPickVideo,
-                    enabled = !state.isInspectingSource && !state.isExportingCutParts,
+                    enabled = !state.isInspectingSource && !isAnyExportRunning,
                     shape = CircleShape,
                     border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -249,14 +259,16 @@ fun EpisodeSplitterScreen(
                 )
             }
 
-            // Card 2: Dedicated Part Duration Selector (4m, 5m, 7m, 8m, 10m, 15m + Custom +/-)
+            // Card 2: Dedicated Part Duration Selector (60s, 90s, 3m + 4m..15m + Custom +/-)
             item {
                 SplitterChunkSelectorCard(
                     chunkMinutes = state.chunkMinutes,
+                    chunkDurationSec = state.chunkDurationSec,
                     totalDurationMs = state.totalDurationMs,
                     partsCount = state.parts.size,
                     targetLanguage = state.targetLanguage,
                     onSelectChunkMinutes = onSelectChunkMinutes,
+                    onSelectChunkDurationSec = onSelectChunkDurationSec,
                     onSelectTargetLanguage = onSelectTargetLanguage,
                 )
             }
@@ -298,6 +310,18 @@ fun EpisodeSplitterScreen(
                         state = state,
                         onSaveToGallery = onSaveCutPartsToGallery,
                         onSaveToFiles = onSaveCutPartsToFiles,
+                        onCancelExport = onCancelBackgroundExport,
+                    )
+                }
+            }
+
+            // Batch Separate MP4 Export Progress / Save All Parts Card
+            if (state.isBatchExportingSeparate || state.batchSeparateParts.isNotEmpty()) {
+                item {
+                    SplitterBatchPartsStatusCard(
+                        state = state,
+                        onSaveAllToGallery = onSaveAllBatchPartsToGallery,
+                        onCancelExport = onCancelBackgroundExport,
                     )
                 }
             }
@@ -390,7 +414,7 @@ fun EpisodeSplitterScreen(
             ) {
                 Button(
                     onClick = onRecapSelectedParts,
-                    enabled = selectedCount > 0 && state.totalDurationMs > 0L && !state.isInspectingSource && !state.isExportingCutParts,
+                    enabled = selectedCount > 0 && state.totalDurationMs > 0L && !state.isInspectingSource && !isAnyExportRunning,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Gold400,
@@ -445,7 +469,7 @@ fun EpisodeSplitterScreen(
                         Switch(
                             checked = state.enableFastKeyframeCut,
                             onCheckedChange = onToggleFastKeyframeCut,
-                            enabled = !state.isExportingCutParts,
+                            enabled = !isAnyExportRunning,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Obsidian950,
                                 checkedTrackColor = EmeraldSuccessDark,
@@ -456,11 +480,37 @@ fun EpisodeSplitterScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.batch_split_part_badge_toggle),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold300,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = state.addPartBadgeOverlay,
+                            onCheckedChange = onTogglePartBadgeOverlay,
+                            enabled = !isAnyExportRunning,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = Gold400,
+                            ),
+                            modifier = Modifier.testTag("splitter_part_badge_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
                             onClick = onOpenSelectedInTimelineEditor,
-                            enabled = selectedCount > 0 && !state.isExportingCutParts,
+                            enabled = selectedCount > 0 && !isAnyExportRunning,
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, PurpleAccent400),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = PureWhite),
@@ -486,8 +536,8 @@ fun EpisodeSplitterScreen(
                         }
 
                         OutlinedButton(
-                            onClick = onExportCutPartsMp4,
-                            enabled = selectedCount > 0 && !state.isExportingCutParts,
+                            onClick = startCutExportWithPermission,
+                            enabled = selectedCount > 0 && !isAnyExportRunning,
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold300),
@@ -511,6 +561,34 @@ fun EpisodeSplitterScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = startSeparateBatchWithPermission,
+                        enabled = selectedCount > 0 && !isAnyExportRunning,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.75f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldSuccessDark),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("splitter_export_separate_mp4s_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DynamicFeed,
+                            contentDescription = null,
+                            tint = EmeraldSuccessDark,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.splitter_batch_separate_btn, selectedCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -742,12 +820,22 @@ private fun SplitterSourceCard(
 @Composable
 private fun SplitterChunkSelectorCard(
     chunkMinutes: Int,
+    chunkDurationSec: Int,
     totalDurationMs: Long,
     partsCount: Int,
     targetLanguage: RecapTargetLanguage,
     onSelectChunkMinutes: (Int) -> Unit,
+    onSelectChunkDurationSec: (Int) -> Unit,
     onSelectTargetLanguage: (RecapTargetLanguage) -> Unit,
 ) {
+    val activeDurationLabel = when {
+        chunkDurationSec == 60 -> "60s"
+        chunkDurationSec == 90 -> "90s"
+        chunkDurationSec == 180 -> "3m"
+        chunkDurationSec % 60 == 0 -> "${chunkDurationSec / 60}m"
+        else -> "${chunkDurationSec}s"
+    }
+
     Surface(
         color = PurpleCardElevated,
         shape = MaterialTheme.shapes.large,
@@ -791,7 +879,7 @@ private fun SplitterChunkSelectorCard(
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
                     ) {
                         Text(
-                            text = "$partsCount Parts • ${chunkMinutes}m",
+                            text = "$partsCount Parts • $activeDurationLabel",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Gold300,
@@ -801,13 +889,44 @@ private fun SplitterChunkSelectorCard(
                 }
             }
 
-            // Highlighted 4m, 5m, 7m, 8m, 10m, 15m chips
+            // TikTok / Shorts / IG Reels short-form presets (60s, 90s, 3m) + long episode presets (4m..15m)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                VideoPartSplitterEngine.PRESET_SHORT_SECONDS.forEach { sec ->
+                    val selected = chunkDurationSec == sec
+                    val chipText = when (sec) {
+                        60 -> "60s TikTok"
+                        90 -> "90s Reels"
+                        180 -> "3m Shorts"
+                        else -> "${sec}s"
+                    }
+                    Surface(
+                        color = if (selected) Gold400 else PurpleTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (selected) Gold400 else Gold400.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable { onSelectChunkDurationSec(sec) }
+                            .testTag("splitter_preset_${sec}s"),
+                    ) {
+                        Text(
+                            text = chipText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Obsidian950 else Gold300,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
                 VideoPartSplitterEngine.PRESET_CHUNK_MINUTES.forEach { mins ->
-                    val selected = chunkMinutes == mins
+                    val selected = chunkDurationSec == mins * 60
                     Surface(
                         color = if (selected) Gold400 else Obsidian950,
                         shape = CircleShape,
@@ -1080,7 +1199,17 @@ private fun SplitterCutExportStatusCard(
     state: EpisodeSplitterState,
     onSaveToGallery: () -> Unit,
     onSaveToFiles: () -> Unit,
+    onCancelExport: () -> Unit,
 ) {
+    if (state.isExportingCutParts) {
+        BackgroundExportProgressBanner(
+            title = "Mini Recap • Part Cut Export",
+            detail = "Cutting & exporting selected parts (${(state.cutExportProgress * 100).toInt()}%)…",
+            progress = state.cutExportProgress,
+            onCancelExport = onCancelExport,
+        )
+        return
+    }
     Surface(
         color = if (state.exportedCutFilePath != null) EmeraldTintDark else Obsidian900,
         shape = MaterialTheme.shapes.medium,
@@ -1094,20 +1223,7 @@ private fun SplitterCutExportStatusCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.isExportingCutParts) {
-                Text(
-                    text = "Cutting & exporting selected parts (${(state.cutExportProgress * 100).toInt()}%)…",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Gold300,
-                )
-                LinearProgressIndicator(
-                    progress = { state.cutExportProgress.coerceIn(0f, 1f) },
-                    color = Gold400,
-                    trackColor = Obsidian800,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else if (state.exportedCutFilePath != null) {
+            if (state.exportedCutFilePath != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

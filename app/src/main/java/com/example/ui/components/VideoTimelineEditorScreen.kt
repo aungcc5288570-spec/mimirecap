@@ -121,6 +121,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
 import com.example.data.AnimatedCaptionEngine
+import com.example.data.BatchSplitExportPlanner
 import com.example.data.BgmMixerEngine
 import com.example.data.CanvasLayoutMath
 import com.example.data.CopyrightShieldEngine
@@ -139,6 +140,7 @@ import com.example.model.DeviceSaveState
 import com.example.model.HardsubMaskConfig
 import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.ShieldColorTone
+import com.example.model.SplitExportDurationPreset
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
@@ -223,10 +225,17 @@ fun VideoTimelineEditorScreen(
     onOpenThumbnailMaker: (Long) -> Unit = {},
     smartFairUseScore: Int? = null,
     onAutoFixSmartFairUse: (() -> Unit)? = null,
+    onCancelExport: () -> Unit = {},
+    onSelectBatchPreset: (SplitExportDurationPreset) -> Unit = {},
+    onToggleBatchPartBadge: (Boolean) -> Unit = {},
+    onExportBatchSplitParts: () -> Unit = {},
+    onSaveAllBatchPartsToGallery: () -> Unit = {},
+    onSaveSingleBatchPartToGallery: (Int) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
 
     val context = LocalContext.current
+    val startSingleExportWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportVideo)
     val totalMs = state.totalDurationMs.coerceAtLeast(1_000L)
     val selectedClip = state.clips.firstOrNull { it.id == state.selectedClipId } ?: state.clips.firstOrNull()
     val ranges = remember(state.clips) { TimelineEditorEngine.computeClipRanges(state.clips) }
@@ -447,30 +456,19 @@ fun VideoTimelineEditorScreen(
             TimelineTopBar(
                 state = state,
                 onClose = onClose,
-                onExportVideo = onExportVideo,
+                onExportVideo = startSingleExportWithPermission,
                 onSaveExportedVideo = onSaveExportedVideo,
             )
 
             // Export status banner
             if (state.isExporting) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "Rendering MP4 ${(state.exportProgress * 100).roundToInt()}%…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Gold300,
-                    )
-                    LinearProgressIndicator(
-                        progress = { state.exportProgress.coerceIn(0f, 1f) },
-                        color = Gold400,
-                        trackColor = Obsidian950,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                BackgroundExportProgressBanner(
+                    title = "Rendering Edited MP4",
+                    detail = "Rendering MP4 ${(state.exportProgress * 100).roundToInt()}%…",
+                    progress = state.exportProgress,
+                    onCancelExport = onCancelExport,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             } else if (!state.exportedFilePath.isNullOrBlank()) {
                 val isSavingDevice = state.saveState is DeviceSaveState.Saving
                 Column(
@@ -721,13 +719,25 @@ fun VideoTimelineEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     when (state.activeToolPanel) {
-                        TimelineToolPanel.CLIPS -> ClipToolsPanel(
-                            selectedClip = selectedClip,
-                            clipCount = state.clips.size,
-                            onSplit = onSplitAtPlayhead,
-                            onDelete = onDeleteSelectedClip,
-                            onSpeedChange = onSelectedClipSpeedChange,
-                        )
+                        TimelineToolPanel.CLIPS -> {
+                            ClipToolsPanel(
+                                selectedClip = selectedClip,
+                                clipCount = state.clips.size,
+                                onSplit = onSplitAtPlayhead,
+                                onDelete = onDeleteSelectedClip,
+                                onSpeedChange = onSelectedClipSpeedChange,
+                            )
+                            HorizontalDivider(color = PurpleBorder.copy(alpha = 0.65f))
+                            TimelineBatchSplitExportCard(
+                                state = state,
+                                onSelectPreset = onSelectBatchPreset,
+                                onTogglePartBadge = onToggleBatchPartBadge,
+                                onExportBatchSplit = onExportBatchSplitParts,
+                                onSaveAllToGallery = onSaveAllBatchPartsToGallery,
+                                onSaveSinglePartToGallery = onSaveSingleBatchPartToGallery,
+                                onCancelExport = onCancelExport,
+                            )
+                        }
                         TimelineToolPanel.SUBTITLE_STYLE -> SubtitleStylePanel(
                             style = state.subtitleStyle,
                             hardsubMask = state.hardsubMask,
@@ -856,7 +866,7 @@ private fun TimelineTopBar(
         val hasExport = !state.exportedFilePath.isNullOrBlank()
         Button(
             onClick = if (hasExport) onSaveExportedVideo else onExportVideo,
-            enabled = !state.isExporting,
+            enabled = !state.isExporting && !state.isBatchExporting,
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (hasExport) EmeraldSuccessDark else Gold400,
@@ -1239,6 +1249,22 @@ private fun TimelinePreviewViewport(
                 config = state.watermarkConfig,
                 modifier = Modifier.align(wmAlignment),
             )
+
+            // Live Auto-Generated "PART 1 / N" Cover Badge Preview
+            if (state.partBadge.enabled || state.batchIncludePartBadge) {
+                val previewTotal = BatchSplitExportPlanner.estimatePartCount(
+                    totalDurationMs = state.totalDurationMs.coerceAtLeast(1_000L),
+                    partDurationSec = state.batchSplitDurationPreset.durationSec,
+                ).coerceAtLeast(1)
+                val badgeAlign = if (state.partBadge.topRight) Alignment.TopEnd else Alignment.TopStart
+                PartBadgeLivePreviewPill(
+                    partNumber = state.partBadge.partNumber.coerceAtLeast(1),
+                    totalParts = previewTotal,
+                    modifier = Modifier
+                        .align(badgeAlign)
+                        .padding(8.dp),
+                )
+            }
 
             // Live Reels / TikTok Animated Burmese Subtitle Overlay (Draggable X/Y via pointerInput)
             if (state.subtitleStyle.enabled) {

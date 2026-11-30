@@ -152,10 +152,12 @@ fun AudioVideoSyncPanel(
     onToggleBackgroundBoost: (Boolean) -> Unit = {},
     onBackgroundBoostGainChange: (Float) -> Unit = {},
     onEnvelopeFadeMsChange: (Long) -> Unit = {},
+    onCancelMuxExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAlignmentInspector by rememberSaveable { mutableStateOf(false) }
     var showBgmMixerPanel by rememberSaveable { mutableStateOf(syncConfig.bgmConfig.enabled) }
+    val startMuxWithPermission = rememberBackgroundExportStarter(onLaunchExport = onMuxSyncedMp4)
     val totalTimelineMs = (syncReport?.totalTimelineMs ?: result.durationMs).coerceAtLeast(1_000L)
     val isBusy = muxExportState is MuxExportState.Preparing || muxExportState is MuxExportState.Muxing
 
@@ -537,10 +539,7 @@ fun AudioVideoSyncPanel(
 
             // Progress or Mux Result Status Banner
             when (muxExportState) {
-                is MuxExportState.Preparing,
-                is MuxExportState.Muxing -> {
-                    val label = if (muxExportState is MuxExportState.Preparing) muxExportState.stepLabel else (muxExportState as MuxExportState.Muxing).stepLabel
-                    val progress = if (muxExportState is MuxExportState.Preparing) muxExportState.progress else (muxExportState as MuxExportState.Muxing).progress
+                is MuxExportState.Preparing -> {
                     Surface(
                         color = PurpleTintDark,
                         shape = MaterialTheme.shapes.small,
@@ -551,18 +550,26 @@ fun AudioVideoSyncPanel(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = label,
+                                text = muxExportState.stepLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Gold300,
                             )
                             LinearProgressIndicator(
-                                progress = { progress.coerceIn(0f, 1f) },
+                                progress = { muxExportState.progress.coerceIn(0f, 1f) },
                                 color = Gold400,
                                 trackColor = Obsidian950,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
+                }
+                is MuxExportState.Muxing -> {
+                    BackgroundExportProgressBanner(
+                        title = "Mini Recap • Synced MP4",
+                        detail = muxExportState.stepLabel,
+                        progress = muxExportState.progress,
+                        onCancelExport = onCancelMuxExport,
+                    )
                 }
                 is MuxExportState.Ready -> {
                     Surface(
@@ -680,7 +687,7 @@ fun AudioVideoSyncPanel(
                         }
                     } else {
                         Button(
-                            onClick = onMuxSyncedMp4,
+                            onClick = startMuxWithPermission,
                             enabled = !isBusy,
                             shape = MaterialTheme.shapes.small,
                             colors = ButtonDefaults.buttonColors(
@@ -740,7 +747,7 @@ fun AudioVideoSyncPanel(
                         )
                     }
                     OutlinedButton(
-                        onClick = onMuxSyncedMp4,
+                        onClick = startMuxWithPermission,
                         enabled = !isBusy && !isSavingToDevice,
                         shape = MaterialTheme.shapes.small,
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
