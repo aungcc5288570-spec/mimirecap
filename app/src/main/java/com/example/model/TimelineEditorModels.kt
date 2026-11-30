@@ -90,6 +90,31 @@ enum class CaptionAnimationStyle(
     KARAOKE_GLOW("Karaoke", "Glow"),
     WORD_BOX("Word Box", "Reels"),
     POP_BOUNCE("Pop Bounce", "TikTok"),
+    HORMOZI_PUNCH("Hormozi", "CapCut Pop"),
+    WORD_REVEAL("Type Reveal", "Word-by-Word"),
+}
+
+enum class CaptionPhraseGrouping(
+    val maxWords: Int,
+    val label: String,
+    val badge: String,
+) {
+    FULL_CUE(0, "Full Line", "All Words"),
+    PUNCH_3_WORDS(3, "3 Words", "Reels Punch"),
+    PUNCH_2_WORDS(2, "2 Words", "CapCut Fast"),
+    SINGLE_WORD(1, "1 Word", "Single Pop"),
+}
+
+enum class CapCutCaptionPreset(
+    val title: String,
+    val subtitle: String,
+    val previewAccentArgb: Long,
+) {
+    HORMOZI_GOLD("Hormozi Gold", "Bold Yellow Pop • 3 Words", 0xFFFFEA00L),
+    CAPCUT_PURPLE_BOX("CapCut Purple", "Reels Pill Box • 2 Words", 0xFFA855F7L),
+    TIKTOK_NEON("TikTok Neon", "Cyber Cyan Glow • 3 Words", 0xFF22D3EEL),
+    VIRAL_REVEAL("Viral Reveal", "Word-by-Word Impact", 0xFFFB7185L),
+    MYANMAR_CLASSIC("Myanmar Clean", "Classic Recap Subtitle", 0xFFFFFFFFL),
 }
 
 enum class WatermarkPosition(
@@ -146,6 +171,9 @@ data class SubtitleStyleConfig(
     val borderColorArgb: Long = 0xFF000000L,
     val captionAnimation: CaptionAnimationStyle = CaptionAnimationStyle.STATIC,
     val highlightColorArgb: Long = 0xFFF5C451L,
+    val phraseGrouping: CaptionPhraseGrouping = CaptionPhraseGrouping.FULL_CUE,
+    val highlightScaleMultiplier: Float = 1.18f,
+    val emphasizeUppercaseEnglish: Boolean = false,
 )
 
 data class CropSpec(

@@ -1,10 +1,14 @@
 package com.example
 
 import com.example.data.AnimatedCaptionEngine
+import com.example.model.CapCutCaptionPreset
 import com.example.model.CaptionAnimationStyle
+import com.example.model.CaptionPhraseGrouping
 import com.example.model.SrtCue
+import com.example.model.SubtitleStyleConfig
 import com.example.model.WatermarkPosition
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,10 +57,118 @@ class AnimatedCaptionEngineTest {
     @Test
     fun `POP_BOUNCE produces overshoot curve above 1_0 on word entry`() {
         val cue = SrtCue(index = 1, startMs = 0L, endMs = 4_000L, text = "Alpha Beta")
-        // Second word starts at 2000ms, overshoot peak around 20% of 2000ms = 2440ms
+        // Second word starts around 2078ms, overshoot peak around 2440ms
         val peakFrame = AnimatedCaptionEngine.computeCueFrame(cue, 2_440L, CaptionAnimationStyle.POP_BOUNCE)
         assertEquals(1, peakFrame.activeWordIndex)
         assertTrue("Expected bounce overshoot > 1.05f, got ${peakFrame.bounceScale}", peakFrame.bounceScale > 1.05f)
+    }
+
+    @Test
+    fun `HORMOZI_PUNCH and WORD_REVEAL emit slide offset and custom bounce peak on entry`() {
+        val cue = SrtCue(index = 1, startMs = 0L, endMs = 4_000L, text = "Watch This Scene Now")
+        val hormoziFrame = AnimatedCaptionEngine.computeCueFrame(
+            cue = cue,
+            timeMs = 150L,
+            style = CaptionAnimationStyle.HORMOZI_PUNCH,
+            phraseGrouping = CaptionPhraseGrouping.PUNCH_2_WORDS,
+            highlightScaleMultiplier = 1.28f,
+        )
+        assertEquals(0, hormoziFrame.activeWordIndex)
+        assertTrue("Expected Hormozi overshoot > 1.05f, got ${hormoziFrame.bounceScale}", hormoziFrame.bounceScale > 1.05f)
+        assertTrue("Expected slide-up entry offset > 0f, got ${hormoziFrame.slideOffsetFraction}", hormoziFrame.slideOffsetFraction > 0f)
+
+        val revealFrame = AnimatedCaptionEngine.computeCueFrame(
+            cue = cue,
+            timeMs = 50L,
+            style = CaptionAnimationStyle.WORD_REVEAL,
+        )
+        assertTrue("Expected WORD_REVEAL slide offset > 0f, got ${revealFrame.slideOffsetFraction}", revealFrame.slideOffsetFraction > 0f)
+    }
+
+    @Test
+    fun `phrase grouping slices words into rolling CapCut windows with matching local active index`() {
+        val cue = SrtCue(
+            index = 1,
+            startMs = 0L,
+            endMs = 5_000L,
+            text = "One Two Three Four Five",
+        )
+        val lateFrame2 = AnimatedCaptionEngine.computeCueFrame(
+            cue = cue,
+            timeMs = 3_500L,
+            style = CaptionAnimationStyle.HORMOZI_PUNCH,
+            phraseGrouping = CaptionPhraseGrouping.PUNCH_2_WORDS,
+        )
+        assertEquals(listOf("Three", "Four"), lateFrame2.visibleWords)
+        assertEquals(1, lateFrame2.visibleActiveWordIndex)
+        assertEquals(1, lateFrame2.chunkIndex)
+        assertEquals(3, lateFrame2.totalChunks)
+
+        val singleWordFrame = AnimatedCaptionEngine.computeCueFrame(
+            cue = cue,
+            timeMs = 4_500L,
+            style = CaptionAnimationStyle.HORMOZI_PUNCH,
+            phraseGrouping = CaptionPhraseGrouping.SINGLE_WORD,
+        )
+        assertEquals(listOf("Five"), singleWordFrame.visibleWords)
+        assertEquals(0, singleWordFrame.visibleActiveWordIndex)
+        assertEquals(5, singleWordFrame.totalChunks)
+    }
+
+    @Test
+    fun `formatWordForDisplay uppercases Latin text while keeping Burmese script intact`() {
+        val mixed = "ဒီအခန်းမှာ Watch This Now!"
+        assertEquals("ဒီအခန်းမှာ WATCH THIS NOW!", AnimatedCaptionEngine.formatWordForDisplay(mixed, true))
+        assertEquals(mixed, AnimatedCaptionEngine.formatWordForDisplay(mixed, false))
+    }
+
+    @Test
+    fun `applyCapCutPreset configures all viral styles cleanly`() {
+        val base = SubtitleStyleConfig()
+
+        val hormozi = AnimatedCaptionEngine.applyCapCutPreset(base, CapCutCaptionPreset.HORMOZI_GOLD)
+        assertEquals(CaptionAnimationStyle.HORMOZI_PUNCH, hormozi.captionAnimation)
+        assertEquals(CaptionPhraseGrouping.PUNCH_3_WORDS, hormozi.phraseGrouping)
+        assertEquals(0xFFFFEA00L, hormozi.highlightColorArgb)
+        assertTrue(hormozi.emphasizeUppercaseEnglish)
+
+        val purpleBox = AnimatedCaptionEngine.applyCapCutPreset(base, CapCutCaptionPreset.CAPCUT_PURPLE_BOX)
+        assertEquals(CaptionAnimationStyle.WORD_BOX, purpleBox.captionAnimation)
+        assertEquals(CaptionPhraseGrouping.PUNCH_2_WORDS, purpleBox.phraseGrouping)
+
+        val viralReveal = AnimatedCaptionEngine.applyCapCutPreset(base, CapCutCaptionPreset.VIRAL_REVEAL)
+        assertEquals(CaptionAnimationStyle.WORD_REVEAL, viralReveal.captionAnimation)
+        assertTrue(viralReveal.emphasizeUppercaseEnglish)
+
+        val neon = AnimatedCaptionEngine.applyCapCutPreset(base, CapCutCaptionPreset.TIKTOK_NEON)
+        assertEquals(CaptionAnimationStyle.KARAOKE_GLOW, neon.captionAnimation)
+        assertEquals(0xFF22D3EEL, neon.highlightColorArgb)
+
+        val classic = AnimatedCaptionEngine.applyCapCutPreset(hormozi, CapCutCaptionPreset.MYANMAR_CLASSIC)
+        assertEquals(CaptionAnimationStyle.STATIC, classic.captionAnimation)
+        assertEquals(CaptionPhraseGrouping.FULL_CUE, classic.phraseGrouping)
+    }
+
+    @Test
+    fun `computeExportCacheKey distinguishes phrase grouping and uppercase flags`() {
+        val cue = SrtCue(index = 0, startMs = 0L, endMs = 2_000L, text = "Hello World")
+        val frame = AnimatedCaptionEngine.computeCueFrame(cue, 500L, CaptionAnimationStyle.HORMOZI_PUNCH)
+
+        val keyLower = AnimatedCaptionEngine.computeExportCacheKey(
+            cueIndex = 0,
+            frame = frame,
+            style = CaptionAnimationStyle.HORMOZI_PUNCH,
+            phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+            uppercaseEnglish = false,
+        )
+        val keyUpper = AnimatedCaptionEngine.computeExportCacheKey(
+            cueIndex = 0,
+            frame = frame,
+            style = CaptionAnimationStyle.HORMOZI_PUNCH,
+            phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+            uppercaseEnglish = true,
+        )
+        assertNotEquals(keyLower, keyUpper)
     }
 
     @Test
@@ -72,3 +184,4 @@ class AnimatedCaptionEngineTest {
         assertTrue(bottomRight.backgroundAnchorX > 0f && bottomRight.backgroundAnchorY < 0f)
     }
 }
+

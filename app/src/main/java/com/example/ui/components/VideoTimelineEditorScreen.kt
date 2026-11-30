@@ -1822,7 +1822,15 @@ private fun SubtitleStylePanel(
         }
     }
 
-    // 2. "ဖောင့်" Burmese Font Picker
+    // 2. CapCut / Reels Word-by-Word Animated Subtitles (Templates, Live Stage, Grouping & Style)
+    CaptionAnimationControls(
+        style = style,
+        onUpdateStyle = onUpdateStyle,
+    )
+
+    HorizontalDivider(color = PurpleBorder)
+
+    // 3. "ဖောင့်" Burmese Font Picker
     Text(
         text = stringResource(R.string.subtitle_font_label),
         style = MaterialTheme.typography.labelMedium,
@@ -2248,12 +2256,7 @@ private fun SubtitleStylePanel(
 
     HorizontalDivider(color = PurpleBorder)
 
-    // 7. Caption Animation & Background Pill Color
-    CaptionAnimationControls(
-        style = style,
-        onUpdateStyle = onUpdateStyle,
-    )
-
+    // 7. Background Pill Color
     Text(
         text = stringResource(R.string.subtitle_bg_color_label),
         style = MaterialTheme.typography.labelMedium,

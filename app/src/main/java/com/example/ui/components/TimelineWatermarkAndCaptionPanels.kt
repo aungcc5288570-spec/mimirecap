@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,7 +90,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AnimatedCaptionEngine
 import com.example.data.SharedPreferencesWatermarkStore
+import com.example.model.CapCutCaptionPreset
 import com.example.model.CaptionAnimationStyle
+import com.example.model.CaptionPhraseGrouping
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.WatermarkConfig
@@ -106,6 +112,7 @@ import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -124,6 +131,7 @@ fun LiveAnimatedCaptionPreview(
     if (!style.enabled) return
     val activeStyle = style.captionAnimation
     val borderColor = Color(style.borderColorArgb)
+    val density = LocalDensity.current
     val dragOutline = if (isDragHighlighted) {
         BorderStroke(1.2.dp, Gold400.copy(alpha = 0.85f))
     } else {
@@ -167,8 +175,14 @@ fun LiveAnimatedCaptionPreview(
             modifier = Modifier.testTag("timeline_subtitle_preview"),
         ) {
             if (activeStyle == CaptionAnimationStyle.STATIC) {
+                val staticText = remember(cue?.text, fallbackText, style.emphasizeUppercaseEnglish) {
+                    AnimatedCaptionEngine.formatWordForDisplay(
+                        word = cue?.text ?: fallbackText,
+                        emphasizeUppercaseEnglish = style.emphasizeUppercaseEnglish,
+                    )
+                }
                 OutlinedCaptionText(
-                    text = cue?.text ?: fallbackText,
+                    text = staticText,
                     fontFamily = fontFamily,
                     fontSize = style.fontSizeSp.sp,
                     lineHeight = (style.fontSizeSp * 1.38f).sp,
@@ -188,8 +202,25 @@ fun LiveAnimatedCaptionPreview(
                     text = fallbackText,
                 )
                 val safePlayhead = if (cue != null) playheadMs else (playheadMs % 4_000L)
-                val frame = remember(previewCue, safePlayhead, activeStyle) {
-                    AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, activeStyle)
+                val frame = remember(
+                    previewCue,
+                    safePlayhead,
+                    activeStyle,
+                    style.phraseGrouping,
+                    style.highlightScaleMultiplier,
+                ) {
+                    AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, style)
+                }
+                val rawWords = if (activeStyle == CaptionAnimationStyle.WORD_REVEAL) {
+                    val revealLimit = (frame.visibleActiveWordIndex + 1).coerceIn(1, frame.visibleWords.size.coerceAtLeast(1))
+                    frame.visibleWords.take(revealLimit)
+                } else {
+                    frame.visibleWords
+                }
+                val displayWords = remember(rawWords, style.emphasizeUppercaseEnglish) {
+                    rawWords.map { word ->
+                        AnimatedCaptionEngine.formatWordForDisplay(word, style.emphasizeUppercaseEnglish)
+                    }
                 }
                 val highlightColor = Color(style.highlightColorArgb)
                 val baseColor = Color(style.textColorArgb)
@@ -202,9 +233,9 @@ fun LiveAnimatedCaptionPreview(
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    frame.words.forEachIndexed { idx, word ->
-                        val isActive = idx == frame.activeWordIndex
-                        val isSpoken = idx < frame.activeWordIndex
+                    displayWords.forEachIndexed { idx, word ->
+                        val isActive = idx == frame.visibleActiveWordIndex
+                        val isSpoken = idx < frame.visibleActiveWordIndex
 
                         when (activeStyle) {
                             CaptionAnimationStyle.WORD_BOX -> {
@@ -265,6 +296,46 @@ fun LiveAnimatedCaptionPreview(
                                     modifier = Modifier.graphicsLayer {
                                         scaleX = tokenScale
                                         scaleY = tokenScale
+                                    },
+                                )
+                            }
+
+                            CaptionAnimationStyle.HORMOZI_PUNCH,
+                            CaptionAnimationStyle.WORD_REVEAL -> {
+                                val tokenScale = if (isActive) frame.bounceScale else 1.0f
+                                val slidePx = if (isActive) {
+                                    with(density) { (frame.slideOffsetFraction * 7f).dp.toPx() }
+                                } else {
+                                    0f
+                                }
+                                val fillColor = when {
+                                    isActive -> highlightColor
+                                    isSpoken || activeStyle == CaptionAnimationStyle.WORD_REVEAL -> baseColor
+                                    else -> baseColor.copy(alpha = 0.72f)
+                                }
+                                val weight = if (isActive || activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH) {
+                                    FontWeight.ExtraBold
+                                } else {
+                                    FontWeight.SemiBold
+                                }
+                                OutlinedCaptionText(
+                                    text = word,
+                                    fontFamily = fontFamily,
+                                    fontSize = style.fontSizeSp.sp,
+                                    lineHeight = (style.fontSizeSp * 1.32f).sp,
+                                    fillColor = fillColor,
+                                    borderColor = borderColor,
+                                    borderSizePx = style.borderSizePx,
+                                    fontWeight = weight,
+                                    shadow = if (isActive) {
+                                        Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 10f)
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = tokenScale
+                                        scaleY = tokenScale
+                                        translationY = slidePx
                                     },
                                 )
                             }
@@ -781,95 +852,467 @@ fun CaptionAnimationControls(
     style: SubtitleStyleConfig,
     onUpdateStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = Gold400,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = stringResource(R.string.caption_anim_label),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Slate200,
-        )
+    var showHighlightHexDialog by remember { mutableStateOf(false) }
+    val sampleFontFamily = remember(style.font) {
+        FontFamily(Font(style.font.fontResId))
     }
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CaptionAnimationStyle.entries.forEach { animOption ->
-            val selected = style.captionAnimation == animOption
-            Surface(
-                color = if (selected) GoldTintDark else Obsidian950,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .minimumInteractiveComponentSize()
-                    .clickable { onUpdateStyle { it.copy(captionAnimation = animOption) } }
-                    .testTag("timeline_caption_anim_${animOption.name}"),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Gold400,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.caption_anim_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Slate200,
+            )
+        }
+
+        // 1-Tap CapCut / Reels Templates
+        Text(
+            text = stringResource(R.string.capcut_presets_label),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = Gold300,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CapCutCaptionPreset.entries.forEach { preset ->
+                val isSelected = remember(style, preset) {
+                    AnimatedCaptionEngine.applyCapCutPreset(style, preset) == style
+                }
+                Surface(
+                    color = if (isSelected) GoldTintDark else Obsidian950,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, if (isSelected) Gold400 else PurpleBorder),
+                    modifier = Modifier
+                        .width(156.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            onUpdateStyle { current ->
+                                AnimatedCaptionEngine.applyCapCutPreset(current, preset)
+                            }
+                        }
+                        .testTag("timeline_capcut_preset_${preset.name}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(Color(preset.previewAccentArgb))
+                                .border(1.dp, PureWhite.copy(alpha = 0.7f), CircleShape),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = preset.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) Gold300 else PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = if (isSelected) Gold400 else Slate400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auto-looping Live CapCut Word Animation mini sample stage
+        CapCutLiveSampleStage(
+            style = style,
+            fontFamily = sampleFontFamily,
+        )
+
+        // 6 Animation Modes (2 rows x 3 cards so labels stay spacious)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CaptionAnimationStyle.entries.chunked(3).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowItems.forEach { animOption ->
+                        val selected = style.captionAnimation == animOption
+                        Surface(
+                            color = if (selected) GoldTintDark else Obsidian950,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    onUpdateStyle { it.copy(captionAnimation = animOption, enabled = true) }
+                                }
+                                .testTag("timeline_caption_anim_${animOption.name}"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = animOption.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Gold300 else PureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = animOption.badge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = if (selected) Gold400 else Slate400,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (style.captionAnimation != CaptionAnimationStyle.STATIC) {
+            // Phrase Grouping (Full / 3 Words / 2 Words / 1 Word)
+            Text(
+                text = stringResource(R.string.capcut_phrase_grouping_label),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Slate200,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                CaptionPhraseGrouping.entries.forEach { group ->
+                    val selected = style.phraseGrouping == group
+                    Surface(
+                        color = if (selected) GoldTintDark else Obsidian950,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { onUpdateStyle { it.copy(phraseGrouping = group) } }
+                            .testTag("timeline_caption_group_${group.name}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = group.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Gold300 else PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = group.badge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                color = if (selected) Gold400 else Slate400,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Highlight Color Swatches + Hex Color Picker Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.caption_highlight_color_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate200,
+                )
+                Surface(
+                    color = PurpleTintDark,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { showHighlightHexDialog = true }
+                        .testTag("timeline_highlight_color_hex_btn"),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Color(style.highlightColorArgb))
+                                .border(1.dp, PureWhite.copy(alpha = 0.7f), CircleShape),
+                        )
+                        Text(
+                            text = AnimatedCaptionEngine.formatHexColor(style.highlightColorArgb),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Colorize,
+                            contentDescription = "Highlight hex color picker",
+                            tint = Gold400,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val highlightSwatches = listOf(
+                    "gold" to 0xFFF5C451L,
+                    "yellow" to 0xFFFFEA00L,
+                    "purple" to 0xFFC084FCL,
+                    "cyan" to 0xFF22D3EEL,
+                    "emerald" to 0xFF34D399L,
+                    "rose" to 0xFFFB7185L,
+                )
+                highlightSwatches.forEach { (key, argb) ->
+                    val isSelected = (style.highlightColorArgb and 0x00FFFFFFL) == (argb and 0x00FFFFFFL)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) PureWhite else PurpleBorder,
+                                shape = CircleShape,
+                            )
+                            .clickable { onUpdateStyle { it.copy(highlightColorArgb = argb) } }
+                            .testTag("timeline_highlight_color_$key"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color(AnimatedCaptionEngine.contrastInkOnColor(argb)),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pop Strength Slider for bounce-capable styles
+            if (
+                style.captionAnimation == CaptionAnimationStyle.POP_BOUNCE ||
+                style.captionAnimation == CaptionAnimationStyle.HORMOZI_PUNCH ||
+                style.captionAnimation == CaptionAnimationStyle.WORD_REVEAL
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.capcut_pop_strength_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate200,
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2fx", style.highlightScaleMultiplier),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                            modifier = Modifier.testTag("timeline_caption_pop_scale_value"),
+                        )
+                    }
+                    Slider(
+                        value = style.highlightScaleMultiplier.coerceIn(1.04f, 1.36f),
+                        onValueChange = { scale ->
+                            onUpdateStyle { it.copy(highlightScaleMultiplier = scale) }
+                        },
+                        valueRange = 1.04f..1.36f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Gold400,
+                            activeTrackColor = Gold400,
+                            inactiveTrackColor = Obsidian800,
+                        ),
+                        modifier = Modifier.testTag("timeline_caption_pop_scale_slider"),
+                    )
+                }
+            }
+
+            // ALL-CAPS English Toggle
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, PurpleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = animOption.label,
+                        text = stringResource(R.string.capcut_uppercase_toggle),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) Gold300 else PureWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        color = PureWhite,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = animOption.badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = if (selected) Gold400 else Slate400,
-                        maxLines = 1,
+                    Switch(
+                        checked = style.emphasizeUppercaseEnglish,
+                        onCheckedChange = { checked ->
+                            onUpdateStyle { it.copy(emphasizeUppercaseEnglish = checked) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                            uncheckedTrackColor = Obsidian800,
+                        ),
+                        modifier = Modifier.testTag("timeline_caption_uppercase_switch"),
                     )
                 }
             }
         }
     }
 
-    if (style.captionAnimation != CaptionAnimationStyle.STATIC) {
-        Text(
-            text = stringResource(R.string.caption_highlight_color_label),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = Slate200,
+    if (showHighlightHexDialog) {
+        HexColorPickerDialog(
+            title = stringResource(R.string.caption_highlight_color_label),
+            initialArgb = style.highlightColorArgb,
+            onConfirmColor = { chosen ->
+                onUpdateStyle { it.copy(highlightColorArgb = chosen) }
+                showHighlightHexDialog = false
+            },
+            onDismiss = { showHighlightHexDialog = false },
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val highlightSwatches = listOf(
-                "gold" to 0xFFF5C451L,
-                "yellow" to 0xFFFFEA00L,
-                "purple" to 0xFFC084FCL,
-                "cyan" to 0xFF22D3EEL,
-                "emerald" to 0xFF34D399L,
-                "rose" to 0xFFFB7185L,
-            )
-            highlightSwatches.forEach { (key, argb) ->
-                val isSelected = style.highlightColorArgb == argb
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb))
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = if (isSelected) PureWhite else PurpleBorder,
-                            shape = CircleShape,
-                        )
-                        .clickable { onUpdateStyle { it.copy(highlightColorArgb = argb) } }
-                        .testTag("timeline_highlight_color_$key"),
+    }
+}
+
+@Composable
+private fun CapCutLiveSampleStage(
+    style: SubtitleStyleConfig,
+    fontFamily: FontFamily,
+) {
+    val sampleCue = remember {
+        SrtCue(
+            index = 0,
+            startMs = 0L,
+            endMs = 3_200L,
+            text = "ဒီအခန်းမှာ Watch This Now!",
+        )
+    }
+    var loopPlayheadMs by remember { mutableLongStateOf(400L) }
+
+    LaunchedEffect(style.captionAnimation, style.phraseGrouping) {
+        while (true) {
+            delay(45L)
+            loopPlayheadMs = (loopPlayheadMs + 45L) % 3_200L
+        }
+    }
+
+    val stageStyle = remember(style) {
+        style.copy(
+            enabled = true,
+            fontSizeSp = style.fontSizeSp.coerceIn(13f, 20f),
+        )
+    }
+
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_capcut_live_stage"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(
+                    color = PurpleTintDark,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.6f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.capcut_live_stage_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    text = "${style.captionAnimation.label} • ${style.phraseGrouping.label}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Slate400,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                LiveAnimatedCaptionPreview(
+                    cue = sampleCue,
+                    fallbackText = sampleCue.text,
+                    playheadMs = loopPlayheadMs,
+                    style = stageStyle,
+                    fontFamily = fontFamily,
+                    isDragHighlighted = false,
                 )
             }
         }

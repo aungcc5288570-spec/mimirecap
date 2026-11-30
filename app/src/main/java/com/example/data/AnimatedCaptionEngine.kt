@@ -1,9 +1,14 @@
 package com.example.data
 
+import com.example.model.BurmeseSubtitleFont
+import com.example.model.CapCutCaptionPreset
 import com.example.model.CaptionAnimationStyle
+import com.example.model.CaptionPhraseGrouping
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.WatermarkPosition
+import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class AnimatedCueFrame(
@@ -12,6 +17,11 @@ data class AnimatedCueFrame(
     val wordProgress: Float,
     val cueProgress: Float,
     val bounceScale: Float,
+    val visibleWords: List<String> = words,
+    val visibleActiveWordIndex: Int = activeWordIndex,
+    val chunkIndex: Int = 0,
+    val totalChunks: Int = 1,
+    val slideOffsetFraction: Float = 0f,
 )
 
 data class WatermarkAnchor(
@@ -22,7 +32,8 @@ data class WatermarkAnchor(
 )
 
 /**
- * Pure-Kotlin engine driving Reels/TikTok animated word timing & Burmese syllable-safe
+ * Pure-Kotlin engine driving CapCut/Reels/TikTok word-by-word animated timing,
+ * rolling phrase chunking (1/2/3 words or full line), and Burmese syllable-safe
  * segmentation so live Compose preview and burned-in MP4 export stay frame-accurate.
  */
 object AnimatedCaptionEngine {
@@ -37,7 +48,6 @@ object AnimatedCaptionEngine {
             if (token.length > 10 && containsMyanmarScript(token)) {
                 result.addAll(chunkMyanmarToken(token, targetClustersPerChunk = 4))
             } else if (token.length > 20) {
-                // Long unbroken non-Myanmar string fallback
                 var idx = 0
                 while (idx < token.length) {
                     val end = (idx + 8).coerceAtMost(token.length)
@@ -51,10 +61,40 @@ object AnimatedCaptionEngine {
         return result.ifEmpty { listOf(normalized) }
     }
 
+    fun formatWordForDisplay(word: String, emphasizeUppercaseEnglish: Boolean): String {
+        if (!emphasizeUppercaseEnglish || word.isEmpty()) return word
+        // Uppercases ASCII/Latin letters without altering Myanmar script codepoints
+        val sb = StringBuilder(word.length)
+        for (ch in word) {
+            if (ch in 'a'..'z') {
+                sb.append(ch.uppercaseChar())
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun computeCueFrame(
+        cue: SrtCue,
+        timeMs: Long,
+        style: SubtitleStyleConfig,
+    ): AnimatedCueFrame {
+        return computeCueFrame(
+            cue = cue,
+            timeMs = timeMs,
+            style = style.captionAnimation,
+            phraseGrouping = style.phraseGrouping,
+            highlightScaleMultiplier = style.highlightScaleMultiplier,
+        )
+    }
+
     fun computeCueFrame(
         cue: SrtCue,
         timeMs: Long,
         style: CaptionAnimationStyle,
+        phraseGrouping: CaptionPhraseGrouping = CaptionPhraseGrouping.FULL_CUE,
+        highlightScaleMultiplier: Float = 1.18f,
     ): AnimatedCueFrame {
         val words = tokenizeForAnimation(cue.text)
         if (words.isEmpty()) {
@@ -64,6 +104,8 @@ object AnimatedCaptionEngine {
                 wordProgress = 0f,
                 cueProgress = 0f,
                 bounceScale = 1f,
+                visibleWords = emptyList(),
+                visibleActiveWordIndex = -1,
             )
         }
 
@@ -77,27 +119,77 @@ object AnimatedCaptionEngine {
                 wordProgress = 0f,
                 cueProgress = cueProgress,
                 bounceScale = 1f,
+                visibleWords = words,
+                visibleActiveWordIndex = -1,
+                chunkIndex = 0,
+                totalChunks = 1,
+                slideOffsetFraction = 0f,
             )
         }
 
-        val scaledPos = cueProgress * words.size.toFloat()
-        val activeIdx = scaledPos.toInt().coerceIn(0, words.lastIndex)
-        val wordProgress = (scaledPos - activeIdx.toFloat()).coerceIn(0f, 1f)
+        val timings = computeBlendedWordRanges(words)
+        var activeIdx = timings.indexOfFirst { cueProgress >= it.first && cueProgress < it.second }
+        if (activeIdx < 0) activeIdx = words.lastIndex
+        val activeRange = timings[activeIdx]
+        val span = (activeRange.second - activeRange.first).coerceAtLeast(0.0001f)
+        val wordProgress = ((cueProgress - activeRange.first) / span).coerceIn(0f, 1f)
 
-        val bounceScale = if (style == CaptionAnimationStyle.POP_BOUNCE) {
-            when {
-                wordProgress < 0.22f -> {
-                    val t = wordProgress / 0.22f
-                    0.88f + (1.18f - 0.88f) * t
+        val peakScale = highlightScaleMultiplier.coerceIn(1.04f, 1.38f)
+        val settleScale = (1f + (peakScale - 1f) * 0.28f).coerceAtLeast(1.02f)
+
+        val bounceScale = when (style) {
+            CaptionAnimationStyle.POP_BOUNCE,
+            CaptionAnimationStyle.HORMOZI_PUNCH -> {
+                when {
+                    wordProgress < 0.22f -> {
+                        val t = wordProgress / 0.22f
+                        0.88f + (peakScale - 0.88f) * t
+                    }
+                    wordProgress < 0.55f -> {
+                        val t = (wordProgress - 0.22f) / 0.33f
+                        peakScale + (settleScale - peakScale) * t
+                    }
+                    else -> settleScale
                 }
-                wordProgress < 0.55f -> {
-                    val t = (wordProgress - 0.22f) / 0.33f
-                    1.18f + (1.03f - 1.18f) * t
-                }
-                else -> 1.03f
             }
+            CaptionAnimationStyle.WORD_REVEAL -> {
+                if (wordProgress < 0.25f) {
+                    val t = wordProgress / 0.25f
+                    0.90f + ((1f + (peakScale - 1f) * 0.5f) - 0.90f) * t
+                } else {
+                    1.0f
+                }
+            }
+            else -> 1.0f
+        }
+
+        val slideOffsetFraction = when (style) {
+            CaptionAnimationStyle.HORMOZI_PUNCH,
+            CaptionAnimationStyle.WORD_REVEAL -> {
+                if (wordProgress < 0.28f) (1f - wordProgress / 0.28f) else 0f
+            }
+            else -> 0f
+        }
+
+        val groupSize = phraseGrouping.maxWords
+        val (visibleWords, visibleActiveIdx, chunkIdx, totalChunks) = if (groupSize > 0 && words.size > groupSize) {
+            val total = ceil(words.size.toDouble() / groupSize.toDouble()).toInt().coerceAtLeast(1)
+            val cIdx = (activeIdx / groupSize).coerceIn(0, total - 1)
+            val start = cIdx * groupSize
+            val end = (start + groupSize).coerceAtMost(words.size)
+            SliceWindow(
+                visibleWords = words.subList(start, end),
+                visibleActiveIdx = (activeIdx - start).coerceIn(0, (end - start - 1).coerceAtLeast(0)),
+                chunkIdx = cIdx,
+                totalChunks = total,
+            )
         } else {
-            1.0f
+            SliceWindow(
+                visibleWords = words,
+                visibleActiveIdx = activeIdx,
+                chunkIdx = 0,
+                totalChunks = 1,
+            )
         }
 
         return AnimatedCueFrame(
@@ -106,20 +198,145 @@ object AnimatedCaptionEngine {
             wordProgress = wordProgress,
             cueProgress = cueProgress,
             bounceScale = bounceScale,
+            visibleWords = visibleWords,
+            visibleActiveWordIndex = visibleActiveIdx,
+            chunkIndex = chunkIdx,
+            totalChunks = totalChunks,
+            slideOffsetFraction = slideOffsetFraction,
         )
+    }
+
+    private data class SliceWindow(
+        val visibleWords: List<String>,
+        val visibleActiveIdx: Int,
+        val chunkIdx: Int,
+        val totalChunks: Int,
+    )
+
+    private fun computeBlendedWordRanges(words: List<String>): List<Pair<Float, Float>> {
+        val n = words.size
+        if (n <= 1) return listOf(0f to 1f)
+
+        val clusterCounts = words.map { word ->
+            if (containsMyanmarScript(word)) {
+                splitMyanmarClusters(word).size.coerceAtLeast(1).toFloat()
+            } else {
+                word.length.coerceAtLeast(1).toFloat()
+            }
+        }
+        val totalClusters = clusterCounts.sum().coerceAtLeast(1f)
+        val uniformWeight = 1f / n.toFloat()
+
+        // Blend 65% uniform rhythm + 35% syllable/character weight for natural Reels pacing
+        val rawWeights = clusterCounts.map { c ->
+            0.65f * uniformWeight + 0.35f * (c / totalClusters)
+        }
+        val normSum = rawWeights.sum().coerceAtLeast(0.0001f)
+
+        val ranges = ArrayList<Pair<Float, Float>>(n)
+        var cursor = 0f
+        rawWeights.forEachIndexed { idx, w ->
+            val fraction = w / normSum
+            val next = if (idx == n - 1) 1f else (cursor + fraction).coerceAtMost(1f)
+            ranges += cursor to next
+            cursor = next
+        }
+        return ranges
     }
 
     fun computeExportCacheKey(
         cueIndex: Int,
         frame: AnimatedCueFrame,
         style: CaptionAnimationStyle,
+        phraseGrouping: CaptionPhraseGrouping = CaptionPhraseGrouping.FULL_CUE,
+        uppercaseEnglish: Boolean = false,
     ): String {
-        val scaleStep = if (style == CaptionAnimationStyle.POP_BOUNCE) {
-            (frame.bounceScale * 20f).roundToInt()
-        } else {
-            0
+        val scaleStep = when (style) {
+            CaptionAnimationStyle.POP_BOUNCE,
+            CaptionAnimationStyle.HORMOZI_PUNCH,
+            CaptionAnimationStyle.WORD_REVEAL -> (frame.bounceScale * 20f).roundToInt()
+            else -> 0
         }
-        return "$cueIndex:${style.name}:${frame.activeWordIndex}:$scaleStep"
+        val slideStep = (frame.slideOffsetFraction * 8f).roundToInt()
+        return "$cueIndex:${style.name}:${phraseGrouping.name}:$uppercaseEnglish:${frame.chunkIndex}:${frame.visibleActiveWordIndex}:$scaleStep:$slideStep"
+    }
+
+    fun applyCapCutPreset(
+        current: SubtitleStyleConfig,
+        preset: CapCutCaptionPreset,
+    ): SubtitleStyleConfig {
+        return when (preset) {
+            CapCutCaptionPreset.HORMOZI_GOLD -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 22f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF000000L,
+                borderSizePx = 4.0f,
+                backgroundColorArgb = 0x00000000L,
+                captionAnimation = CaptionAnimationStyle.HORMOZI_PUNCH,
+                highlightColorArgb = 0xFFFFEA00L,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+                highlightScaleMultiplier = 1.22f,
+                emphasizeUppercaseEnglish = true,
+            )
+            CapCutCaptionPreset.CAPCUT_PURPLE_BOX -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 20f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF090711L,
+                borderSizePx = 2.5f,
+                backgroundColorArgb = 0xCC1E1233L,
+                captionAnimation = CaptionAnimationStyle.WORD_BOX,
+                highlightColorArgb = 0xFFF5C451L,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_2_WORDS,
+                highlightScaleMultiplier = 1.16f,
+                emphasizeUppercaseEnglish = false,
+            )
+            CapCutCaptionPreset.TIKTOK_NEON -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.MYANMAR_SANS_PRO,
+                fontSizeSp = 20f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF090711L,
+                borderSizePx = 3.0f,
+                backgroundColorArgb = 0x99090711L,
+                captionAnimation = CaptionAnimationStyle.KARAOKE_GLOW,
+                highlightColorArgb = 0xFF22D3EEL,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+                highlightScaleMultiplier = 1.15f,
+                emphasizeUppercaseEnglish = false,
+            )
+            CapCutCaptionPreset.VIRAL_REVEAL -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 21f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF000000L,
+                borderSizePx = 3.5f,
+                backgroundColorArgb = 0x00000000L,
+                captionAnimation = CaptionAnimationStyle.WORD_REVEAL,
+                highlightColorArgb = 0xFFFB7185L,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+                highlightScaleMultiplier = 1.20f,
+                emphasizeUppercaseEnglish = true,
+            )
+            CapCutCaptionPreset.MYANMAR_CLASSIC -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 16f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF000000L,
+                borderSizePx = 2.0f,
+                backgroundColorArgb = 0xCC090711L,
+                captionAnimation = CaptionAnimationStyle.STATIC,
+                highlightColorArgb = 0xFFF5C451L,
+                phraseGrouping = CaptionPhraseGrouping.FULL_CUE,
+                highlightScaleMultiplier = 1.12f,
+                emphasizeUppercaseEnglish = false,
+            )
+        }
     }
 
     fun computeWatermarkAnchor(position: WatermarkPosition): WatermarkAnchor {
@@ -202,7 +419,7 @@ object AnimatedCaptionEngine {
     fun formatHexColor(argb: Long, includeAlpha: Boolean = false): String {
         val masked = if (includeAlpha) (argb and 0xFFFFFFFFL) else (argb and 0x00FFFFFFL)
         val width = if (includeAlpha) 8 else 6
-        return "#" + masked.toString(16).uppercase().padStart(width, '0')
+        return "#" + masked.toString(16).uppercase(Locale.US).padStart(width, '0')
     }
 
     private fun containsMyanmarScript(text: String): Boolean {
@@ -235,7 +452,6 @@ object AnimatedCaptionEngine {
         }
         if (sb.isNotEmpty()) {
             if (chunks.isNotEmpty() && count == 1) {
-                // Merge trailing orphan 1-cluster fragment into previous chunk for visual balance
                 val last = chunks.removeAt(chunks.lastIndex)
                 chunks.add(last + sb.toString())
             } else {
@@ -259,7 +475,6 @@ object AnimatedCaptionEngine {
             } else if (isCombining) {
                 current.append(ch)
             } else if (current.last().code == 0x1039) {
-                // Virama (\u1039) stacks the next consonant onto the current cluster
                 current.append(ch)
             } else {
                 clusters.add(current.toString())
