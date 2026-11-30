@@ -210,7 +210,7 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
                 "Key middle developments, turning points, and important dialogue highlights translated smoothly for narration.",
                 "Main analytical takeaways and concluding summary structured sequentially for .srt timing.",
                 "Core thematic highlight and closing callout aligned cleanly with timestamps.",
-                "Note: Demo translation preview generated without an active Gemini or Groq API key.",
+                "Note: Demo translation preview generated without an active Gemini API key.",
             )
         }
 

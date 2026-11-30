@@ -196,7 +196,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val edgeVoice = resolveFreeFallbackEdgeVoice(config, profile, text)
         val workingMp3 = outMp3File
             ?: File(cacheDir ?: outWavFile?.parentFile ?: File("."), "edge_tmp_${System.nanoTime()}.mp3")
-        val synthesizedMp3 = edgeFreeTts.synthesizeToMp3FileBlocking(
+        val edgeResult = edgeFreeTts.synthesizeFileWithSourceBlocking(
             text = text,
             outMp3File = workingMp3,
             voiceName = edgeVoice,
@@ -204,9 +204,19 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             pitch = pitch,
             cacheDir = cacheDir,
         )
+        val synthesizedMp3 = edgeResult.mp3File
+        val isMaleTarget = !EdgeFreeTtsClient.isLikelyFemaleVoiceName(edgeVoice) &&
+            profile != BurmeseVoiceProfile.NILA
+        val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && isMaleTarget
 
         var resolvedWav: File? = null
-        if (outWavFile != null) {
+        val effectiveOutWav = outWavFile ?: if (needsMaleFallbackPitchShift) {
+            File(cacheDir ?: workingMp3.parentFile ?: File("."), "edge_male_${System.nanoTime()}.wav")
+        } else {
+            null
+        }
+
+        if (effectiveOutWav != null) {
             val ctx = context
             if (ctx != null) {
                 val decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
@@ -215,27 +225,48 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
                 )
                 if (decodedMono != null && decodedMono.isNotEmpty()) {
-                    val leBytes = ByteArray(decodedMono.size * 2)
-                    for (i in decodedMono.indices) {
-                        val s = decodedMono[i].toInt()
+                    val processedMono = if (needsMaleFallbackPitchShift) {
+                        val malePitchFactor = (0.72f * pitch).coerceIn(0.58f, 0.85f)
+                        PcmWavUtils.pitchShiftPreserveDurationMono(
+                            samples = decodedMono,
+                            sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                            pitchFactor = malePitchFactor,
+                        )
+                    } else {
+                        decodedMono
+                    }
+                    val leBytes = ByteArray(processedMono.size * 2)
+                    for (i in processedMono.indices) {
+                        val s = processedMono[i].toInt()
                         leBytes[i * 2] = (s and 0xFF).toByte()
                         leBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
                     }
-                    outWavFile.parentFile?.mkdirs()
-                    outWavFile.writeBytes(wrapRawPcmAsWavBytes(leBytes, NEURAL_PCM_SAMPLE_RATE))
-                    resolvedWav = outWavFile
+                    effectiveOutWav.parentFile?.mkdirs()
+                    effectiveOutWav.writeBytes(wrapRawPcmAsWavBytes(leBytes, NEURAL_PCM_SAMPLE_RATE))
+                    resolvedWav = effectiveOutWav
                 }
             }
             if (resolvedWav == null) {
                 if (outMp3File == null) {
                     runCatching { synthesizedMp3.delete() }
                 }
-                error("MP3 to WAV decode unavailable for Edge TTS")
+                if (outWavFile != null) {
+                    error("MP3 to WAV decode unavailable for Edge TTS")
+                }
             }
+        }
+        if (outMp3File == null && resolvedWav != null) {
+            runCatching { synthesizedMp3.delete() }
         }
         return SynthesizedAudioFiles(
             wavFile = resolvedWav,
-            mp3File = if (outMp3File != null) synthesizedMp3 else null,
+            // If Google's female MP3 was used for a male target (Thiha) and we produced a male-shifted WAV,
+            // omit the unshifted female MP3 so playback/export always uses the male-pitched WAV.
+            mp3File = if (outMp3File != null && !(needsMaleFallbackPitchShift && resolvedWav != null)) {
+                synthesizedMp3
+            } else {
+                null
+            },
         )
     }
 
@@ -762,7 +793,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             text: String,
             extraVariant: String = "",
         ): String {
-            val raw = "${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
+            val raw = "NV2|${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }

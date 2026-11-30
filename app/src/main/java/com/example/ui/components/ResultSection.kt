@@ -71,7 +71,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
 import com.example.data.SrtFormatter
@@ -554,7 +553,7 @@ fun ResultSection(
                         ttsState = ttsState,
                         disclaimerConfig = disclaimerConfig,
                         rewritingCueIndex = rewritingCueIndex,
-                        isGeminiConfigured = apiKeyState.groqSource != ApiKeySource.NONE ||
+                        isGeminiConfigured = apiKeyState.readyGeminiSlotCount > 0 ||
                             apiKeyState.geminiSource != ApiKeySource.NONE,
                         onUpdateCueText = onUpdateInlineCueText,
                         onNudgeCueTiming = onNudgeInlineCueTiming,
@@ -1759,15 +1758,17 @@ private fun GeminiTextStudioPanel(
     onSpeakOutput: () -> Unit,
     onOpenApiKeySettings: () -> Unit,
 ) {
-    val hasGroq = apiKeyState.groqSource != ApiKeySource.NONE
-    val hasGemini = apiKeyState.geminiSource != ApiKeySource.NONE
-    val aiConfigured = hasGroq || hasGemini
-    val activeProviderPill = when {
-        apiKeyState.selectedProvider == AiProvider.GROQ && hasGroq -> apiKeyState.groqLlmModel.displayName
-        apiKeyState.selectedProvider == AiProvider.GEMINI && hasGemini -> apiKeyState.geminiModel.displayName
-        hasGroq -> apiKeyState.groqLlmModel.displayName
-        hasGemini -> apiKeyState.geminiModel.displayName
-        else -> "Set Groq Key"
+    val readyGemini = apiKeyState.readyGeminiSlotCount
+    val hasGemini = readyGemini > 0 || apiKeyState.geminiSource != ApiKeySource.NONE
+    val aiConfigured = hasGemini
+    val activeProviderPill = if (hasGemini) {
+        if (readyGemini > 0) {
+            "${apiKeyState.geminiModel.displayName} ($readyGemini/7)"
+        } else {
+            apiKeyState.geminiModel.displayName
+        }
+    } else {
+        "Set Gemini Key"
     }
     val isGenerating = state is GeminiTextUiState.Generating
 

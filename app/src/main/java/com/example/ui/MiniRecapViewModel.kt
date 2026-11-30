@@ -9,7 +9,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.AppUpdateManager
 import com.example.data.AutoDisclaimerFormatter
@@ -20,14 +19,13 @@ import com.example.data.CopyrightShieldEngine
 import com.example.data.CopyrightShieldStore
 import com.example.data.DeviceMediaSaver
 import com.example.data.DisclaimerStore
+import com.example.data.EdgeFreeTtsClient
 import com.example.data.ExternalSrtImporter
 import com.example.data.FastMp4KeyframeCutter
 import com.example.data.FileProjectDraftStore
+import com.example.data.GeminiApiKeyValidator
 import com.example.data.GeminiModelOption
 import com.example.data.GeminiRecapAiRepository
-import com.example.data.GroqLlmModel
-import com.example.data.GroqRecapAiRepository
-import com.example.data.GroqWhisperModel
 import com.example.data.HardsubMaskEngine
 import com.example.data.HardsubMaskPreset
 import com.example.data.HardsubMaskStore
@@ -102,6 +100,7 @@ import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePreset
+import com.example.model.NeuralVoicePresets
 import com.example.model.PacingMismatchStrategy
 import com.example.model.ProcessingStage
 import com.example.model.ProjectDraft
@@ -197,11 +196,17 @@ class MiniRecapViewModel @JvmOverloads constructor(
             apiKeyProvider = { apiKeyStore.getEffectiveGeminiKey().orEmpty() },
             modelProvider = { apiKeyState.value.geminiModel },
             assemblyKeyProvider = { apiKeyStore.getEffectiveAssemblyKey().orEmpty() },
-            assemblyFailoverCandidatesProvider = { apiKeyStore.getOrderedActiveAssemblyKeys() },
+            assemblyFailoverCandidatesProvider = {
+                apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = true)
+            },
+            assemblyPeekProvider = {
+                apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = false)
+            },
             onAssemblySlotLimitReached = { limitedSlot ->
                 if (limitedSlot >= 0) {
                     apiKeyStore.markAssemblyKeyLimited(limitedSlot)
-                    val nextReady = apiKeyStore.getOrderedActiveAssemblyKeys().firstOrNull()?.first
+                    val nextReady = apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = false)
+                        .firstOrNull()?.first
                     if (nextReady != null && nextReady >= 0 && nextReady != limitedSlot) {
                         _snackbarEvents.tryEmit(
                             application.getString(
@@ -213,14 +218,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     }
                 }
             },
-        )
-    }
-    private val groqRepository: GroqRecapAiRepository by lazy {
-        GroqRecapAiRepository(
-            context = application,
-            apiKeyProvider = { apiKeyStore.getEffectiveGroqKey().orEmpty() },
-            whisperModelProvider = { apiKeyState.value.groqWhisperModel },
-            llmModelProvider = { apiKeyState.value.groqLlmModel },
+            geminiFailoverCandidatesProvider = {
+                apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = true)
+            },
+            onGeminiSlotLimitReached = { limitedSlot ->
+                if (limitedSlot >= 0) {
+                    apiKeyStore.markGeminiKeyLimited(limitedSlot)
+                }
+            },
+            onGeminiKeySwitched = { fromSlot, toSlot ->
+                if (fromSlot >= 0 && toSlot >= 0 && fromSlot != toSlot) {
+                    _snackbarEvents.tryEmit(
+                        application.getString(
+                            R.string.msg_gemini_key_auto_switched,
+                            fromSlot + 1,
+                            toSlot + 1,
+                        )
+                    )
+                }
+            },
         )
     }
     private val placeholderRepository: PlaceholderRecapAiRepository by lazy {
@@ -498,6 +514,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     init {
         neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
+        neuralVoiceStore.syncFromProfile(_selectedVoice.value)
         checkForAppUpdate(manual = false)
     }
 
@@ -855,35 +872,55 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun saveLocalApiKey(rawKey: String) {
-        apiKeyStore.saveLocalApiKey(rawKey)
-        syncNeuralGeminiKeyFromStore()
-        val app = getApplication<Application>()
-        if (rawKey.isNotBlank()) {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_api_key_saved))
-        } else {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_api_key_cleared))
-        }
+        saveLocalGeminiKeyAtSlot(0, rawKey)
     }
 
     fun clearLocalApiKey() {
-        apiKeyStore.clearLocalApiKey()
-        syncNeuralGeminiKeyFromStore()
-        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_api_key_cleared))
+        clearLocalGeminiKeyAtSlot(0)
     }
 
-    fun saveLocalGroqKey(rawKey: String) {
-        apiKeyStore.saveLocalGroqKey(rawKey)
+    fun saveLocalGeminiKeyAtSlot(slotIndex: Int, rawKey: String) {
         val app = getApplication<Application>()
-        if (rawKey.isNotBlank()) {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_groq_key_saved))
-        } else {
-            _snackbarEvents.tryEmit(app.getString(R.string.msg_groq_key_cleared))
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) {
+            clearLocalGeminiKeyAtSlot(slotIndex)
+            return
         }
+        val saved = apiKeyStore.saveGeminiKeyAtSlot(slotIndex, cleaned)
+        if (!saved) {
+            _snackbarEvents.tryEmit(app.getString(R.string.err_gemini_key_invalid_format))
+            return
+        }
+        syncNeuralGeminiKeyFromStore()
+        val msg = if (slotIndex == 0) {
+            app.getString(R.string.msg_api_key_saved)
+        } else {
+            app.getString(R.string.msg_gemini_key_slot_saved, slotIndex + 1)
+        }
+        _snackbarEvents.tryEmit(msg)
     }
 
-    fun clearLocalGroqKey() {
-        apiKeyStore.clearLocalGroqKey()
-        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_groq_key_cleared))
+    fun clearLocalGeminiKeyAtSlot(slotIndex: Int) {
+        apiKeyStore.clearGeminiKeyAtSlot(slotIndex)
+        syncNeuralGeminiKeyFromStore()
+        val app = getApplication<Application>()
+        val msg = if (slotIndex == 0) {
+            app.getString(R.string.msg_api_key_cleared)
+        } else {
+            app.getString(R.string.msg_gemini_key_slot_cleared, slotIndex + 1)
+        }
+        _snackbarEvents.tryEmit(msg)
+    }
+
+    fun selectActiveGeminiSlot(slotIndex: Int) {
+        apiKeyStore.selectActiveGeminiSlot(slotIndex)
+        syncNeuralGeminiKeyFromStore()
+    }
+
+    fun resetGeminiKeyLimits() {
+        apiKeyStore.resetGeminiKeyLimits()
+        syncNeuralGeminiKeyFromStore()
+        _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_gemini_limits_reset))
     }
 
     fun saveLocalAssemblyKey(rawKey: String) {
@@ -934,20 +971,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.msg_assembly_limits_reset))
     }
 
-    fun selectAiProvider(provider: AiProvider) {
-        apiKeyStore.selectProvider(provider)
-    }
-
     fun selectGeminiModel(model: GeminiModelOption) {
         apiKeyStore.selectGeminiModel(model)
-    }
-
-    fun selectGroqWhisperModel(model: GroqWhisperModel) {
-        apiKeyStore.selectGroqWhisperModel(model)
-    }
-
-    fun selectGroqLlmModel(model: GroqLlmModel) {
-        apiKeyStore.selectGroqLlmModel(model)
     }
 
     fun toggleAutoDisclaimer(enabled: Boolean) {
@@ -1136,10 +1161,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val cues = InlineScriptSrtEditorEngine.ensureAlignedCues(base)
         if (index !in cues.indices) return
         val app = getApplication<Application>()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
-            _snackbarEvents.tryEmit(app.getString(R.string.gemini_text_key_needed))
+        if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.err_gemini_key_required))
             return
         }
 
@@ -1154,11 +1177,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _rewritingCueIndex.value = index
             runCatching {
-                executeTextWithProviderFallback(
+                executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = currentCueText.ifBlank { base.sourceTitle },
-                    targetLang = base.targetLanguage,
                     rawMode = false,
                 ).first
             }.onSuccess { polished ->
@@ -1360,6 +1382,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }
         }
 
+        if (repository == null && apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
+            val msg = app.getString(R.string.err_gemini_key_required)
+            _uiState.value = RecapUiState.Error(msg)
+            _snackbarEvents.tryEmit(msg)
+            return
+        }
+
         val activeRepository = resolveRepository()
 
         viewModelScope.launch {
@@ -1383,34 +1412,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     request
                 }
 
-                val result = try {
-                    activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
-                        _uiState.value = RecapUiState.Processing(
-                            stage = stage,
-                            progress = progress,
-                            statusDetail = detail,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (activeRepository === geminiRepository && isGeminiLocationUnsupportedError(e)) {
-                        val fallbackGroqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-                        if (fallbackGroqKey.isNotEmpty()) {
-                            _snackbarEvents.tryEmit(app.getString(R.string.msg_gemini_location_failover_groq))
-                            groqRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
-                                _uiState.value = RecapUiState.Processing(
-                                    stage = stage,
-                                    progress = progress,
-                                    statusDetail = detail,
-                                )
-                            }
-                        } else {
-                            throw IllegalStateException(app.getString(R.string.err_gemini_location_no_groq), e)
-                        }
-                    } else {
-                        throw e
-                    }
+                val result = activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
+                    _uiState.value = RecapUiState.Processing(
+                        stage = stage,
+                        progress = progress,
+                        statusDetail = detail,
+                    )
                 }
                 _rawSuccessResult = result
                 _initialRawSuccessResult = result
@@ -1446,30 +1453,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private fun resolveRepository(): RecapAiRepository {
         if (repository != null) return repository
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        return when (apiKeyState.value.selectedProvider) {
-            AiProvider.GROQ -> when {
-                groqKey.isNotEmpty() -> groqRepository
-                geminiKey.isNotEmpty() -> geminiRepository
-                else -> placeholderRepository
-            }
-            AiProvider.GEMINI -> when {
-                geminiKey.isNotEmpty() -> geminiRepository
-                groqKey.isNotEmpty() -> groqRepository
-                else -> placeholderRepository
-            }
+        return if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isNotEmpty()) {
+            geminiRepository
+        } else {
+            placeholderRepository
         }
-    }
-
-    private fun isGeminiLocationUnsupportedError(t: Throwable): Boolean {
-        val msg = generateSequence(t) { it.cause }
-            .mapNotNull { it.message }
-            .joinToString(" | ")
-            .lowercase()
-        return msg.contains("location is not supported") ||
-            msg.contains("user location") ||
-            msg.contains("failed_precondition")
     }
 
     fun selectVoice(profile: BurmeseVoiceProfile) {
@@ -1511,11 +1499,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectGeminiNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectGeminiVoice(voiceName)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.GEMINI_TTS, voiceName)
         _syncedVoiceWavPath.value = null
     }
 
     fun selectEdgeNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectEdgeVoice(voiceName)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.EDGE_TTS, voiceName)
         _syncedVoiceWavPath.value = null
     }
 
@@ -1544,6 +1534,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 NeuralVoiceEngineType.OPENAI_TTS -> neuralVoiceStore.selectOpenAiVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.DEVICE_TTS -> Unit
             }
+            val matchedProfile = if (presetOverride.isFemale) BurmeseVoiceProfile.NILA else BurmeseVoiceProfile.THIHA
+            _selectedVoice.value = matchedProfile
+            _syncConfig.update { it.copy(voiceProfile = matchedProfile) }
             _syncedVoiceWavPath.value = null
         } else if (ttsState.value.isSpeaking) {
             activeTtsSpeaker.stop()
@@ -1579,6 +1572,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectAzureNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectAzureVoice(voiceName)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.AZURE_NEURAL_MM, voiceName)
         _syncedVoiceWavPath.value = null
     }
 
@@ -1599,6 +1593,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectElevenLabsVoice(voiceId: String) {
         neuralVoiceStore.selectElevenLabsVoice(voiceId)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.ELEVENLABS, voiceId)
         _syncedVoiceWavPath.value = null
     }
 
@@ -1615,6 +1610,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectFishReferenceId(referenceId: String) {
         neuralVoiceStore.selectFishReferenceId(referenceId)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.FISH_AUDIO, referenceId)
         _syncedVoiceWavPath.value = null
     }
 
@@ -1631,7 +1627,17 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectOpenAiTtsVoice(voice: String) {
         neuralVoiceStore.selectOpenAiVoice(voice)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.OPENAI_TTS, voice)
         _syncedVoiceWavPath.value = null
+    }
+
+    private fun syncProfileFromPresetOrName(engine: NeuralVoiceEngineType, voiceIdOrName: String) {
+        val preset = NeuralVoicePresets.presetsFor(engine)
+            .firstOrNull { it.voiceIdOrName.equals(voiceIdOrName, ignoreCase = true) }
+        val isFemale = preset?.isFemale ?: EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceIdOrName)
+        val matched = if (isFemale) BurmeseVoiceProfile.NILA else BurmeseVoiceProfile.THIHA
+        _selectedVoice.value = matched
+        _syncConfig.update { it.copy(voiceProfile = matched) }
     }
 
     fun updateOpenAiActingStyle(style: String) {
@@ -2054,35 +2060,21 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     // -------------------------------------------------------------------------
-    // AI Text Output / Generation (Groq Default + Gemini Optional Failover)
+    // AI Text Output / Generation (Gemini 7-Key Round-Robin & Auto-Failover)
     // -------------------------------------------------------------------------
 
-    private suspend fun executeTextWithProviderFallback(
+    private suspend fun executeTextWithGeminiPool(
         userPrompt: String,
         style: GeminiTextGenerationStyle,
         contextText: String?,
-        targetLang: RecapTargetLanguage,
         rawMode: Boolean,
     ): Pair<String, String> {
         val app = getApplication<Application>()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        val selectedProvider = apiKeyState.value.selectedProvider
-        val groqModelName = apiKeyState.value.groqLlmModel.displayName
-        val geminiModelName = apiKeyState.value.geminiModel.displayName
-
-        suspend fun callGroq(): String = if (rawMode) {
-            groqRepository.generateRawText(prompt = userPrompt, targetLang = targetLang)
-        } else {
-            groqRepository.generateTextOutput(
-                userPrompt = userPrompt,
-                style = style,
-                contextText = contextText,
-                targetLang = targetLang,
-            )
+        if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
+            error(app.getString(R.string.err_gemini_key_required))
         }
-
-        suspend fun callGemini(): String = if (rawMode) {
+        val geminiModelName = apiKeyState.value.geminiModel.displayName
+        val generated = if (rawMode) {
             geminiRepository.generateRawText(userPrompt)
         } else {
             geminiRepository.generateTextOutput(
@@ -2091,32 +2083,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 contextText = contextText,
             )
         }
-
-        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
-            error(app.getString(R.string.gemini_text_key_needed))
-        }
-
-        val tryGeminiFirst = selectedProvider == AiProvider.GEMINI && geminiKey.isNotEmpty()
-        return if (!tryGeminiFirst && groqKey.isNotEmpty()) {
-            callGroq() to groqModelName
-        } else {
-            try {
-                callGemini() to geminiModelName
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isGeminiLocationUnsupportedError(e)) {
-                    if (groqKey.isNotEmpty()) {
-                        _snackbarEvents.tryEmit(app.getString(R.string.msg_gemini_location_failover_groq))
-                        callGroq() to groqModelName
-                    } else {
-                        throw IllegalStateException(app.getString(R.string.err_gemini_location_no_groq), e)
-                    }
-                } else {
-                    throw e
-                }
-            }
-        }
+        return generated to geminiModelName
     }
 
     fun updateGeminiPrompt(prompt: String) {
@@ -2134,10 +2101,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun generateTextWithGemini() {
         if (_geminiTextState.value is GeminiTextUiState.Generating) return
         val app = getApplication<Application>()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        if (groqKey.isEmpty() && geminiKey.isEmpty()) {
-            _geminiTextState.value = GeminiTextUiState.Error(app.getString(R.string.gemini_text_key_needed))
+        if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
+            val msg = app.getString(R.string.err_gemini_key_required)
+            _geminiTextState.value = GeminiTextUiState.Error(msg)
+            _snackbarEvents.tryEmit(msg)
             return
         }
 
@@ -2156,16 +2123,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
 
         val style = _geminiStyle.value
-        val targetLang = (_uiState.value as? RecapUiState.Success)?.result?.targetLanguage ?: _targetLanguage.value
 
         viewModelScope.launch {
             _geminiTextState.value = GeminiTextUiState.Generating(style.label)
             runCatching {
-                executeTextWithProviderFallback(
+                executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = style,
                     contextText = contextSource,
-                    targetLang = targetLang,
                     rawMode = false,
                 )
             }.onSuccess { (generated, usedModelName) ->
@@ -2215,15 +2180,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val platform = platformOverride ?: _selectedSocialPlatform.value
         val app = getApplication<Application>()
 
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val selectedProvider = apiKeyState.value.selectedProvider
-
-        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
-            (geminiKey.isEmpty() && groqKey.isNotEmpty())
-        val useGemini = !useGroq && geminiKey.isNotEmpty()
-
-        if (!useGroq && !useGemini) {
+        val hasGeminiKey = apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isNotEmpty()
+        if (!hasGeminiKey) {
             _socialKitState.value = SocialKitUiState.Ready(
                 AutoSocialKitGenerator.buildDemoKit(result, platform)
             )
@@ -2240,11 +2198,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _socialKitState.value = SocialKitUiState.Generating(platform.label)
             runCatching {
-                val rawResponse = executeTextWithProviderFallback(
+                val rawResponse = executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = null,
-                    targetLang = result.targetLanguage,
                     rawMode = true,
                 ).first
                 AutoSocialKitGenerator.parseAiSocialKitResponse(
@@ -2311,12 +2268,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val base = _rawSuccessResult ?: (_uiState.value as? RecapUiState.Success)?.result ?: return
         val config = _viralScriptConfig.value
 
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val selectedProvider = apiKeyState.value.selectedProvider
-        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
-            (geminiKey.isEmpty() && groqKey.isNotEmpty())
-        val useGemini = !useGroq && geminiKey.isNotEmpty()
+        val hasGeminiKey = apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isNotEmpty()
 
         val offlineAnalysis = ViralHookScriptEngine.buildOfflineHookAnalysis(
             sourceTitle = base.sourceTitle,
@@ -2325,7 +2277,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             targetLanguage = base.targetLanguage,
         )
 
-        if (!useGroq && !useGemini) {
+        if (!hasGeminiKey) {
             _viralScriptState.value = ViralScriptUiState.Ready(offlineAnalysis)
             return
         }
@@ -2340,11 +2292,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _viralScriptState.value = ViralScriptUiState.Analyzing(config.narrativeTone.shortLabel)
             runCatching {
-                val rawResponse = executeTextWithProviderFallback(
+                val rawResponse = executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = null,
-                    targetLang = base.targetLanguage,
                     rawMode = true,
                 ).first
                 ViralHookScriptEngine.parseHookAnalysisResponse(
@@ -2383,15 +2334,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val app = getApplication<Application>()
         val config = _viralScriptConfig.value
 
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val selectedProvider = apiKeyState.value.selectedProvider
-        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
-            (geminiKey.isEmpty() && groqKey.isNotEmpty())
-        val useGemini = !useGroq && geminiKey.isNotEmpty()
-
-        if (!useGroq && !useGemini) {
-            _snackbarEvents.tryEmit(app.getString(R.string.err_viral_rewrite_key_needed))
+        if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.err_gemini_key_required))
             return
         }
 
@@ -2405,11 +2349,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _isRewritingFullScript.value = true
             runCatching {
-                val raw = executeTextWithProviderFallback(
+                val raw = executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = null,
-                    targetLang = base.targetLanguage,
                     rawMode = true,
                 ).first
                 val doubleSplit = raw.split(Regex("""\n\s*\n+"""))
@@ -3621,14 +3564,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             paragraphs = result?.paragraphs.orEmpty(),
         )
 
-        val geminiKey = apiKeyStore.getEffectiveGeminiKey().orEmpty().trim()
-        val groqKey = apiKeyStore.getEffectiveGroqKey().orEmpty().trim()
-        val selectedProvider = apiKeyState.value.selectedProvider
-        val useGroq = (selectedProvider == AiProvider.GROQ && groqKey.isNotEmpty()) ||
-            (geminiKey.isEmpty() && groqKey.isNotEmpty())
-        val useGemini = !useGroq && geminiKey.isNotEmpty()
-
-        if (!useGroq && !useGemini) {
+        if (apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isEmpty()) {
             _thumbnailMakerState.update { it.copy(aiSuggestions = baseSuggestions) }
             return
         }
@@ -3648,11 +3584,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _thumbnailMakerState.update { it.copy(isGeneratingSuggestions = true) }
             runCatching {
-                val raw = executeTextWithProviderFallback(
+                val raw = executeTextWithGeminiPool(
                     userPrompt = prompt,
                     style = GeminiTextGenerationStyle.RECAP_SCRIPT,
                     contextText = null,
-                    targetLang = targetLang,
                     rawMode = true,
                 ).first
                 raw.lineSequence()
@@ -4555,14 +4490,21 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 is AppUpdateCheckResult.UpToDate -> {
                     Log.d(
                         TAG,
-                        "App is up to date: remote=${result.latestTagName}, local=${result.currentVersionName} (${result.currentVersionCode})",
+                        "App is up to date: remote=${result.latestTagName}, noReleases=${result.noReleasesPublished}, local=${result.currentVersionName} (${result.currentVersionCode})",
                     )
-                    _appUpdateState.value = AppUpdateUiState.UpToDate(result.latestTagName)
+                    _appUpdateState.value = AppUpdateUiState.UpToDate(
+                        latestTagName = result.latestTagName,
+                        noReleasesPublished = result.noReleasesPublished,
+                    )
                     if (manual) {
-                        val upToDateMsg = app.getString(
-                            R.string.update_up_to_date_msg,
-                            "v${BuildConfig.VERSION_NAME}",
-                        )
+                        val upToDateMsg = if (result.noReleasesPublished) {
+                            app.getString(R.string.update_no_releases_up_to_date_msg)
+                        } else {
+                            app.getString(
+                                R.string.update_up_to_date_msg,
+                                "v${BuildConfig.VERSION_NAME}",
+                            )
+                        }
                         _snackbarEvents.tryEmit(upToDateMsg)
                         _toastEvents.trySend(upToDateMsg)
                     }

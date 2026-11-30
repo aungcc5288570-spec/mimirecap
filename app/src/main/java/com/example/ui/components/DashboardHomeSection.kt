@@ -45,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.model.AppLanguage
 import com.example.model.DashboardTool
@@ -127,9 +126,13 @@ fun DashboardHomeSection(
                 )
             }
 
-            val isKeyReady = apiKeyState.activeProviderConfigured
-            val providerShort = if (apiKeyState.selectedProvider == AiProvider.GROQ) "Groq" else "Gemini"
-            val badgeLabel = if (isKeyReady) "$providerShort • Ready" else "$providerShort • Set Key"
+            val readyGemini = apiKeyState.readyGeminiSlotCount
+            val isKeyReady = readyGemini > 0 || apiKeyState.activeProviderConfigured
+            val badgeLabel = if (isKeyReady) {
+                if (readyGemini > 0) "Gemini ($readyGemini/7)" else "Gemini • Ready"
+            } else {
+                "Gemini • Set Key"
+            }
             Surface(
                 color = if (isKeyReady) EmeraldTintDark else GoldTintDark,
                 shape = CircleShape,

@@ -137,4 +137,57 @@ class EdgeFreeTtsClientTest {
             EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans"),
         )
     }
+
+    @Test
+    fun buildEdgeSsmlMessage_andVoiceGenderClassification_avoidFemaleTimestampOrNameLeak() {
+        val ts = "Mon Nov 30 2026 00:00:00 GMT+0000 (Coordinated Universal Time)"
+        val msg = EdgeFreeTtsClient.buildEdgeSsmlMessage("req123", ts, "<speak/>")
+        assertTrue(msg.contains("X-Timestamp:$ts\r\nPath:ssml\r\n"))
+        assertFalse(msg.contains("${ts}Z"))
+
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-ThihaNeural"))
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Charon"))
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("onyx"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-NilarNeural"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Zephyr"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("en-US-AvaMultilingualNeural"))
+
+        assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch <= 0.75f)
+        assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch < BurmeseVoiceProfile.NILA.defaultPitch)
+    }
+
+    @Test
+    fun pitchShiftPreserveDurationMono_lowersPitchForMaleFallbackWhilePreservingDuration() {
+        val sampleRate = 24_000
+        val durationSec = 0.5
+        val count = (sampleRate * durationSec).toInt()
+        val freqHz = 440.0
+        val sineWave = ShortArray(count) { i ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * i / sampleRate) * 12_000.0).toInt().toShort()
+        }
+
+        val shifted = com.example.data.PcmWavUtils.pitchShiftPreserveDurationMono(
+            samples = sineWave,
+            sampleRate = sampleRate,
+            pitchFactor = 0.72f,
+        )
+
+        assertEquals(sineWave.size, shifted.size)
+
+        fun countZeroCrossings(buf: ShortArray): Int {
+            var crossings = 0
+            for (i in 1 until buf.size) {
+                if ((buf[i - 1] < 0 && buf[i] >= 0) || (buf[i - 1] >= 0 && buf[i] < 0)) {
+                    crossings++
+                }
+            }
+            return crossings
+        }
+
+        val origCrossings = countZeroCrossings(sineWave)
+        val shiftedCrossings = countZeroCrossings(shifted)
+        val ratio = shiftedCrossings.toDouble() / origCrossings.toDouble()
+        assertTrue("Expected lower frequency near 0.72x, got ratio=$ratio", ratio in 0.62..0.82)
+    }
 }
+

@@ -13,7 +13,7 @@ import kotlin.math.sqrt
 /**
  * Pure-Kotlin RMS Voice Activity Detection (VAD) silence compactor for extracted WAV slices.
  * Strips long dead-air or silent stretches (>700ms) while preserving natural word pauses
- * and 180ms speech lead-in/hangover padding so AssemblyAI and Groq Whisper upload smaller files
+ * and 180ms speech lead-in/hangover padding so AssemblyAI uploads smaller files
  * and transcribe significantly faster.
  */
 object VadAudioTrimmer {

@@ -74,14 +74,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.AiProvider
 import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
 import com.example.data.AssemblyKeySlot
 import com.example.data.AssemblyKeySlotStatus
+import com.example.data.GeminiApiKeyValidator
+import com.example.data.GeminiKeySlot
+import com.example.data.GeminiKeySlotStatus
 import com.example.data.GeminiModelOption
-import com.example.data.GroqLlmModel
-import com.example.data.GroqWhisperModel
 import com.example.data.WatchlistNoteEntity
 import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
@@ -319,8 +319,11 @@ fun WalletTab(
     appLanguage: AppLanguage,
     onSwitchToTools: () -> Unit,
     apiKeyState: ApiKeyConfigState = ApiKeyConfigState(),
-    onSaveGroqKey: (String) -> Unit = {},
-    onClearGroqKey: () -> Unit = {},
+    onSelectGeminiModel: (GeminiModelOption) -> Unit = {},
+    onSaveGeminiKeySlot: (Int, String) -> Unit = { _, _ -> },
+    onClearGeminiKeySlot: (Int) -> Unit = {},
+    onSelectGeminiSlot: (Int) -> Unit = {},
+    onResetGeminiLimits: () -> Unit = {},
     onOpenFullApiSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -432,11 +435,14 @@ fun WalletTab(
             }
         }
 
-        // Default Groq API Key Quick Setup inside Wallet Tab
-        WalletGroqKeyCard(
+        // Dedicated 7-Slot Gemini Key Pool + AssemblyAI 6-Key Status inside Wallet Tab
+        WalletGeminiPoolCard(
             apiKeyState = apiKeyState,
-            onSaveGroqKey = onSaveGroqKey,
-            onClearGroqKey = onClearGroqKey,
+            onSelectGeminiModel = onSelectGeminiModel,
+            onSaveGeminiKeySlot = onSaveGeminiKeySlot,
+            onClearGeminiKeySlot = onClearGeminiKeySlot,
+            onSelectGeminiSlot = onSelectGeminiSlot,
+            onResetGeminiLimits = onResetGeminiLimits,
             onOpenFullApiSettings = onOpenFullApiSettings,
         )
 
@@ -479,20 +485,16 @@ fun WalletTab(
 }
 
 @Composable
-private fun WalletGroqKeyCard(
+private fun WalletGeminiPoolCard(
     apiKeyState: ApiKeyConfigState,
-    onSaveGroqKey: (String) -> Unit,
-    onClearGroqKey: () -> Unit,
+    onSelectGeminiModel: (GeminiModelOption) -> Unit,
+    onSaveGeminiKeySlot: (Int, String) -> Unit,
+    onClearGeminiKeySlot: (Int) -> Unit,
+    onSelectGeminiSlot: (Int) -> Unit,
+    onResetGeminiLimits: () -> Unit,
     onOpenFullApiSettings: () -> Unit,
 ) {
-    val clipboardManager = LocalClipboardManager.current
-    var groqDraft by remember { mutableStateOf("") }
-    var revealGroq by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-
-    val groqSavedMsg = stringResource(R.string.ai_key_saved_inline_groq)
-    val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
-    val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -500,7 +502,7 @@ private fun WalletGroqKeyCard(
         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("wallet_groq_key_card"),
+            .testTag("wallet_gemini_key_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -517,17 +519,64 @@ private fun WalletGroqKeyCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = stringResource(R.string.wallet_groq_title),
+                    text = stringResource(R.string.wallet_gemini_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = PureWhite,
                 )
             }
             Text(
-                text = stringResource(R.string.wallet_groq_subtitle),
+                text = stringResource(R.string.wallet_gemini_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate400,
             )
+
+            // Gemini Model Selector (Flash 2.5 / Pro 2.5)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GeminiModelOption.entries.forEach { option ->
+                    val active = apiKeyState.geminiModel == option
+                    Surface(
+                        color = if (active) PurpleTintDark else Obsidian950,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (active) PurpleAccent400 else PurpleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { onSelectGeminiModel(option) }
+                            .testTag("wallet_gemini_model_${option.name}"),
+                    ) {
+                        Text(
+                            text = option.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active) PureWhite else Slate400,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            if (apiKeyState.readyGeminiSlotCount == 0 && apiKeyState.geminiSource == ApiKeySource.NONE) {
+                Surface(
+                    color = GoldTintDark,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wallet_gemini_missing_banner"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.err_gemini_key_required),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
 
             feedbackMsg?.let { (message, isSuccess) ->
                 Surface(
@@ -549,53 +598,58 @@ private fun WalletGroqKeyCard(
                 }
             }
 
-            ProviderKeyEntryBox(
-                keyName = "GROQ_API_KEY (Default • llama-3.3-70b-versatile)",
-                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GROQ,
-                isConfigured = apiKeyState.groqSource != ApiKeySource.NONE,
-                hasLocalKey = apiKeyState.hasLocalGroqKey,
-                maskedPreview = apiKeyState.groqMaskedPreview,
-                draft = groqDraft,
-                revealKey = revealGroq,
-                placeholder = stringResource(R.string.ai_provider_groq_hint),
-                inputTestTag = "wallet_groq_api_key_input",
-                pasteTestTag = "wallet_groq_paste_btn",
-                saveTestTag = "wallet_groq_save_btn",
-                clearTestTag = "wallet_groq_clear_btn",
-                onDraftChange = { groqDraft = it },
-                onToggleReveal = { revealGroq = !revealGroq },
-                onPasteClick = {
-                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (clip.isNotEmpty()) {
-                        groqDraft = clip
-                    } else {
-                        feedbackMsg = clipboardEmptyMsg to false
-                    }
-                },
-                onSaveClick = {
-                    onSaveGroqKey(groqDraft)
-                    groqDraft = ""
-                    feedbackMsg = groqSavedMsg to true
-                },
-                onClearClick = {
-                    onClearGroqKey()
-                    feedbackMsg = keyClearedMsg to false
-                },
+            GeminiMultiKeyPoolSection(
+                apiKeyState = apiKeyState,
+                tagPrefix = "wallet_",
+                onSaveSlot = onSaveGeminiKeySlot,
+                onClearSlot = onClearGeminiKeySlot,
+                onSelectActiveSlot = onSelectGeminiSlot,
+                onResetLimits = onResetGeminiLimits,
+                onFeedback = { msg, success -> feedbackMsg = msg to success },
             )
 
-            androidx.compose.material3.TextButton(
-                onClick = onOpenFullApiSettings,
+            // Compact 6-Slot AssemblyAI Speech-to-Text Status Strip + Jump to Full Settings
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, PurpleBorder),
                 modifier = Modifier
-                    .align(Alignment.End)
-                    .minimumInteractiveComponentSize()
-                    .testTag("wallet_open_full_api_settings_button"),
+                    .fillMaxWidth()
+                    .testTag("wallet_assembly_summary_card"),
             ) {
-                Text(
-                    text = stringResource(R.string.wallet_open_full_api_settings),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Gold300,
-                )
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.wallet_assembly_summary_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.wallet_assembly_summary_subtitle,
+                            apiKeyState.readyAssemblySlotCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = onOpenFullApiSettings,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .minimumInteractiveComponentSize()
+                            .testTag("wallet_open_full_api_settings_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.wallet_open_full_api_settings),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                }
             }
         }
     }
@@ -654,14 +708,17 @@ fun AccountTab(
     onSelectServer: (String) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectVoice: (BurmeseVoiceProfile) -> Unit,
-    onSelectAiProvider: (AiProvider) -> Unit = {},
     onSelectGeminiModel: (GeminiModelOption) -> Unit = {},
-    onSelectGroqWhisperModel: (GroqWhisperModel) -> Unit = {},
-    onSelectGroqLlmModel: (GroqLlmModel) -> Unit = {},
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
-    onSaveGroqKey: (String) -> Unit = {},
-    onClearGroqKey: () -> Unit = {},
+    onSaveGeminiKeySlot: (Int, String) -> Unit = { slotIdx, key ->
+        if (slotIdx == 0) onSaveApiKey(key)
+    },
+    onClearGeminiKeySlot: (Int) -> Unit = { slotIdx ->
+        if (slotIdx == 0) onClearApiKey()
+    },
+    onSelectGeminiSlot: (Int) -> Unit = {},
+    onResetGeminiLimits: () -> Unit = {},
     onSaveAssemblyKey: (String) -> Unit = {},
     onClearAssemblyKey: () -> Unit = {},
     onSaveAssemblyKeySlot: (Int, String) -> Unit = { slotIdx, key ->
@@ -746,10 +803,14 @@ fun AccountTab(
                 appUpdateState.progressPercent,
             )
             is AppUpdateUiState.ReadyToInstall -> stringResource(R.string.update_ready_install_hint)
-            is AppUpdateUiState.UpToDate -> stringResource(
-                R.string.update_up_to_date_msg,
-                appUpdateState.latestTagName,
-            )
+            is AppUpdateUiState.UpToDate -> if (appUpdateState.noReleasesPublished) {
+                stringResource(R.string.update_no_releases_up_to_date_msg)
+            } else {
+                stringResource(
+                    R.string.update_up_to_date_msg,
+                    appUpdateState.latestTagName,
+                )
+            }
             is AppUpdateUiState.CheckFailed -> stringResource(
                 R.string.update_check_error_toast,
                 appUpdateState.message,
@@ -1007,17 +1068,14 @@ fun AccountTab(
             }
         }
 
-        // Multi-Provider AI & Local-First Key Storage Card (Gemini + Groq + Assembly)
+        // 7-Slot Gemini Key Pool + 6-Slot AssemblyAI Pool Card
         MultiProviderApiKeyCard(
             apiKeyState = apiKeyState,
-            onSelectProvider = onSelectAiProvider,
             onSelectGeminiModel = onSelectGeminiModel,
-            onSelectGroqWhisperModel = onSelectGroqWhisperModel,
-            onSelectGroqLlmModel = onSelectGroqLlmModel,
-            onSaveGeminiKey = onSaveApiKey,
-            onClearGeminiKey = onClearApiKey,
-            onSaveGroqKey = onSaveGroqKey,
-            onClearGroqKey = onClearGroqKey,
+            onSaveGeminiKeySlot = onSaveGeminiKeySlot,
+            onClearGeminiKeySlot = onClearGeminiKeySlot,
+            onSelectGeminiSlot = onSelectGeminiSlot,
+            onResetGeminiLimits = onResetGeminiLimits,
             onSaveAssemblyKey = onSaveAssemblyKey,
             onClearAssemblyKey = onClearAssemblyKey,
             onSaveAssemblyKeySlot = onSaveAssemblyKeySlot,
@@ -1100,14 +1158,11 @@ fun AccountTab(
 @Composable
 private fun MultiProviderApiKeyCard(
     apiKeyState: ApiKeyConfigState,
-    onSelectProvider: (AiProvider) -> Unit,
     onSelectGeminiModel: (GeminiModelOption) -> Unit,
-    onSelectGroqWhisperModel: (GroqWhisperModel) -> Unit,
-    onSelectGroqLlmModel: (GroqLlmModel) -> Unit,
-    onSaveGeminiKey: (String) -> Unit,
-    onClearGeminiKey: () -> Unit,
-    onSaveGroqKey: (String) -> Unit,
-    onClearGroqKey: () -> Unit,
+    onSaveGeminiKeySlot: (Int, String) -> Unit,
+    onClearGeminiKeySlot: (Int) -> Unit,
+    onSelectGeminiSlot: (Int) -> Unit,
+    onResetGeminiLimits: () -> Unit,
     onSaveAssemblyKey: (String) -> Unit,
     onClearAssemblyKey: () -> Unit,
     onSaveAssemblyKeySlot: (Int, String) -> Unit,
@@ -1115,37 +1170,18 @@ private fun MultiProviderApiKeyCard(
     onSelectAssemblySlot: (Int) -> Unit,
     onResetAssemblyLimits: () -> Unit,
 ) {
-    val clipboardManager = LocalClipboardManager.current
-    var geminiDraft by remember { mutableStateOf("") }
-    var revealGemini by remember { mutableStateOf(false) }
-    var groqDraft by remember { mutableStateOf("") }
-    var revealGroq by remember { mutableStateOf(false) }
     var inlineFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
-    val geminiSavedMsg = stringResource(R.string.ai_key_saved_inline_gemini)
-    val groqSavedMsg = stringResource(R.string.ai_key_saved_inline_groq)
-    val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
-    val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
-
-    val activeSource = if (apiKeyState.selectedProvider == AiProvider.GROQ) {
-        apiKeyState.groqSource
-    } else {
-        apiKeyState.geminiSource
+    val readyGeminiCount = apiKeyState.readyGeminiSlotCount
+    val statusText = when {
+        readyGeminiCount > 0 -> "Gemini $readyGeminiCount/7 Ready"
+        apiKeyState.geminiSource == ApiKeySource.BUILD_CONFIG -> "Gemini Env (${apiKeyState.geminiMaskedPreview})"
+        else -> "Gemini Key Needed"
     }
-    val activeMask = if (apiKeyState.selectedProvider == AiProvider.GROQ) {
-        apiKeyState.groqMaskedPreview
-    } else {
-        apiKeyState.geminiMaskedPreview
-    }
-    val statusText = when (activeSource) {
-        ApiKeySource.LOCAL_USER -> "${apiKeyState.selectedProvider.name} Local ($activeMask)"
-        ApiKeySource.BUILD_CONFIG -> "${apiKeyState.selectedProvider.name} Env ($activeMask)"
-        ApiKeySource.NONE -> "Demo Mode (No Key)"
-    }
-    val statusColor = when (activeSource) {
-        ApiKeySource.LOCAL_USER -> EmeraldSuccessDark
-        ApiKeySource.BUILD_CONFIG -> Gold300
-        ApiKeySource.NONE -> Slate400
+    val statusColor = when {
+        readyGeminiCount > 0 -> EmeraldSuccessDark
+        apiKeyState.geminiSource == ApiKeySource.BUILD_CONFIG -> Gold300
+        else -> Gold300
     }
 
     Surface(
@@ -1204,165 +1240,56 @@ private fun MultiProviderApiKeyCard(
                 color = Slate400,
             )
 
-            // Active Provider Toggle Row (Gemini vs Groq)
+            // Gemini Model Configuration (Flash 2.5 / Pro 2.5)
+            Text(
+                text = stringResource(R.string.ai_gemini_model_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Slate200,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AiProvider.entries.forEach { provider ->
-                    val selected = apiKeyState.selectedProvider == provider
-                    val keyReady = if (provider == AiProvider.GEMINI) {
-                        apiKeyState.geminiSource != ApiKeySource.NONE
-                    } else {
-                        apiKeyState.groqSource != ApiKeySource.NONE
-                    }
+                GeminiModelOption.entries.forEach { option ->
+                    val active = apiKeyState.geminiModel == option
                     Surface(
-                        color = if (selected) GoldTintDark else PurpleCardElevated,
+                        color = if (active) PurpleTintDark else Obsidian950,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                        border = BorderStroke(1.dp, if (active) PurpleAccent400 else PurpleBorder),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .minimumInteractiveComponentSize()
-                            .clickable { onSelectProvider(provider) }
-                            .testTag("ai_provider_chip_${provider.name}"),
+                            .clickable { onSelectGeminiModel(option) }
+                            .testTag("gemini_model_${option.name}"),
                     ) {
-                        Column(
+                        Text(
+                            text = option.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active) PureWhite else Slate400,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = if (provider == AiProvider.GEMINI) {
-                                    stringResource(R.string.ai_provider_gemini_label)
-                                } else {
-                                    stringResource(R.string.ai_provider_groq_label)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Gold300 else PureWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (keyReady) "Key Configured" else "Key Not Set",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (keyReady) EmeraldSuccessDark else Slate400,
-                            )
-                        }
+                        )
                     }
                 }
             }
 
-            // Active Provider Model Configuration
-            if (apiKeyState.selectedProvider == AiProvider.GEMINI) {
-                Text(
-                    text = stringResource(R.string.ai_gemini_model_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate200,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            if (readyGeminiCount == 0 && apiKeyState.geminiSource == ApiKeySource.NONE) {
+                Surface(
+                    color = GoldTintDark,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_gemini_missing_banner"),
                 ) {
-                    GeminiModelOption.entries.forEach { option ->
-                        val active = apiKeyState.geminiModel == option
-                        Surface(
-                            color = if (active) PurpleTintDark else Obsidian950,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) PurpleAccent400 else PurpleBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectGeminiModel(option) }
-                                .testTag("gemini_model_${option.name}"),
-                        ) {
-                            Text(
-                                text = option.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) PureWhite else Slate400,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    text = stringResource(R.string.ai_groq_whisper_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate200,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GroqWhisperModel.entries.forEach { wModel ->
-                        val active = apiKeyState.groqWhisperModel == wModel
-                        Surface(
-                            color = if (active) GoldTintDark else Obsidian950,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) Gold400 else PurpleBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectGroqWhisperModel(wModel) }
-                                .testTag("groq_whisper_${wModel.name}"),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = wModel.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) Gold300 else PureWhite,
-                                )
-                                Text(
-                                    text = wModel.speedBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) Gold400 else Slate400,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = stringResource(R.string.ai_groq_llm_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate200,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GroqLlmModel.entries.forEach { llm ->
-                        val active = apiKeyState.groqLlmModel == llm
-                        Surface(
-                            color = if (active) PurpleTintDark else Obsidian950,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) PurpleAccent400 else PurpleBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectGroqLlmModel(llm) }
-                                .testTag("groq_llm_${llm.name}"),
-                        ) {
-                            Text(
-                                text = llm.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (active) PureWhite else Slate400,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = stringResource(R.string.err_gemini_key_required),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
                 }
             }
 
@@ -1402,74 +1329,15 @@ private fun MultiProviderApiKeyCard(
 
             HorizontalDivider(color = PurpleBorder)
 
-            // Dedicated local-first input card for GROQ_API_KEY (Default)
-            ProviderKeyEntryBox(
-                keyName = "GROQ_API_KEY (Default)",
-                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GROQ,
-                isConfigured = apiKeyState.groqSource != ApiKeySource.NONE,
-                hasLocalKey = apiKeyState.hasLocalGroqKey,
-                maskedPreview = apiKeyState.groqMaskedPreview,
-                draft = groqDraft,
-                revealKey = revealGroq,
-                placeholder = stringResource(R.string.ai_provider_groq_hint),
-                inputTestTag = "local_groq_api_key_input",
-                pasteTestTag = "local_groq_key_paste_button",
-                saveTestTag = "local_groq_key_save_button",
-                clearTestTag = "local_groq_key_clear_button",
-                onDraftChange = { groqDraft = it },
-                onToggleReveal = { revealGroq = !revealGroq },
-                onPasteClick = {
-                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (clip.isNotEmpty()) {
-                        groqDraft = clip
-                    } else {
-                        inlineFeedback = clipboardEmptyMsg to false
-                    }
-                },
-                onSaveClick = {
-                    onSaveGroqKey(groqDraft)
-                    groqDraft = ""
-                    inlineFeedback = groqSavedMsg to true
-                },
-                onClearClick = {
-                    onClearGroqKey()
-                    inlineFeedback = keyClearedMsg to false
-                },
-            )
-
-            // Dedicated local-first input card for GEMINI_API_KEY (Optional)
-            ProviderKeyEntryBox(
-                keyName = "GEMINI_API_KEY (Optional)",
-                isActiveProvider = apiKeyState.selectedProvider == AiProvider.GEMINI,
-                isConfigured = apiKeyState.geminiSource != ApiKeySource.NONE,
-                hasLocalKey = apiKeyState.hasLocalGeminiKey,
-                maskedPreview = apiKeyState.geminiMaskedPreview,
-                draft = geminiDraft,
-                revealKey = revealGemini,
-                placeholder = stringResource(R.string.ai_provider_gemini_hint),
-                inputTestTag = "local_api_key_input",
-                pasteTestTag = "local_api_key_paste_button",
-                saveTestTag = "local_api_key_save_button",
-                clearTestTag = "local_api_key_clear_button",
-                onDraftChange = { geminiDraft = it },
-                onToggleReveal = { revealGemini = !revealGemini },
-                onPasteClick = {
-                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (clip.isNotEmpty()) {
-                        geminiDraft = clip
-                    } else {
-                        inlineFeedback = clipboardEmptyMsg to false
-                    }
-                },
-                onSaveClick = {
-                    onSaveGeminiKey(geminiDraft)
-                    geminiDraft = ""
-                    inlineFeedback = geminiSavedMsg to true
-                },
-                onClearClick = {
-                    onClearGeminiKey()
-                    inlineFeedback = keyClearedMsg to false
-                },
+            // Dedicated 7-Slot Gemini API Key Pool (Round-Robin + Auto-Failover)
+            GeminiMultiKeyPoolSection(
+                apiKeyState = apiKeyState,
+                tagPrefix = "",
+                onSaveSlot = onSaveGeminiKeySlot,
+                onClearSlot = onClearGeminiKeySlot,
+                onSelectActiveSlot = onSelectGeminiSlot,
+                onResetLimits = onResetGeminiLimits,
+                onFeedback = { msg, success -> inlineFeedback = msg to success },
             )
 
             // Dedicated 6-Slot AssemblyAI Pool with Auto-Failover (Primary #1 + 5 Backup Keys)
@@ -1485,6 +1353,444 @@ private fun MultiProviderApiKeyCard(
                 onResetLimits = onResetAssemblyLimits,
                 onFeedback = { msg, success -> inlineFeedback = msg to success },
             )
+        }
+    }
+}
+
+@Composable
+private fun GeminiMultiKeyPoolSection(
+    apiKeyState: ApiKeyConfigState,
+    tagPrefix: String,
+    onSaveSlot: (Int, String) -> Unit,
+    onClearSlot: (Int) -> Unit,
+    onSelectActiveSlot: (Int) -> Unit,
+    onResetLimits: () -> Unit,
+    onFeedback: (String, Boolean) -> Unit,
+) {
+    val clipboardManager = LocalClipboardManager.current
+    val clipboardEmptyMsg = stringResource(R.string.ai_key_clipboard_empty)
+    val keyClearedMsg = stringResource(R.string.ai_key_cleared_inline)
+    val invalidFormatMsg = stringResource(R.string.err_gemini_key_invalid_format)
+    val limitsResetMsg = stringResource(R.string.msg_gemini_limits_reset)
+
+    val slots = apiKeyState.geminiSlots.ifEmpty {
+        List(ApiKeyConfigState.TOTAL_GEMINI_SLOTS) { idx ->
+            GeminiKeySlot(slotIndex = idx)
+        }
+    }
+
+    val readyCount = slots.count {
+        GeminiApiKeyValidator.isValid(it.key) && it.status != GeminiKeySlotStatus.LIMIT_REACHED
+    }
+    val configuredCount = slots.count { GeminiApiKeyValidator.isValid(it.key) }
+    val hasLimited = slots.any { it.status == GeminiKeySlotStatus.LIMIT_REACHED }
+
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (configuredCount > 0) Gold400.copy(alpha = 0.65f) else PurpleBorder,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}gemini_multi_key_pool_section"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.gemini_pool_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
+
+                Surface(
+                    color = if (readyCount > 0) EmeraldTintDark else PurpleCardElevated,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = if (configuredCount > 0) {
+                            "Key #${apiKeyState.activeGeminiSlotIndex + 1} • $readyCount/${slots.size} Ready"
+                        } else {
+                            "0/${slots.size} Set"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (readyCount > 0) EmeraldSuccessDark else Slate400,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("${tagPrefix}gemini_pool_summary_badge"),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.gemini_pool_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate400,
+            )
+
+            // Quick 7-Slot Status Selector Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                slots.forEach { slot ->
+                    val (bgColor, borderColor, textColor) = when (slot.status) {
+                        GeminiKeySlotStatus.ACTIVE -> Triple(GoldTintDark, Gold400, Gold300)
+                        GeminiKeySlotStatus.READY -> Triple(EmeraldTintDark, EmeraldSuccessDark.copy(alpha = 0.6f), EmeraldSuccessDark)
+                        GeminiKeySlotStatus.LIMIT_REACHED -> Triple(
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.error,
+                        )
+                        GeminiKeySlotStatus.EMPTY -> Triple(PurpleCardSurface, PurpleBorder, Slate400)
+                    }
+                    Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = GeminiApiKeyValidator.isValid(slot.key)) {
+                                onSelectActiveSlot(slot.slotIndex)
+                            }
+                            .testTag("${tagPrefix}gemini_slot_pill_${slot.slotIndex + 1}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "#${slot.slotIndex + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = textColor,
+                            )
+                            Text(
+                                text = when (slot.status) {
+                                    GeminiKeySlotStatus.ACTIVE -> "ACT"
+                                    GeminiKeySlotStatus.READY -> "RDY"
+                                    GeminiKeySlotStatus.LIMIT_REACHED -> "LMT"
+                                    GeminiKeySlotStatus.EMPTY -> "—"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hasLimited) {
+                OutlinedButton(
+                    onClick = {
+                        onResetLimits()
+                        onFeedback(limitsResetMsg, true)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("${tagPrefix}gemini_reset_limits_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.gemini_pool_reset_limits_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = PurpleBorder)
+
+            // All 7 Gemini API Key Input Boxes (Key #1 .. Key #7)
+            slots.forEach { slot ->
+                val slotNum = slot.slotIndex + 1
+                var draft by remember(slot.slotIndex) { mutableStateOf(slot.key) }
+                var reveal by remember(slot.slotIndex) { mutableStateOf(false) }
+
+                LaunchedEffect(slot.key) {
+                    if (slot.key.isNotEmpty() || draft.isEmpty()) {
+                        draft = slot.key
+                    }
+                }
+
+                val slotLabel = if (slot.slotIndex == 0) {
+                    stringResource(R.string.gemini_slot_primary_label)
+                } else {
+                    stringResource(R.string.gemini_slot_backup_label, slotNum)
+                }
+                val savedMsg = if (slot.slotIndex == 0) {
+                    stringResource(R.string.ai_key_saved_inline_gemini)
+                } else {
+                    stringResource(R.string.ai_key_saved_inline_gemini_slot, slotNum)
+                }
+                val hintText = if (slot.slotIndex == 0) {
+                    stringResource(R.string.ai_provider_gemini_hint)
+                } else {
+                    stringResource(R.string.ai_provider_gemini_slot_hint, slotNum)
+                }
+
+                val inputTag = if (slot.slotIndex == 0) "${tagPrefix}local_api_key_input" else "${tagPrefix}local_gemini_api_key_input_$slotNum"
+                val pasteTag = if (slot.slotIndex == 0) "${tagPrefix}local_api_key_paste_button" else "${tagPrefix}local_gemini_key_paste_button_$slotNum"
+                val saveTag = if (slot.slotIndex == 0) "${tagPrefix}local_api_key_save_button" else "${tagPrefix}local_gemini_key_save_button_$slotNum"
+                val clearTag = if (slot.slotIndex == 0) "${tagPrefix}local_api_key_clear_button" else "${tagPrefix}local_gemini_key_clear_button_$slotNum"
+
+                GeminiKeySlotCard(
+                    slot = slot,
+                    slotLabel = slotLabel,
+                    placeholder = hintText,
+                    draft = draft,
+                    revealKey = reveal,
+                    tagPrefix = tagPrefix,
+                    inputTestTag = inputTag,
+                    pasteTestTag = pasteTag,
+                    saveTestTag = saveTag,
+                    clearTestTag = clearTag,
+                    onDraftChange = { draft = it },
+                    onToggleReveal = { reveal = !reveal },
+                    onPasteClick = {
+                        val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                        if (clip.isNotEmpty()) {
+                            draft = clip
+                        } else {
+                            onFeedback(clipboardEmptyMsg, false)
+                        }
+                    },
+                    onSaveClick = {
+                        val trimmed = draft.trim()
+                        if (!GeminiApiKeyValidator.isValid(trimmed)) {
+                            onFeedback(invalidFormatMsg, false)
+                        } else {
+                            onSaveSlot(slot.slotIndex, trimmed)
+                            onFeedback(savedMsg, true)
+                        }
+                    },
+                    onClearClick = {
+                        draft = ""
+                        onClearSlot(slot.slotIndex)
+                        onFeedback(keyClearedMsg, false)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiKeySlotCard(
+    slot: GeminiKeySlot,
+    slotLabel: String,
+    placeholder: String,
+    draft: String,
+    revealKey: Boolean,
+    tagPrefix: String,
+    inputTestTag: String,
+    pasteTestTag: String,
+    saveTestTag: String,
+    clearTestTag: String,
+    onDraftChange: (String) -> Unit,
+    onToggleReveal: () -> Unit,
+    onPasteClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onClearClick: () -> Unit,
+) {
+    val (statusLabel, statusColor, cardBorderColor) = when (slot.status) {
+        GeminiKeySlotStatus.ACTIVE -> Triple(
+            stringResource(R.string.assembly_status_active),
+            Gold300,
+            Gold400.copy(alpha = 0.75f),
+        )
+        GeminiKeySlotStatus.READY -> Triple(
+            stringResource(R.string.assembly_status_ready),
+            EmeraldSuccessDark,
+            EmeraldSuccessDark.copy(alpha = 0.45f),
+        )
+        GeminiKeySlotStatus.LIMIT_REACHED -> Triple(
+            stringResource(R.string.assembly_status_limit),
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
+        )
+        GeminiKeySlotStatus.EMPTY -> Triple(
+            stringResource(R.string.assembly_status_empty),
+            Slate400,
+            PurpleBorder,
+        )
+    }
+
+    val draftTrimmed = draft.trim()
+    val hasDraftFormatError = draftTrimmed.isNotEmpty() && !GeminiApiKeyValidator.isValid(draftTrimmed)
+
+    Surface(
+        color = PurpleCardSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(if (slot.status == GeminiKeySlotStatus.ACTIVE) 1.2.dp else 1.dp, cardBorderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}gemini_slot_card_${slot.slotIndex + 1}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = slotLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (slot.key.isNotBlank()) "$statusLabel (${slot.maskedPreview})" else statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor,
+                )
+            }
+
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                singleLine = true,
+                isError = hasDraftFormatError,
+                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                placeholder = {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onPasteClick,
+                            modifier = Modifier.testTag(pasteTestTag),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = stringResource(R.string.ai_key_paste_cd),
+                                tint = PurpleAccent300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = onToggleReveal) {
+                            Icon(
+                                imageVector = if (revealKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (revealKey) "Hide $slotLabel" else "Show $slotLabel",
+                                tint = Gold400,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Gold400,
+                    unfocusedBorderColor = PurpleBorder,
+                    focusedTextColor = PureWhite,
+                    unfocusedTextColor = PureWhite,
+                    cursorColor = Gold400,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(inputTestTag),
+            )
+
+            if (hasDraftFormatError) {
+                Text(
+                    text = stringResource(R.string.err_gemini_key_invalid_format),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrimsonErrorDark,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onSaveClick,
+                    enabled = draft.isNotBlank(),
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold400,
+                        contentColor = Obsidian950,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag(saveTestTag),
+                ) {
+                    Text(
+                        text = stringResource(R.string.local_api_key_save),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                if (slot.key.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onClearClick,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, PurpleBorder),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag(clearTestTag),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.local_api_key_clear),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Slate400,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1913,168 +2219,5 @@ private fun AssemblyKeySlotCard(
     }
 }
 
-@Composable
-private fun ProviderKeyEntryBox(
-    keyName: String,
-    isActiveProvider: Boolean,
-    isConfigured: Boolean,
-    hasLocalKey: Boolean,
-    maskedPreview: String,
-    draft: String,
-    revealKey: Boolean,
-    placeholder: String,
-    inputTestTag: String,
-    pasteTestTag: String,
-    saveTestTag: String,
-    clearTestTag: String,
-    onDraftChange: (String) -> Unit,
-    onToggleReveal: () -> Unit,
-    onPasteClick: () -> Unit,
-    onSaveClick: () -> Unit,
-    onClearClick: () -> Unit,
-) {
-    Surface(
-        color = Obsidian950,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = if (isActiveProvider) 1.2.dp else 1.dp,
-            color = if (isActiveProvider) Gold400.copy(alpha = 0.65f) else PurpleBorder,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = keyName,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                    )
-                    if (isActiveProvider) {
-                        Surface(
-                            color = GoldTintDark,
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = "ACTIVE",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Gold300,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = if (isConfigured) "Saved ($maskedPreview)" else "Not Set",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isConfigured) EmeraldSuccessDark else Slate400,
-                )
-            }
-
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                singleLine = true,
-                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
-                placeholder = {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
-                    )
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onPasteClick,
-                            modifier = Modifier.testTag(pasteTestTag),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = stringResource(R.string.ai_key_paste_cd),
-                                tint = PurpleAccent300,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(onClick = onToggleReveal) {
-                            Icon(
-                                imageVector = if (revealKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (revealKey) "Hide $keyName" else "Show $keyName",
-                                tint = Gold400,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Gold400,
-                    unfocusedBorderColor = PurpleBorder,
-                    focusedTextColor = PureWhite,
-                    unfocusedTextColor = PureWhite,
-                    cursorColor = Gold400,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(inputTestTag),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onSaveClick,
-                    enabled = draft.isNotBlank(),
-                    shape = MaterialTheme.shapes.small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Gold400,
-                        contentColor = Obsidian950,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag(saveTestTag),
-                ) {
-                    Text(
-                        text = stringResource(R.string.local_api_key_save),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                if (hasLocalKey) {
-                    OutlinedButton(
-                        onClick = onClearClick,
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(1.dp, PurpleBorder),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag(clearTestTag),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.local_api_key_clear),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Slate400,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 

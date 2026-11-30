@@ -5,13 +5,12 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiProvider
+import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
 import com.example.data.AutoDisclaimerFormatter
 import com.example.data.DeviceMediaSaver
+import com.example.data.GeminiKeySlotStatus
 import com.example.data.GeminiModelOption
-import com.example.data.GroqLlmModel
-import com.example.data.GroqRecapAiRepository
-import com.example.data.GroqWhisperModel
 import com.example.data.MiniRecapDatabase
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.RoomWatchlistRepository
@@ -22,9 +21,7 @@ import com.example.data.VideoAudioMuxer
 import com.example.data.VideoMetadataReader
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseVoiceProfile
-import com.example.model.DashboardTool
 import com.example.model.InputMode
-import com.example.model.RecapRequest
 import com.example.model.RecapUiState
 import com.example.model.TtsPlaybackState
 import com.example.ui.MiniRecapViewModel
@@ -39,14 +36,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,7 +49,6 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.concurrent.Executor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -90,121 +78,53 @@ class MultiProviderDisclaimerSaveTest {
     }
 
     @Test
-    fun `api key store switches between Gemini and Groq Whisper models with local-first key priority`() {
+    fun `api key store manages 7 Gemini slots with AIza validation and round-robin rotation`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val store = SharedPreferencesApiKeyStore(
             context = app,
             buildConfigKey = "AIzaEnvFallbackKey99",
-            buildConfigGroqKey = "MY_GROQ_API_KEY",
+            buildConfigAssemblyKey = "",
         )
 
         val initial = store.state.value
-        assertEquals(AiProvider.GROQ, initial.selectedProvider)
+        assertEquals(AiProvider.GEMINI, initial.selectedProvider)
         assertEquals(ApiKeySource.BUILD_CONFIG, initial.geminiSource)
-        assertEquals(ApiKeySource.NONE, initial.groqSource)
+        assertEquals(ApiKeyConfigState.TOTAL_GEMINI_SLOTS, initial.geminiSlots.size)
+        assertEquals(ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS, initial.assemblySlots.size)
         assertFalse(initial.hasLocalGeminiKey)
-        assertFalse(initial.hasLocalGroqKey)
 
-        // Save local Groq key and switch provider + Whisper V3 + Llama 8B
-        store.saveLocalGroqKey("gsk_local_secret_12345678")
-        store.selectProvider(AiProvider.GROQ)
-        store.selectGroqWhisperModel(GroqWhisperModel.WHISPER_V3)
-        store.selectGroqLlmModel(GroqLlmModel.LLAMA_3_1_8B)
+        // Reject invalid non-AIza keys
+        assertFalse(store.saveGeminiKeyAtSlot(0, "invalid_key_123456"))
+        assertFalse(store.saveGeminiKeyAtSlot(1, "AIzaShort"))
+
+        // Save valid AIza keys across multiple slots
+        assertTrue(store.saveGeminiKeyAtSlot(0, "AIzaSyGeminiKeySlot1_0001"))
+        assertTrue(store.saveGeminiKeyAtSlot(1, "AIzaSyGeminiKeySlot2_0002"))
+        assertTrue(store.saveGeminiKeyAtSlot(6, "AIzaSyGeminiKeySlot7_0007"))
         store.selectGeminiModel(GeminiModelOption.PRO_2_5)
 
         val updated = store.state.value
-        assertEquals(AiProvider.GROQ, updated.selectedProvider)
-        assertEquals(GroqWhisperModel.WHISPER_V3, updated.groqWhisperModel)
-        assertEquals(GroqLlmModel.LLAMA_3_1_8B, updated.groqLlmModel)
         assertEquals(GeminiModelOption.PRO_2_5, updated.geminiModel)
         assertEquals(ApiKeySource.LOCAL_USER, updated.activeSource)
-        assertEquals("gsk_local_secret_12345678", store.getEffectiveGroqKey())
-        assertTrue(updated.groqMaskedPreview.startsWith("gsk_"))
-        assertTrue(updated.groqMaskedPreview.endsWith("5678"))
+        assertEquals(3, updated.configuredGeminiSlotCount)
+        assertEquals(3, updated.readyGeminiSlotCount)
         assertTrue(updated.activeProviderConfigured)
 
-        // Switching back to Whisper Turbo persists cleanly
-        store.selectGroqWhisperModel(GroqWhisperModel.WHISPER_V3_TURBO)
-        assertEquals(GroqWhisperModel.WHISPER_V3_TURBO, store.state.value.groqWhisperModel)
+        val firstRound = store.getOrderedActiveGeminiKeys(advanceRoundRobin = true)
+        val secondRound = store.getOrderedActiveGeminiKeys(advanceRoundRobin = true)
+        assertEquals(0, firstRound.first().first)
+        assertEquals(1, secondRound.first().first)
 
-        store.clearLocalGroqKey()
-        assertEquals(ApiKeySource.NONE, store.state.value.groqSource)
-        assertFalse(store.state.value.activeProviderConfigured)
-    }
+        // Marking slot 0 limited shifts active slot and lowers ready count
+        store.markGeminiKeyLimited(0)
+        val afterLimit = store.state.value
+        assertEquals(GeminiKeySlotStatus.LIMIT_REACHED, afterLimit.geminiSlots[0].status)
+        assertEquals(2, afterLimit.readyGeminiSlotCount)
+        assertTrue(afterLimit.hasAnyLimitedGeminiSlot)
 
-    @Test
-    fun `groq repository sends Bearer auth and parses Burmese script into RecapResult`() = runTest {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        var capturedAuthHeader = ""
-        var capturedModel = ""
-        var capturedUrl = ""
-
-        val fakeClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                capturedAuthHeader = req.header("Authorization").orEmpty()
-                capturedUrl = req.url.toString()
-
-                val sink = Buffer()
-                req.body?.writeTo(sink)
-                val bodyJson = JSONObject(sink.readUtf8())
-                capturedModel = bodyJson.optString("model")
-
-                val completionJson = JSONObject().apply {
-                    put(
-                        "choices",
-                        JSONArray().put(
-                            JSONObject().apply {
-                                put(
-                                    "message",
-                                    JSONObject().apply {
-                                        put(
-                                            "content",
-                                            "ပထမအပိုဒ် မြန်မာ Recap ဇာတ်လမ်းအစ။\n\n" +
-                                                "ဒုတိယအပိုဒ် ဇာတ်ရှိန်မြင့်တက်လာပုံ။\n\n" +
-                                                "တတိယအပိုဒ် အဆုံးသတ်သုံးသပ်ချက်။",
-                                        )
-                                    }
-                                )
-                            }
-                        )
-                    )
-                }.toString()
-
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body(completionJson.toResponseBody("application/json".toMediaType()))
-                    .build()
-            }
-            .build()
-
-        val repo = GroqRecapAiRepository(
-            context = app,
-            apiKeyProvider = { "gsk_test_key_999" },
-            whisperModelProvider = { GroqWhisperModel.WHISPER_V3_TURBO },
-            llmModelProvider = { GroqLlmModel.LLAMA_3_3_70B },
-            httpClient = fakeClient,
-            baseUrl = "https://mock.groq.local/openai/v1",
-        )
-
-        val result = repo.generateBurmeseRecap(
-            request = RecapRequest.TextInput(
-                text = "A lonely astronaut repairs a solar relay before contact is lost.",
-                toolMode = DashboardTool.RECAP,
-            ),
-            onStageChanged = { _, _ -> },
-        )
-
-        assertEquals("Bearer gsk_test_key_999", capturedAuthHeader)
-        assertEquals("https://mock.groq.local/openai/v1/chat/completions", capturedUrl)
-        assertEquals("llama-3.3-70b-versatile", capturedModel)
-        assertFalse(result.isDemoOutput)
-        assertEquals(3, result.paragraphs.size)
-        assertEquals(3, result.srtCues.size)
-        assertTrue(result.srtContent.contains("ပထမအပိုဒ်"))
+        store.resetGeminiKeyLimits()
+        assertFalse(store.state.value.hasAnyLimitedGeminiSlot)
+        assertEquals(3, store.state.value.readyGeminiSlotCount)
     }
 
     @Test
@@ -229,7 +149,7 @@ class MultiProviderDisclaimerSaveTest {
             metadataReader = VideoMetadataReader(app),
             ttsSpeaker = noOpTts,
             watchlistRepository = watchlistRepository,
-            apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = "", buildConfigGroqKey = ""),
+            apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = "", buildConfigAssemblyKey = ""),
             videoAudioMuxer = VideoAudioMuxer(app, ioDispatcher = testDispatcher),
             disclaimerStore = SharedPreferencesDisclaimerStore(app),
             deviceMediaSaver = DeviceMediaSaver(app, ioDispatcher = testDispatcher),
@@ -300,7 +220,7 @@ class MultiProviderDisclaimerSaveTest {
     }
 
     @Test
-    fun `viewmodel saves and clears Gemini and Groq keys locally without env fallback and emits confirmations`() = runTest(testDispatcher) {
+    fun `viewmodel saves validates and clears 7-slot Gemini and 6-slot Assembly keys locally`() = runTest(testDispatcher) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val noOpTts = object : TtsSpeaker {
             override val state: StateFlow<TtsPlaybackState> = MutableStateFlow(TtsPlaybackState())
@@ -317,9 +237,7 @@ class MultiProviderDisclaimerSaveTest {
 
         val defaultStore = SharedPreferencesApiKeyStore(app)
         assertEquals(ApiKeySource.NONE, defaultStore.state.value.geminiSource)
-        assertEquals(ApiKeySource.NONE, defaultStore.state.value.groqSource)
         assertNull(defaultStore.getEffectiveGeminiKey())
-        assertNull(defaultStore.getEffectiveGroqKey())
 
         val viewModel = MiniRecapViewModel(
             application = app,
@@ -339,38 +257,37 @@ class MultiProviderDisclaimerSaveTest {
         }
         advanceUntilIdle()
 
+        // Invalid Gemini format emits validation error
+        viewModel.saveLocalGeminiKeyAtSlot(0, "not_aiza_key_123")
+        advanceUntilIdle()
+        assertFalse(viewModel.apiKeyState.value.hasLocalGeminiKey)
+        assertTrue(emittedMessages.any { it == app.getString(R.string.err_gemini_key_invalid_format) })
+
+        // Save valid Gemini Keys across slots 1 and 7
         viewModel.saveLocalApiKey("  AIzaSyLocalUserTest1234  ")
+        viewModel.saveLocalGeminiKeyAtSlot(6, "  AIzaSyLocalSlotSeven9999  ")
         viewModel.selectGeminiModel(GeminiModelOption.PRO_2_5)
         advanceUntilIdle()
 
         assertTrue(viewModel.apiKeyState.value.hasLocalGeminiKey)
+        assertEquals(2, viewModel.apiKeyState.value.configuredGeminiSlotCount)
         assertEquals("AIzaSyLocalUserTest1234", defaultStore.getEffectiveGeminiKey())
         assertEquals(GeminiModelOption.PRO_2_5, viewModel.apiKeyState.value.geminiModel)
         assertTrue(emittedMessages.any { it == app.getString(R.string.msg_api_key_saved) })
-
-        viewModel.saveLocalGroqKey("gsk_local_user_5678")
-        viewModel.selectAiProvider(AiProvider.GROQ)
-        viewModel.selectGroqWhisperModel(GroqWhisperModel.WHISPER_V3)
-        viewModel.selectGroqLlmModel(GroqLlmModel.LLAMA_3_1_8B)
-        advanceUntilIdle()
-
-        assertEquals(AiProvider.GROQ, viewModel.apiKeyState.value.selectedProvider)
-        assertEquals("gsk_local_user_5678", defaultStore.getEffectiveGroqKey())
-        assertEquals(GroqWhisperModel.WHISPER_V3, viewModel.apiKeyState.value.groqWhisperModel)
-        assertEquals(GroqLlmModel.LLAMA_3_1_8B, viewModel.apiKeyState.value.groqLlmModel)
-        assertTrue(emittedMessages.any { it == app.getString(R.string.msg_groq_key_saved) })
+        assertTrue(emittedMessages.any { it == app.getString(R.string.msg_gemini_key_slot_saved, 7) })
 
         viewModel.clearLocalApiKey()
-        viewModel.clearLocalGroqKey()
+        viewModel.clearLocalGeminiKeyAtSlot(6)
         advanceUntilIdle()
 
         assertFalse(viewModel.apiKeyState.value.hasLocalGeminiKey)
-        assertFalse(viewModel.apiKeyState.value.hasLocalGroqKey)
+        assertEquals(0, viewModel.apiKeyState.value.configuredGeminiSlotCount)
         assertTrue(emittedMessages.any { it == app.getString(R.string.msg_api_key_cleared) })
-        assertTrue(emittedMessages.any { it == app.getString(R.string.msg_groq_key_cleared) })
+        assertTrue(emittedMessages.any { it == app.getString(R.string.msg_gemini_key_slot_cleared, 7) })
 
-        // Assembly Key local persistence & ViewModel integration
+        // Assembly Key 6-slot local persistence & ViewModel integration
         viewModel.saveLocalAssemblyKey("  aai_local_secret_9876  ")
+        viewModel.saveLocalAssemblyKeyAtSlot(5, "  aai_local_slot6_6666  ")
         viewModel.updateSegmentSourceDraft("Part one opening.\n\nPart two conflict.\n\nPart three ending.")
         viewModel.setSegmentTargetCount(3)
         viewModel.splitContentIntoSegments()
@@ -379,6 +296,7 @@ class MultiProviderDisclaimerSaveTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.apiKeyState.value.hasLocalAssemblyKey)
+        assertEquals(2, viewModel.apiKeyState.value.configuredAssemblySlotCount)
         assertEquals("aai_local_secret_9876", defaultStore.getEffectiveAssemblyKey())
         assertEquals(ApiKeySource.LOCAL_USER, viewModel.apiKeyState.value.assemblySource)
         assertEquals(3, viewModel.contentSegments.value.size)
@@ -387,6 +305,7 @@ class MultiProviderDisclaimerSaveTest {
         assertTrue(emittedMessages.any { it == app.getString(R.string.msg_assembly_key_saved) })
 
         viewModel.clearLocalAssemblyKey()
+        viewModel.clearLocalAssemblyKeyAtSlot(5)
         advanceUntilIdle()
         assertFalse(viewModel.apiKeyState.value.hasLocalAssemblyKey)
         assertNull(defaultStore.getEffectiveAssemblyKey())

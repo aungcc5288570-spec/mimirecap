@@ -6,9 +6,13 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class PcmAudioData(
     val samplesMono: ShortArray,
@@ -186,6 +190,108 @@ object PcmWavUtils {
             val i1 = (i0 + 1).coerceIn(0, samples.lastIndex)
             val frac = srcPos - i0
             val interpolated = samples[i0] + (samples[i1] - samples[i0]) * frac
+            interpolated.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /**
+     * Pure-Kotlin WSOLA + resampling pitch shifter that shifts pitch & vocal formants
+     * by [pitchFactor] (e.g. `0.72f` shifts a female fallback voice into a natural male baritone)
+     * while preserving the exact input audio duration for `.srt` sync stability.
+     */
+    fun pitchShiftPreserveDurationMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        pitchFactor: Float,
+    ): ShortArray {
+        if (samples.size < 256 || abs(pitchFactor - 1.0f) < 0.015f) {
+            return samples.copyOf()
+        }
+        val clampedPitch = pitchFactor.coerceIn(0.55f, 1.50f).toDouble()
+        val safeSr = sampleRate.coerceIn(8_000, 96_000)
+
+        // Step 1: Time-scale via 50%-overlap Hann-windowed WSOLA so intermediate duration = N * pitchFactor
+        val rawWin = (safeSr * 0.028).roundToInt().coerceIn(256, min(2048, samples.size))
+        val winSize = (rawWin / 2) * 2
+        val halfWin = max(1, winSize / 2)
+        if (samples.size <= winSize + 4) {
+            return samples.copyOf()
+        }
+
+        val hann = DoubleArray(winSize) { k ->
+            0.5 * (1.0 - cos((2.0 * PI * k) / winSize))
+        }
+        val searchRadius = (safeSr * 0.008).roundToInt().coerceIn(24, halfWin)
+        val synthesisHop = halfWin
+        val analysisHop = synthesisHop / clampedPitch
+
+        val scaledLen = max(winSize, (samples.size * clampedPitch).roundToInt())
+        val outAcc = DoubleArray(scaledLen + winSize)
+        val weightAcc = DoubleArray(scaledLen + winSize)
+
+        for (k in 0 until winSize) {
+            outAcc[k] += samples[k].toDouble() * hann[k]
+            weightAcc[k] += hann[k]
+        }
+
+        var outPos = synthesisHop
+        var frameIdx = 1
+        while (outPos < scaledLen) {
+            val nominalSrc = (frameIdx * analysisHop).roundToInt()
+            val maxStart = samples.size - winSize
+            if (nominalSrc > maxStart) break
+
+            val minCand = max(0, nominalSrc - searchRadius)
+            val maxCand = min(maxStart, nominalSrc + searchRadius)
+            var bestCand = nominalSrc.coerceIn(minCand, maxCand)
+            var bestScore = Double.NEGATIVE_INFINITY
+
+            // Normalized cross-correlation across overlap tail (stride 2 for speed & smoothness)
+            var cand = minCand
+            while (cand <= maxCand) {
+                var dot = 0.0
+                var normOut = 0.0
+                var normCand = 0.0
+                var i = 0
+                while (i < halfWin) {
+                    val oVal = outAcc[outPos + i]
+                    val cVal = samples[cand + i].toDouble()
+                    dot += oVal * cVal
+                    normOut += oVal * oVal
+                    normCand += cVal * cVal
+                    i += 2
+                }
+                val denom = sqrt(normOut * normCand) + 1e-6
+                val score = dot / denom
+                if (score > bestScore) {
+                    bestScore = score
+                    bestCand = cand
+                }
+                cand += 2
+            }
+
+            for (k in 0 until winSize) {
+                outAcc[outPos + k] += samples[bestCand + k].toDouble() * hann[k]
+                weightAcc[outPos + k] += hann[k]
+            }
+            outPos += synthesisHop
+            frameIdx++
+        }
+
+        val timeScaled = ShortArray(scaledLen) { idx ->
+            val w = weightAcc[idx]
+            val v = if (w > 1e-6) outAcc[idx] / w else 0.0
+            v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+
+        // Step 2: Resample intermediate scaledLen back to exact original samples.size -> shifts F0 + formants cleanly
+        val step = (timeScaled.size - 1).toDouble() / max(1, samples.size - 1).toDouble()
+        return ShortArray(samples.size) { idx ->
+            val srcPos = idx * step
+            val i0 = srcPos.toInt().coerceIn(0, timeScaled.lastIndex)
+            val i1 = (i0 + 1).coerceIn(0, timeScaled.lastIndex)
+            val frac = srcPos - i0
+            val interpolated = timeScaled[i0] + (timeScaled[i1] - timeScaled[i0]) * frac
             interpolated.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
     }

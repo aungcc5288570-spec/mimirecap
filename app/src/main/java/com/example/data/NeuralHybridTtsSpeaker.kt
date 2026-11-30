@@ -111,10 +111,10 @@ class NeuralHybridTtsSpeaker(
                     totalParagraphs = cleaned.size,
                 )
 
+                val tempMp3 = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.mp3")
+                val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
                 val synthResult = withContext(Dispatchers.IO) {
                     runCatching {
-                        val tempMp3 = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.mp3")
-                        val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
                         val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
                         val files = neuralEngine.synthesizeToAudioFilesBlocking(
                             text = text,
@@ -132,6 +132,8 @@ class NeuralHybridTtsSpeaker(
 
                 val audioFile = synthResult.getOrNull()
                 if (audioFile == null) {
+                    runCatching { tempMp3.delete() }
+                    runCatching { tempWav.delete() }
                     val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
                     Log.w(HYBRID_TTS_TAG, "Cloud neural playback failed: $errMsg")
                     _cloudState.value = TtsPlaybackState(
@@ -159,6 +161,8 @@ class NeuralHybridTtsSpeaker(
                     playWavFileSuspending(audioFile)
                 } finally {
                     runCatching { audioFile.delete() }
+                    runCatching { tempMp3.delete() }
+                    runCatching { tempWav.delete() }
                 }
             }
 
@@ -189,10 +193,10 @@ class NeuralHybridTtsSpeaker(
         fallbackTts.stop()
         cloudJob = playbackScope.launch {
             val rate = speechRateOverride ?: 1.0f
+            val tempMp3 = File(cacheDir, "cue_${System.nanoTime()}.mp3")
+            val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
             val synthResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    val tempMp3 = File(cacheDir, "cue_${System.nanoTime()}.mp3")
-                    val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
                     val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
                     val files = neuralEngine.synthesizeToAudioFilesBlocking(
                         text = cleaned,
@@ -213,9 +217,15 @@ class NeuralHybridTtsSpeaker(
                     playWavFileSuspending(audioFile)
                 } finally {
                     runCatching { audioFile.delete() }
+                    runCatching { tempMp3.delete() }
+                    runCatching { tempWav.delete() }
                 }
-            } else if (config.autoFallbackToDevice) {
-                fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+            } else {
+                runCatching { tempMp3.delete() }
+                runCatching { tempWav.delete() }
+                if (config.autoFallbackToDevice) {
+                    fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+                }
             }
         }
     }

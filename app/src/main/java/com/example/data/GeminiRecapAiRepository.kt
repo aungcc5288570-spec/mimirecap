@@ -29,11 +29,11 @@ private const val GEMINI_TAG = "GeminiRecapAiRepo"
 
 /**
  * Gemini API-powered implementation of [RecapAiRepository].
- * Reads the Gemini API key directly from [apiKeyProvider], supports chunked 1-hour translation & recap
- * with continuity memory, and optionally transcribes local video windows via AssemblyAI when [assemblyKeyProvider] is configured.
+ * Supports 7-slot Gemini API key round-robin rotation & automatic failover for chunked long-form
+ * translation/recap and text tools, plus 6-slot AssemblyAI round-robin & failover transcription.
  */
 class GeminiRecapAiRepository(
-    private val context: Context,
+    private val context: Context?,
     private val apiKeyProvider: () -> String = { "" },
     private val modelProvider: () -> GeminiModelOption = { GeminiModelOption.FLASH_2_5 },
     private val assemblyKeyProvider: () -> String = { "" },
@@ -45,12 +45,23 @@ class GeminiRecapAiRepository(
     private val assemblyFailoverCandidatesProvider: () -> List<Pair<Int, String>> = {
         assemblyKeyProvider().trim().takeIf { it.isNotEmpty() }?.let { listOf(0 to it) } ?: emptyList()
     },
+    private val assemblyPeekProvider: () -> List<Pair<Int, String>> = assemblyFailoverCandidatesProvider,
     private val onAssemblySlotLimitReached: (Int) -> Unit = {},
+    private val geminiFailoverCandidatesProvider: () -> List<Pair<Int, String>> = {
+        apiKeyProvider().trim().takeIf { GeminiApiKeyValidator.isValid(it) }
+            ?.let { listOf(0 to it) }
+            ?: emptyList()
+    },
+    private val onGeminiSlotLimitReached: (Int) -> Unit = {},
+    private val onGeminiKeySwitched: (fromSlot: Int, toSlot: Int) -> Unit = { _, _ -> },
+    private val customTextGenerator: (suspend (apiKey: String, modelId: String, prompt: String) -> String)? = null,
 ) : RecapAiRepository {
 
-    private fun buildModel(): GenerativeModel {
-        val activeKey = apiKeyProvider().trim()
-        require(activeKey.isNotEmpty()) { "Gemini API key is missing" }
+    private fun buildModel(apiKey: String): GenerativeModel {
+        val activeKey = apiKey.trim()
+        require(GeminiApiKeyValidator.isValid(activeKey)) {
+            ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT
+        }
         return GenerativeModel(
             modelName = modelProvider().modelId,
             apiKey = activeKey,
@@ -74,6 +85,13 @@ class GeminiRecapAiRepository(
         onProgressDetail: (ProcessingStage, Float, String?) -> Unit,
     ): RecapResult = withContext(Dispatchers.IO) {
         onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.12f, "Analyzing source duration & language…")
+
+        // Ensure at least one valid AIza... Gemini key is available before starting pipeline work
+        val initialGeminiCandidates = geminiFailoverCandidatesProvider()
+            .filter { GeminiApiKeyValidator.isValid(it.second) }
+        if (initialGeminiCandidates.isEmpty()) {
+            throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
+        }
 
         val toolUsed = when (request) {
             is RecapRequest.LocalVideo -> request.toolMode
@@ -146,8 +164,7 @@ class GeminiRecapAiRepository(
 
         val totalSteps = if (customWindows.isNotEmpty()) windows.size else maxOf(windows.size, textChunks.size).coerceAtLeast(1)
         val viralConfig = ViralHookScriptEngine.extractConfig(request)
-        val model = buildModel()
-        val hasAnyAssemblyKey = assemblyFailoverCandidatesProvider().any { it.second.isNotBlank() }
+        val hasAnyAssemblyKey = assemblyPeekProvider().any { it.second.isNotBlank() }
 
         val perChunkParagraphs = mutableListOf<List<String>>()
         var priorSummary = ""
@@ -158,7 +175,7 @@ class GeminiRecapAiRepository(
             val singleWindow = windows.first()
             onProgressDetail(ProcessingStage.TRANSCRIBING, 0.40f, "Preparing ${singleWindow.label} (${targetLang.label})…")
             var localTranscript: String? = null
-            if (request is RecapRequest.LocalVideo && hasAnyAssemblyKey) {
+            if (request is RecapRequest.LocalVideo && hasAnyAssemblyKey && context != null) {
                 val wav = LongFormRecapEngine.extractWindowedMonoWav(
                     context = context,
                     videoUri = request.info.uri,
@@ -184,10 +201,15 @@ class GeminiRecapAiRepository(
                 chunkTextOverride = localTranscript ?: textChunks.firstOrNull(),
                 previousContext = "",
             )
-            val paragraphs = generateParagraphsOrThrow(model, prompt)
+            val paragraphs = generateParagraphsWithFailover(
+                prompt = prompt,
+                workerIndex = 0,
+            ) { switchMsg ->
+                onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.76f, switchMsg)
+            }
             perChunkParagraphs += paragraphs
         } else {
-            // Sequential multi-window pipeline up to 3 hours
+            // Multi-window pipeline up to 3 hours
             val effectiveWindows = if (windows.size == totalSteps) {
                 windows
             } else {
@@ -214,16 +236,17 @@ class GeminiRecapAiRepository(
                 1
             }
 
-            // Stage A: Parallel Audio Window Extract + VAD Silence Trim + AssemblyAI Round-Robin Transcription
+            // Stage A: Parallel Audio Window Extract + VAD Silence Trim + AssemblyAI 6-Key Round-Robin Transcription
             val stageATranscripts = arrayOfNulls<String>(totalSteps)
             for (idx in 0 until totalSteps) {
                 stageATranscripts[idx] = textChunks.getOrNull(idx)
             }
 
             val hasAssemblyKeys = request is RecapRequest.LocalVideo &&
-                assemblyFailoverCandidatesProvider().any { it.second.isNotBlank() }
+                context != null &&
+                hasAnyAssemblyKey
 
-            if (hasAssemblyKeys && request is RecapRequest.LocalVideo) {
+            if (hasAssemblyKeys && request is RecapRequest.LocalVideo && context != null) {
                 val asrSemaphore = Semaphore(workers)
                 val asrCompleted = AtomicInteger(0)
                 val speedLabel = if (workers > 1) "${workers}x Turbo" else "1x Safe"
@@ -268,7 +291,7 @@ class GeminiRecapAiRepository(
                 }
             }
 
-            // Stage B: Script Translation & Generation (Sequential in Balanced, Anchor + Parallel in Turbo)
+            // Stage B: Script Translation & Generation with 7-Key Gemini Round-Robin + Auto-Failover
             val scriptResults = Array<List<String>?>(totalSteps) { null }
             val startBProgress = if (hasAssemblyKeys) 0.56f else 0.22f
             val spanBProgress = 0.89f - startBProgress
@@ -286,13 +309,19 @@ class GeminiRecapAiRepository(
                     previousContext = continuity,
                 )
                 return try {
-                    generateParagraphsOrThrow(model, prompt).also { successfulChunks++ }
+                    generateParagraphsWithFailover(
+                        prompt = prompt,
+                        workerIndex = idx,
+                    ) { switchMsg ->
+                        val stepProgress = startBProgress + ((idx.toFloat() / totalSteps.toFloat()) * spanBProgress)
+                        onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, stepProgress.coerceAtMost(0.89f), switchMsg)
+                    }.also { successfulChunks++ }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     lastError = e
-                    Log.w(GEMINI_TAG, "Gemini chunk generation failed for ${window.label}", e)
-                    if (successfulChunks == 0 && (idx >= 1 || isFatalGeminiError(e))) {
+                    logWarn("Gemini chunk generation failed for ${window.label}", e)
+                    if (successfulChunks == 0 && (idx >= 1 || isGeminiKeyLimitOrAuthError(e))) {
                         throw e
                     }
                     fallbackParagraphs(sourceTitle, targetLang, window)
@@ -317,7 +346,7 @@ class GeminiRecapAiRepository(
                     )
                 }
             } else {
-                // Turbo Parallel Stage B: anchor Part 1 for character/tone continuity, then run remaining parts concurrently
+                // Turbo Parallel Stage B: anchor Part 1 for character/tone continuity, then run remaining parts concurrently across Gemini keys
                 onProgressDetail(
                     ProcessingStage.WRITING_BURMESE_SCRIPT,
                     startBProgress,
@@ -350,15 +379,21 @@ class GeminiRecapAiRepository(
                                     previousContext = anchorContext,
                                 )
                                 val chunkParagraphs = try {
-                                    generateParagraphsOrThrow(model, prompt).also {
+                                    generateParagraphsWithFailover(
+                                        prompt = prompt,
+                                        workerIndex = idx,
+                                    ) { switchMsg ->
+                                        val pct = startBProgress + ((writtenCount.get().toFloat() / totalSteps.toFloat()) * spanBProgress)
+                                        onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, pct.coerceAtMost(0.89f), switchMsg)
+                                    }.also {
                                         successCounter.incrementAndGet()
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
                                     lastError = e
-                                    Log.w(GEMINI_TAG, "Gemini parallel chunk generation failed for ${window.label}", e)
-                                    if (isFatalGeminiError(e) && successCounter.get() == 0) {
+                                    logWarn("Gemini parallel chunk generation failed for ${window.label}", e)
+                                    if (isGeminiKeyLimitOrAuthError(e) && successCounter.get() == 0) {
                                         throw e
                                     }
                                     fallbackParagraphs(sourceTitle, targetLang, window)
@@ -427,15 +462,82 @@ class GeminiRecapAiRepository(
         )
     }
 
-    private suspend fun generateParagraphsOrThrow(
-        model: GenerativeModel,
+    private suspend fun generateParagraphsWithFailover(
         prompt: String,
+        workerIndex: Int = 0,
+        onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): List<String> {
-        val response = model.generateContent(prompt)
-        val text = response.text?.trim().orEmpty()
-        if (text.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty response")
+        val text = generateTextWithGeminiFailover(
+            prompt = prompt,
+            workerIndex = workerIndex,
+            onKeySwitchedMessage = onKeySwitchedMessage,
+        )
+        return parseParagraphs(text)
+    }
+
+    internal suspend fun generateTextWithGeminiFailover(
+        prompt: String,
+        workerIndex: Int = 0,
+        onKeySwitchedMessage: ((String) -> Unit)? = null,
+    ): String {
+        val rawCandidates = geminiFailoverCandidatesProvider()
+            .filter { GeminiApiKeyValidator.isValid(it.second) }
+        if (rawCandidates.isEmpty()) {
+            throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
+
+        val offset = workerIndex.mod(rawCandidates.size)
+        val orderedCandidates = if (offset == 0) {
+            rawCandidates
+        } else {
+            rawCandidates.drop(offset) + rawCandidates.take(offset)
+        }
+
+        val modelId = modelProvider().modelId
+        var lastError: Exception? = null
+
+        for ((pos, candidate) in orderedCandidates.withIndex()) {
+            val (slotIndex, apiKey) = candidate
+            try {
+                val text = if (customTextGenerator != null) {
+                    customTextGenerator.invoke(apiKey, modelId, prompt)
+                } else {
+                    buildModel(apiKey).generateContent(prompt).text.orEmpty()
+                }.trim()
+                if (text.isBlank()) {
+                    throw IllegalStateException("Gemini returned an empty response")
+                }
+                return text
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                logWarn(
+                    "Gemini request failed on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}: ${e.message}",
+                    e,
+                )
+                if (isGeminiKeyLimitOrAuthError(e) && slotIndex >= 0) {
+                    onGeminiSlotLimitReached(slotIndex)
+                }
+                val nextCandidate = orderedCandidates.getOrNull(pos + 1)
+                if (nextCandidate != null) {
+                    val fromLabel = if (slotIndex >= 0) "Key #${slotIndex + 1}" else "Env Key"
+                    val toLabel = if (nextCandidate.first >= 0) "Key #${nextCandidate.first + 1}" else "Backup Key"
+                    onKeySwitchedMessage?.invoke(
+                        "Gemini $fromLabel failed/limited — auto-switching to $toLabel…"
+                    )
+                    if (slotIndex >= 0 && nextCandidate.first >= 0) {
+                        onGeminiKeySwitched(slotIndex, nextCandidate.first)
+                    }
+                }
+            }
+        }
+
+        throw (lastError ?: IllegalStateException("All configured Gemini API keys failed"))
+    }
+
+    private fun parseParagraphs(rawText: String): List<String> {
+        val text = rawText.trim()
         val doubleNewlineSplit = text.split(Regex("""\n\s*\n+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -447,20 +549,9 @@ class GeminiRecapAiRepository(
         }
     }
 
-    private fun isFatalGeminiError(e: Exception): Boolean {
-        val msg = e.message.orEmpty().lowercase()
-        return msg.contains("api key") ||
-            msg.contains("permission") ||
-            msg.contains("unauthorized") ||
-            msg.contains("401") ||
-            msg.contains("403") ||
-            msg.contains("not found") ||
-            msg.contains("quota")
-    }
-
     /**
-     * Generates custom Burmese text output directly via Google Gemini using the configured API key
-     * and selected Gemini model. Surfaces real configuration or API errors directly.
+     * Generates custom Burmese text output directly via Google Gemini using round-robin &
+     * automatic failover across all valid configured Gemini keys.
      */
     suspend fun generateTextOutput(
         userPrompt: String,
@@ -487,17 +578,11 @@ class GeminiRecapAiRepository(
             }
         }
 
-        val response = buildModel().generateContent(fullPrompt)
-        val generated = response.text?.trim().orEmpty()
-        require(generated.isNotEmpty()) { "Gemini returned an empty response" }
-        generated
+        generateTextWithGeminiFailover(prompt = fullPrompt, workerIndex = 0)
     }
 
     suspend fun generateRawText(prompt: String): String = withContext(Dispatchers.IO) {
-        val response = buildModel().generateContent(prompt)
-        val generated = response.text?.trim().orEmpty()
-        require(generated.isNotEmpty()) { "Gemini returned an empty response" }
-        generated
+        generateTextWithGeminiFailover(prompt = prompt, workerIndex = 0)
     }
 
     private fun buildChunkPrompt(
@@ -622,7 +707,7 @@ class GeminiRecapAiRepository(
                 httpClient = httpClient,
                 onKeyLimitReached = { limitedSlot, _ ->
                     onAssemblySlotLimitReached(limitedSlot)
-                    val nextSlot = assemblyFailoverCandidatesProvider()
+                    val nextSlot = assemblyPeekProvider()
                         .firstOrNull { it.first != limitedSlot && it.second.isNotBlank() }
                         ?.first
                     if (nextSlot != null && limitedSlot >= 0) {
@@ -635,8 +720,37 @@ class GeminiRecapAiRepository(
             )
         }.onFailure { e ->
             if (e is CancellationException) throw e
-            Log.w(GEMINI_TAG, "AssemblyAI failover transcription failed", e)
+            logWarn("AssemblyAI failover transcription failed", e)
         }.getOrNull()
     }
-}
 
+    private fun logWarn(msg: String, tr: Throwable? = null) {
+        runCatching { Log.w(GEMINI_TAG, msg, tr) }
+    }
+
+    companion object {
+        internal fun isGeminiKeyLimitOrAuthError(e: Throwable): Boolean {
+            val msg = generateSequence(e) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+            return msg.contains("api key") ||
+                msg.contains("api_key") ||
+                msg.contains("permission") ||
+                msg.contains("unauthorized") ||
+                msg.contains("unauthenticated") ||
+                msg.contains("401") ||
+                msg.contains("403") ||
+                msg.contains("429") ||
+                msg.contains("quota") ||
+                msg.contains("rate limit") ||
+                msg.contains("rate_limit") ||
+                msg.contains("resource_exhausted") ||
+                msg.contains("resource exhausted") ||
+                msg.contains("exceeded") ||
+                msg.contains("leaked") ||
+                msg.contains("suspended") ||
+                msg.contains("not found")
+        }
+    }
+}

@@ -211,8 +211,11 @@ fun MiniRecapScreen(
                                     appLanguage = appLanguage,
                                     onSwitchToTools = { viewModel.selectTab(DashboardTab.TOOLS) },
                                     apiKeyState = apiKeyState,
-                                    onSaveGroqKey = viewModel::saveLocalGroqKey,
-                                    onClearGroqKey = viewModel::clearLocalGroqKey,
+                                    onSelectGeminiModel = viewModel::selectGeminiModel,
+                                    onSaveGeminiKeySlot = viewModel::saveLocalGeminiKeyAtSlot,
+                                    onClearGeminiKeySlot = viewModel::clearLocalGeminiKeyAtSlot,
+                                    onSelectGeminiSlot = viewModel::selectActiveGeminiSlot,
+                                    onResetGeminiLimits = viewModel::resetGeminiKeyLimits,
                                     onOpenFullApiSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
                                 )
                             }

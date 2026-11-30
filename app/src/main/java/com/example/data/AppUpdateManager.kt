@@ -22,9 +22,9 @@ sealed interface ApkInstallLaunchResult {
 }
 
 /**
- * Checks GitHub Releases (`aungcc5/mimirecap/releases/latest`), downloads `.apk` assets with
- * streaming progress into `cacheDir/updates/`, and opens the Android Package Installer via
- * [FileProvider] + `Intent.ACTION_VIEW`.
+ * Checks GitHub Releases (`aungcc5288570-spec/mimirecap/releases/latest` with fallback to
+ * `/releases`), downloads `.apk` assets with streaming progress into `cacheDir/updates/`, and
+ * opens the Android Package Installer via [FileProvider] + `Intent.ACTION_VIEW`.
  */
 class AppUpdateManager(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -56,20 +56,23 @@ class AppUpdateManager(
         currentVersionName: String,
         currentVersionCode: Int = 1,
         endpointUrl: String = GITHUB_LATEST_RELEASE_URL,
+        releasesFallbackUrl: String = resolveReleasesFallbackUrl(endpointUrl),
     ): AppUpdateCheckResult {
         safeLogD("Checking latest release: url=$endpointUrl, local=$currentVersionName (code=$currentVersionCode)")
-        val request = Request.Builder()
-            .url(endpointUrl)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Cache-Control", "no-cache")
-            .header("User-Agent", "MiniRecapStudio-Updater")
-            .get()
-            .build()
-
         return try {
-            httpClient.newCall(request).execute().use { response ->
+            httpClient.newCall(buildGitHubGetRequest(endpointUrl)).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
+                if (response.code == 404) {
+                    safeLogW(
+                        "GitHub /releases/latest returned HTTP 404; falling back to releases list: $releasesFallbackUrl"
+                    )
+                    return checkFirstReleaseFromListBlocking(
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode,
+                        releasesUrl = releasesFallbackUrl,
+                    )
+                }
+
                 if (!response.isSuccessful) {
                     val apiMsg = extractGitHubErrorMessage(rawBody)
                         ?: response.message.takeIf { it.isNotBlank() }
@@ -98,51 +101,12 @@ class AppUpdateManager(
                     )
                 }
 
-                if (parsed.isDraft) {
-                    safeLogD("Latest release ${parsed.tagName} is marked draft; treating as up to date")
-                    return AppUpdateCheckResult.UpToDate(
-                        latestTagName = parsed.tagName.ifBlank { currentVersionName },
-                        currentVersionName = currentVersionName,
-                        currentVersionCode = currentVersionCode,
-                    )
-                }
-
-                if (parsed.tagName.isBlank()) {
-                    safeLogW("GitHub release payload missing tag_name")
-                    return AppUpdateCheckResult.Error(
-                        httpCode = response.code,
-                        message = "GitHub release tag_name is missing",
-                    )
-                }
-
-                val newer = isRemoteVersionNewer(
-                    remoteVersion = parsed.tagName,
+                evaluateParsedRelease(
+                    parsed = parsed,
+                    httpCode = response.code,
                     currentVersionName = currentVersionName,
                     currentVersionCode = currentVersionCode,
                 )
-                safeLogD(
-                    "Release comparison: remote=${parsed.tagName} vs local=$currentVersionName (code=$currentVersionCode) -> newer=$newer, hasApk=${parsed.release != null}"
-                )
-
-                if (!newer) {
-                    return AppUpdateCheckResult.UpToDate(
-                        latestTagName = parsed.tagName,
-                        currentVersionName = currentVersionName,
-                        currentVersionCode = currentVersionCode,
-                    )
-                }
-
-                val release = parsed.release
-                if (release == null) {
-                    safeLogW("Newer release ${parsed.tagName} found but no .apk asset attached")
-                    return AppUpdateCheckResult.MissingApkAsset(
-                        releaseTag = parsed.tagName,
-                        releaseUrl = parsed.htmlUrl,
-                    )
-                }
-
-                safeLogD("Update available: ${release.displayVersion} (${release.apkFileName})")
-                AppUpdateCheckResult.UpdateAvailable(release)
             }
         } catch (e: Exception) {
             safeLogE("GitHub release check failed", e)
@@ -151,6 +115,120 @@ class AppUpdateManager(
                 message = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName,
             )
         }
+    }
+
+    private fun checkFirstReleaseFromListBlocking(
+        currentVersionName: String,
+        currentVersionCode: Int,
+        releasesUrl: String,
+    ): AppUpdateCheckResult {
+        safeLogD("Checking releases list fallback: url=$releasesUrl")
+        httpClient.newCall(buildGitHubGetRequest(releasesUrl)).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (response.code == 404) {
+                safeLogD("GitHub releases list returned HTTP 404; treating as no releases published yet")
+                return AppUpdateCheckResult.UpToDate(
+                    latestTagName = "",
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    noReleasesPublished = true,
+                )
+            }
+
+            if (!response.isSuccessful) {
+                val apiMsg = extractGitHubErrorMessage(rawBody)
+                    ?: response.message.takeIf { it.isNotBlank() }
+                    ?: "HTTP ${response.code}"
+                safeLogW("GitHub releases list HTTP ${response.code}: $apiMsg")
+                return AppUpdateCheckResult.Error(
+                    httpCode = response.code,
+                    message = "HTTP ${response.code}: $apiMsg",
+                )
+            }
+
+            val parsedFirst = parseFirstPublishedReleaseFromArray(rawBody)
+            if (parsedFirst == null) {
+                safeLogD("GitHub releases list is empty or has no published releases")
+                return AppUpdateCheckResult.UpToDate(
+                    latestTagName = "",
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    noReleasesPublished = true,
+                )
+            }
+
+            return evaluateParsedRelease(
+                parsed = parsedFirst,
+                httpCode = response.code,
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+            )
+        }
+    }
+
+    private fun evaluateParsedRelease(
+        parsed: ParsedGitHubReleasePayload,
+        httpCode: Int,
+        currentVersionName: String,
+        currentVersionCode: Int,
+    ): AppUpdateCheckResult {
+        if (parsed.isDraft) {
+            safeLogD("Latest release ${parsed.tagName} is marked draft; treating as up to date")
+            return AppUpdateCheckResult.UpToDate(
+                latestTagName = parsed.tagName.ifBlank { currentVersionName },
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                noReleasesPublished = parsed.tagName.isBlank(),
+            )
+        }
+
+        if (parsed.tagName.isBlank()) {
+            safeLogW("GitHub release payload missing tag_name")
+            return AppUpdateCheckResult.Error(
+                httpCode = httpCode,
+                message = "GitHub release tag_name is missing",
+            )
+        }
+
+        val newer = isRemoteVersionNewer(
+            remoteVersion = parsed.tagName,
+            currentVersionName = currentVersionName,
+            currentVersionCode = currentVersionCode,
+        )
+        safeLogD(
+            "Release comparison: remote=${parsed.tagName} vs local=$currentVersionName (code=$currentVersionCode) -> newer=$newer, hasApk=${parsed.release != null}"
+        )
+
+        if (!newer) {
+            return AppUpdateCheckResult.UpToDate(
+                latestTagName = parsed.tagName,
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+            )
+        }
+
+        val release = parsed.release
+        if (release == null) {
+            safeLogW("Newer release ${parsed.tagName} found but no .apk asset attached")
+            return AppUpdateCheckResult.MissingApkAsset(
+                releaseTag = parsed.tagName,
+                releaseUrl = parsed.htmlUrl,
+            )
+        }
+
+        safeLogD("Update available: ${release.displayVersion} (${release.apkFileName})")
+        return AppUpdateCheckResult.UpdateAvailable(release)
+    }
+
+    private fun buildGitHubGetRequest(url: String): Request {
+        return Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Cache-Control", "no-cache")
+            .header("User-Agent", "MiniRecapStudio-Updater")
+            .get()
+            .build()
     }
 
     fun downloadApkBlocking(
@@ -229,7 +307,19 @@ class AppUpdateManager(
         private const val TAG = "AppUpdateManager"
 
         const val GITHUB_LATEST_RELEASE_URL =
-            "https://api.github.com/repos/aungcc5/mimirecap/releases/latest"
+            "https://api.github.com/repos/aungcc5288570-spec/mimirecap/releases/latest"
+
+        const val GITHUB_RELEASES_LIST_URL =
+            "https://api.github.com/repos/aungcc5288570-spec/mimirecap/releases"
+
+        internal fun resolveReleasesFallbackUrl(latestEndpointUrl: String): String {
+            val trimmed = latestEndpointUrl.trim().trimEnd('/')
+            return if (trimmed.endsWith("/releases/latest")) {
+                trimmed.removeSuffix("/latest")
+            } else {
+                GITHUB_RELEASES_LIST_URL
+            }
+        }
 
         private val SEMVER_REGEX = Regex("""(\d+(?:\.\d+)*)(-[0-9A-Za-z.-]+)?(?:\+(\d+))?""")
 
@@ -274,6 +364,20 @@ class AppUpdateManager(
         internal fun parseGitHubReleasePayload(jsonText: String): ParsedGitHubReleasePayload? {
             val root = runCatching { MiniJsonReader(jsonText).parseValue() as? Map<*, *> }.getOrNull()
                 ?: return null
+            return parseGitHubReleaseMap(root)
+        }
+
+        internal fun parseFirstPublishedReleaseFromArray(jsonText: String): ParsedGitHubReleasePayload? {
+            if (jsonText.isBlank()) return null
+            val array = runCatching { MiniJsonReader(jsonText).parseValue() as? List<*> }.getOrNull()
+                ?: return null
+            val releaseMaps = array.mapNotNull { it as? Map<*, *> }
+            if (releaseMaps.isEmpty()) return null
+            val parsedList = releaseMaps.map { parseGitHubReleaseMap(it) }
+            return parsedList.firstOrNull { !it.isDraft }
+        }
+
+        private fun parseGitHubReleaseMap(root: Map<*, *>): ParsedGitHubReleasePayload {
 
             val isDraft = root["draft"] == true
             val rawTag = (root["tag_name"] as? String).orEmpty().trim()

@@ -16,6 +16,7 @@ sealed interface AppUpdateUiState {
 
     data class UpToDate(
         val latestTagName: String,
+        val noReleasesPublished: Boolean = false,
     ) : AppUpdateUiState
 
     data class Available(
@@ -58,6 +59,7 @@ sealed interface AppUpdateCheckResult {
         val latestTagName: String,
         val currentVersionName: String,
         val currentVersionCode: Int,
+        val noReleasesPublished: Boolean = false,
     ) : AppUpdateCheckResult
 
     data class MissingApkAsset(

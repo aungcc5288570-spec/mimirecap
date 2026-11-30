@@ -102,13 +102,19 @@ class SharedPreferencesNeuralVoiceStore(
     override fun syncFromProfile(profile: BurmeseVoiceProfile) {
         val editor = prefs.edit()
         var changed = false
+        val targetFemale = (profile == BurmeseVoiceProfile.NILA)
+
+        fun isVoiceFemale(engine: com.example.model.NeuralVoiceEngineType, voiceId: String): Boolean? {
+            val preset = com.example.model.NeuralVoicePresets.presetsFor(engine)
+                .firstOrNull { it.voiceIdOrName.equals(voiceId, ignoreCase = true) }
+            if (preset != null) return preset.isFemale
+            if (voiceId.isBlank()) return null
+            return EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceId)
+        }
 
         val currentEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
-        val shouldSwitchEdge = currentEdge == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE ||
-            currentEdge == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE ||
-            currentEdge.isBlank()
-        if (shouldSwitchEdge) {
-            val mappedEdge = if (profile == BurmeseVoiceProfile.NILA) {
+        if (currentEdge.isBlank() || isVoiceFemale(NeuralVoiceEngineType.EDGE_TTS, currentEdge) != targetFemale) {
+            val mappedEdge = if (targetFemale) {
                 NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
             } else {
                 NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
@@ -118,11 +124,8 @@ class SharedPreferencesNeuralVoiceStore(
         }
 
         val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
-        val shouldSwitchAzure = currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE ||
-            currentAzure == NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE ||
-            currentAzure.isBlank()
-        if (shouldSwitchAzure) {
-            val mapped = if (profile == BurmeseVoiceProfile.NILA) {
+        if (currentAzure.isBlank() || isVoiceFemale(NeuralVoiceEngineType.AZURE_NEURAL_MM, currentAzure) != targetFemale) {
+            val mapped = if (targetFemale) {
                 NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
             } else {
                 NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
@@ -132,16 +135,32 @@ class SharedPreferencesNeuralVoiceStore(
         }
 
         val currentGemini = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE).orEmpty()
-        val shouldSwitchGemini = currentGemini == NeuralVoiceConfig.DEFAULT_GEMINI_VOICE ||
-            currentGemini == NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE ||
-            currentGemini.isBlank()
-        if (shouldSwitchGemini) {
-            val mappedGemini = if (profile == BurmeseVoiceProfile.NILA) {
+        if (currentGemini.isBlank() || isVoiceFemale(NeuralVoiceEngineType.GEMINI_TTS, currentGemini) != targetFemale) {
+            val mappedGemini = if (targetFemale) {
                 NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
             } else {
                 NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
             }
             editor.putString(KEY_GEMINI_VOICE, mappedGemini)
+            changed = true
+        }
+
+        val currentEleven = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID).orEmpty()
+        val elevenPreset = com.example.model.NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.ELEVENLABS)
+            .firstOrNull { it.voiceIdOrName == currentEleven }
+        if (elevenPreset != null && elevenPreset.isFemale != targetFemale) {
+            val mappedEleven = com.example.model.NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.ELEVENLABS)
+                .firstOrNull { it.isFemale == targetFemale }?.voiceIdOrName
+            if (mappedEleven != null) {
+                editor.putString(KEY_ELEVENLABS_VOICE, mappedEleven)
+                changed = true
+            }
+        }
+
+        val currentOpenAi = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE).orEmpty()
+        if (currentOpenAi.isBlank() || isVoiceFemale(NeuralVoiceEngineType.OPENAI_TTS, currentOpenAi) != targetFemale) {
+            val mappedOpenAi = if (targetFemale) "nova" else NeuralVoiceConfig.DEFAULT_OPENAI_VOICE
+            editor.putString(KEY_OPENAI_VOICE, mappedOpenAi)
             changed = true
         }
 

@@ -66,7 +66,7 @@ object TtsVoiceSelector {
         if (genderMatch != null) {
             // Subtle pitch refinement even when a gendered voice exists
             val refinedPitch = when (profile) {
-                BurmeseVoiceProfile.THIHA -> 0.94f
+                BurmeseVoiceProfile.THIHA -> 0.90f
                 BurmeseVoiceProfile.NILA -> 1.06f
             }
             return SelectedVoiceTuning(
@@ -317,7 +317,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
         }
 
-        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.6f, 1.6f))
+        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
         engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
 
         totalParagraphsCount = cleaned.size
@@ -399,7 +399,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         if (!_state.value.isReady || _state.value.isUnavailable) return null
 
         val tuning = applyVoiceProfile(engine, profile)
-        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.6f, 1.6f))
+        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
         engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
 
         outFile.parentFile?.mkdirs()

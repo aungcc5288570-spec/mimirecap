@@ -41,8 +41,8 @@
     <string name="result_empty_title">Recap စာသား ဤနေရာတွင် ပေါ်လာပါမည်</string>
     <string name="result_empty_body">၁ နာရီစာအထိ အပိုင်းလိုက် ဘာသာပြန်စကားပြေနှင့် ဒေါင်းလုဒ်ဆွဲနိုင်သော .srt စာတန်းထိုးဖိုင်ကို ရရှိပါမည်။</string>
 
-    <string name="demo_notice_title">Demo Mode — API Key မထည့်သွင်းရသေးပါ</string>
-    <string name="demo_notice_body">Gemini သို့မဟုတ် Groq ဖြင့် ဗီဒီယိုအစစ်အမှန် Recap ပြုလုပ်ရန် Account → AI Provider &amp; Local Keys ထဲတွင် သင့် GEMINI_API_KEY သို့မဟုတ် GROQ_API_KEY ကို စက်ထဲ၌ သီးသန့်ထည့်သွင်းပါ။</string>
+    <string name="demo_notice_title">Gemini API Key မထည့်သွင်းရသေးပါ</string>
+    <string name="demo_notice_body">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
     <string name="demo_notice_open_keys_btn">API Key Settings ဖွင့်မယ်</string>
 
     <string name="action_copy_script">စာသား ကူးယူမယ်</string>
@@ -179,23 +179,28 @@
     <string name="timeline_export_no_video">Export ပြုလုပ်ရန် စက်ထဲမှ ဗီဒီယိုဖိုင် (File Mode) ရွေးချယ်ထားရန် လိုအပ်ပါသည်။</string>
     <string name="timeline_export_done">Edited MP4 ဗီဒီယိုကို ဖန်တီးပြီးပါပြီ</string>
 
-    <!-- Multi-Provider AI & Groq Whisper Configuration -->
-    <string name="ai_provider_title">AI Provider &amp; Local Keys (Groq Default)</string>
-    <string name="ai_provider_subtitle">Groq (Llama 3.3 70B) ကို Default အနေဖြင့် သုံးစွဲနေပါသည် (Myanmar IP အဆင်ပြေ) — Gemini ကို Optional အနေဖြင့် သုံးနိုင်ပါသည်</string>
-    <string name="ai_provider_gemini_label">Google Gemini (Optional)</string>
-    <string name="ai_provider_groq_label">Groq Default (Llama 3.3)</string>
-    <string name="ai_provider_gemini_hint">Optional: Gemini API Key ကူးထည့်ပါ (AIza…)</string>
-    <string name="ai_provider_groq_hint">Groq API Key ကူးထည့်ပါ (gsk_…)</string>
-    <string name="ai_groq_whisper_label">Whisper Transcription Model</string>
-    <string name="ai_groq_llm_label">Groq Recap / Script Model</string>
+    <!-- 7-Slot Gemini Key Pool & 6-Slot AssemblyAI Configuration -->
+    <string name="ai_provider_title">Gemini (7-Key Pool) &amp; AssemblyAI Keys</string>
+    <string name="ai_provider_subtitle">Gemini API Key (AIza...) ၇ ခုအထိနှင့် AssemblyAI Key ၆ ခုအထိ စက်ထဲတွင် သိမ်းဆည်းပြီး အလှည့်ကျ Auto-Fallback သုံးစွဲနိုင်ပါသည်</string>
+    <string name="ai_provider_gemini_hint">Gemini API Key ကူးထည့်ပါ (AIza…)</string>
+    <string name="ai_provider_gemini_slot_hint">Gemini API Key #%1$d ကူးထည့်ပါ (AIza…)</string>
     <string name="ai_gemini_model_label">Gemini Model</string>
     <string name="ai_key_paste_cd">Paste API Key from Clipboard</string>
-    <string name="ai_key_saved_inline_gemini">✓ GEMINI_API_KEY ကို စက်ထဲတွင် (Private Storage) သိမ်းဆည်းပြီးပါပြီ</string>
-    <string name="ai_key_saved_inline_groq">✓ GROQ_API_KEY ကို စက်ထဲတွင် (Private Storage) သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="ai_key_saved_inline_gemini">✓ Gemini Key #1 ကို စက်ထဲတွင် (Private Storage) သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="ai_key_saved_inline_gemini_slot">✓ Gemini Key #%1$d ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="ai_key_cleared_inline">စက်တွင်း API Key ကို ရှင်းလင်းဖယ်ရှားပြီးပါပြီ</string>
     <string name="ai_key_clipboard_empty">Clipboard ထဲတွင် API Key စာသား မတွေ့ပါ</string>
-    <string name="msg_groq_key_saved">Groq API Key ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
-    <string name="msg_groq_key_cleared">Groq API Key ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="err_gemini_key_required">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
+    <string name="err_gemini_key_invalid_format">Gemini API Key သည် \"AIza\" ဖြင့် စတင်ပြီး မှန်ကန်သော Key ဖြစ်ရပါမည်</string>
+    <string name="gemini_pool_title">Gemini Key Pool (7 Slots • Round-Robin)</string>
+    <string name="gemini_pool_subtitle">Recap / Translate / Turbo Parallel တွင် ထည့်ထားသော Key (၇) ခုကို အလှည့်ကျ သုံးစွဲပြီး Limit/Error ဖြစ်ပါက နောက် Key သို့ အလိုအလျောက် ပြောင်းပေးမည်</string>
+    <string name="gemini_pool_reset_limits_btn">Reset Gemini Limits</string>
+    <string name="gemini_slot_primary_label">Gemini Key #1 (Primary)</string>
+    <string name="gemini_slot_backup_label">Gemini Key #%1$d</string>
+    <string name="msg_gemini_key_slot_saved">Gemini Key #%1$d ကို စက်ထဲတွင် သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_gemini_key_slot_cleared">Gemini Key #%1$d ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="msg_gemini_key_auto_switched">Gemini Key #%1$d Limit/Error ဖြစ်၍ Key #%2$d သို့ အလိုအလျောက် ပြောင်းလဲလိုက်ပါပြီ</string>
+    <string name="msg_gemini_limits_reset">Gemini Key အားလုံး၏ Limit Status ကို Reset လုပ်ပြီးပါပြီ</string>
 
     <!-- Auto Disclaimer -->
     <string name="disclaimer_title">Auto Disclaimer</string>
@@ -257,17 +262,17 @@
     <string name="msg_audio_mp3_saved">Audio (.mp3) ဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="msg_audio_mp3_save_failed">Audio (.mp3) ဖိုင် သိမ်းဆည်းရာတွင် အဆင်မပြေပါ။</string>
 
-    <!-- AI Text Output / Generation Studio (Groq Default + Gemini Optional) -->
-    <string name="gemini_text_section_title">AI Text Studio (Groq Default)</string>
-    <string name="gemini_text_section_subtitle">Groq Llama 3.3 70B (Default) သို့မဟုတ် Optional Gemini ဖြင့် မြန်မာ Recap နှင့် Hook များ တိုက်ရိုက်ဖန်တီးရန်</string>
+    <!-- Gemini AI Text Output / Generation Studio -->
+    <string name="gemini_text_section_title">AI Text Studio (Gemini 7-Key Pool)</string>
+    <string name="gemini_text_section_subtitle">ထည့်သွင်းထားသော Gemini Key များဖြင့် မြန်မာ Recap နှင့် Hook များ တိုက်ရိုက်ဖန်တီးရန်</string>
     <string name="gemini_text_prompt_label">AI Prompt / ညွှန်ကြားချက်</string>
     <string name="gemini_text_prompt_hint">ဥပမာ — ဤအကြောင်းအရာကို စိတ်လှုပ်ရှားဖွယ် Hook နှင့် အပိုင်း ၄ ပိုင်း ခွဲရေးပေးပါ…</string>
     <string name="gemini_text_include_context">လက်ရှိ Recap / စာသားကို Context အဖြစ် ထည့်မည်</string>
-    <string name="gemini_text_generate_btn">Generate Text (Groq / AI)</string>
-    <string name="gemini_text_generating">AI ဖြင့် စာသားဖန်တီးနေသည်…</string>
+    <string name="gemini_text_generate_btn">Generate Text (Gemini AI)</string>
+    <string name="gemini_text_generating">Gemini AI ဖြင့် စာသားဖန်တီးနေသည်…</string>
     <string name="gemini_text_send_to_segments">Split to Chapters</string>
     <string name="gemini_text_read_aloud">Listen (TTS)</string>
-    <string name="gemini_text_key_needed">AI Text Studio အသုံးပြုရန် Wallet သို့မဟုတ် Account Tab ထဲတွင် Groq API Key (သို့) Gemini Key ထည့်သွင်းပါ။</string>
+    <string name="gemini_text_key_needed">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
 
     <!-- 2–3 Hour Long-Form Translation & Recap -->
     <string name="long_form_badge">LONG-FORM ENGINE • UP TO 3 HOURS</string>
@@ -305,7 +310,7 @@
     <string name="inline_editor_time_dialog_cancel">ပယ်ဖျက်</string>
     <string name="inline_editor_time_invalid">အချိန်ပုံစံ မမှန်ကန်ပါ (ဥပမာ 00:12.5 သို့မဟုတ် 12.5)</string>
     <string name="inline_editor_disclaimer_note">Auto Disclaimer (Cue #%1$d) ကို အောက်ဆုံးတွင် အလိုအလျောက် ပေါင်းထည့်ပေးထားပါသည်</string>
-    <string name="inline_editor_ai_key_needed">AI ဖြင့် စာသားပြန်ချောမွေ့ရန် Wallet / Account ထဲတွင် Groq API Key (သို့) Gemini Key ထည့်သွင်းပါ။</string>
+    <string name="inline_editor_ai_key_needed">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
     <string name="msg_inline_reset_done">မူရင်း AI Recap စာသားနှင့် အချိန်များသို့ ပြန်လည်ထားရှိပြီးပါပြီ</string>
     <string name="msg_inline_ai_polished">Cue #%1$d စာသားကို AI ဖြင့် ပြန်လည်ချောမွေ့စေပြီးပါပြီ</string>
 
@@ -518,7 +523,7 @@
     <string name="msg_hook_applied">Viral Hook ကို ဇာတ်ညွှန်းအစပိုဒ်တွင် ထည့်သွင်းပြီး .srt ချိန်ညှိပြီးပါပြီ</string>
     <string name="msg_outro_applied">Cliffhanger Outro ကို ဇာတ်ညွှန်းအဆုံးတွင် ထည့်သွင်းပြီးပါပြီ</string>
     <string name="msg_script_rewritten">%1$s Style ဖြင့် ဇာတ်ညွှန်းတစ်ခုလုံးကို အသစ်ပြန်ရေးပြီးပါပြီ</string>
-    <string name="err_viral_rewrite_key_needed">Style ပြန်ရေးရန် Account Tab တွင် Gemini သို့မဟုတ် Groq API Key ထည့်သွင်းပေးပါ။</string>
+    <string name="err_viral_rewrite_key_needed">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
 
     <!-- Human-Like Neural AI Voice & Voice Clone Engine -->
     <string name="nv_section_title">Human AI Voice &amp; Voice Clone</string>
@@ -625,20 +630,21 @@
     <string name="update_card_version_label">%1$s • v%2$s (Code %3$d)</string>
     <string name="update_checking_msg">Version အသစ် စစ်ဆေးနေသည်…</string>
     <string name="update_up_to_date_msg">နောက်ဆုံးထွက် Version (%1$s) ကို အသုံးပြုနေပါသည်</string>
+    <string name="update_no_releases_up_to_date_msg">လက်ရှိတွင် နောက်ဆုံးထွက် Version ဖြစ်ပါသည်</string>
     <string name="update_available_status">Version အသစ် (%1$s) ရရှိနေပါသည် — Popup ဖွင့်ရန် နှိပ်ပါ</string>
     <string name="update_check_error_toast">Update စစ်ဆေးရာတွင် Error ဖြစ်နေပါသည် (%1$s)</string>
     <string name="update_missing_apk_toast">Version အသစ် (%1$s) တွေ့ရှိသော်လည်း APK ဖိုင် မတင်ရသေးပါ</string>
 
-    <!-- Wallet Groq API Key + Edge Free Neural TTS -->
-    <string name="wallet_groq_title">Groq API Key (Default Recap &amp; Translate)</string>
-    <string name="wallet_groq_subtitle">Myanmar IP တွင် Error မတက်ဘဲ llama-3.3-70b-versatile ဖြင့် မြန်ဆန်စွာ Recap &amp; Translate လုပ်နိုင်ရန်</string>
-    <string name="wallet_open_full_api_settings">AI Provider Settings အပြည့်အစုံ ဖွင့်ရန်</string>
+    <!-- Wallet Gemini 7-Key Pool + Edge Free Neural TTS -->
+    <string name="wallet_gemini_title">Gemini Key Pool (7 Keys • Round-Robin)</string>
+    <string name="wallet_gemini_subtitle">Recap / Translate / Parallel (Balanced, Turbo 3x, Ultra 4x) တွင် AIza... Key ၇ ခုအထိ အလှည့်ကျ သုံးစွဲရန်</string>
+    <string name="wallet_assembly_summary_title">AssemblyAI Speech-to-Text Pool (6 Keys)</string>
+    <string name="wallet_assembly_summary_subtitle">Audio Transcription အတွက် AssemblyAI Key (%1$d/6 Ready) ကို အလှည့်ကျ ထည့်သွင်းထားပါသည်</string>
+    <string name="wallet_open_full_api_settings">AssemblyAI 6-Key &amp; Voice Settings ဖွင့်ရန်</string>
     <string name="nv_edge_box_title">Edge Free Neural TTS (API Key မလို • 100% အခမဲ့)</string>
     <string name="nv_edge_box_subtitle">my-MM-ThihaNeural, my-MM-NilarNeural နှင့် နိုင်ငံတကာ Neural အသံ ၁၈ မျိုးကို API Key လုံးဝမလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
     <string name="nv_free_fallback_badge">Free Edge Included ✓</string>
     <string name="nv_free_fallback_banner">API Key မထည့်ရသေးသော်လည်း အခမဲ့ Edge Free Neural TTS ဖြင့် အလိုအလျောက် အသံထွက်ပေးမည် (သို့မဟုတ် %1$s Key ထည့်နိုင်သည်)</string>
-    <string name="msg_gemini_location_failover_groq">Gemini Region Block ဖြစ်နေ၍ Groq (Llama 3.3 70B) သို့ အလိုအလျောက် ပြောင်းလဲပေးလိုက်ပါပြီ</string>
-    <string name="err_gemini_location_no_groq">Gemini သည် လက်ရှိ Region/IP တွင် မရနိုင်ပါ — Settings / Wallet ထဲတွင် Groq API Key ထည့်၍ အသုံးပြုပါ။</string>
 
     <!-- Video Canvas Framing (Fit / Crop & Blur Background) -->
     <string name="canvas_ratio_title">Aspect Ratio (Preview &amp; MP4)</string>

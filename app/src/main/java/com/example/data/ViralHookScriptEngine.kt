@@ -24,7 +24,7 @@ object ViralHookScriptEngine {
     }
 
     /**
-     * Builds detailed prompt instructions injected into Gemini / Groq chunk prompts.
+     * Builds detailed prompt instructions injected into Gemini chunk prompts.
      */
     fun buildScriptDirective(
         config: ViralScriptConfig,

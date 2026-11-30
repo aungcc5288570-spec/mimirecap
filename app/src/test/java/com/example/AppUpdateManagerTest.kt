@@ -18,6 +18,18 @@ import java.io.IOException
 class AppUpdateManagerTest {
 
     @Test
+    fun constants_pointToPublicSpecRepoLatestAndListEndpoints() {
+        assertEquals(
+            "https://api.github.com/repos/aungcc5288570-spec/mimirecap/releases/latest",
+            AppUpdateManager.GITHUB_LATEST_RELEASE_URL,
+        )
+        assertEquals(
+            "https://api.github.com/repos/aungcc5288570-spec/mimirecap/releases",
+            AppUpdateManager.GITHUB_RELEASES_LIST_URL,
+        )
+    }
+
+    @Test
     fun parseGitHubReleaseJson_extractsVersionNotesAndApkAsset() {
         val sampleJson = """
             {
@@ -28,12 +40,12 @@ class AppUpdateManagerTest {
                 {
                   "name": "checksums.txt",
                   "size": 128,
-                  "browser_download_url": "https://github.com/aungcc5/mimirecap/releases/download/v1.0.2/checksums.txt"
+                  "browser_download_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/download/v1.0.2/checksums.txt"
                 },
                 {
                   "name": "app-debug.apk",
                   "size": 45678912,
-                  "browser_download_url": "https://github.com/aungcc5/mimirecap/releases/download/v1.0.2/app-debug.apk"
+                  "browser_download_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/download/v1.0.2/app-debug.apk"
                 }
               ]
             }
@@ -49,7 +61,7 @@ class AppUpdateManagerTest {
             parsed.releaseNotes,
         )
         assertEquals(
-            "https://github.com/aungcc5/mimirecap/releases/download/v1.0.2/app-debug.apk",
+            "https://github.com/aungcc5288570-spec/mimirecap/releases/download/v1.0.2/app-debug.apk",
             parsed.apkDownloadUrl,
         )
         assertEquals("app-debug.apk", parsed.apkFileName)
@@ -135,13 +147,13 @@ class AppUpdateManagerTest {
             {
               "tag_name": "v1.0.12",
               "draft": false,
-              "html_url": "https://github.com/aungcc5/mimirecap/releases/tag/v1.0.12",
+              "html_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/tag/v1.0.12",
               "body": "Latest CI build",
               "assets": [
                 {
                   "name": "app-debug.apk",
                   "size": 12345678,
-                  "browser_download_url": "https://github.com/aungcc5/mimirecap/releases/download/v1.0.12/app-debug.apk"
+                  "browser_download_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/download/v1.0.12/app-debug.apk"
                 }
               ]
             }
@@ -167,12 +179,13 @@ class AppUpdateManagerTest {
         val upToDateResult = managerWithHttpResponse(200, sameVersionJson)
             .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
         assertTrue(upToDateResult is AppUpdateCheckResult.UpToDate)
+        assertFalse((upToDateResult as AppUpdateCheckResult.UpToDate).noReleasesPublished)
 
         val noApkNewerJson = """
             {
               "tag_name": "v1.0.15",
               "draft": false,
-              "html_url": "https://github.com/aungcc5/mimirecap/releases/tag/v1.0.15",
+              "html_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/tag/v1.0.15",
               "assets": []
             }
         """.trimIndent()
@@ -180,11 +193,11 @@ class AppUpdateManagerTest {
             .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
         assertTrue(missingApkResult is AppUpdateCheckResult.MissingApkAsset)
 
-        val error404 = managerWithHttpResponse(404, """{"message":"Not Found"}""")
+        val serverError500 = managerWithHttpResponse(500, """{"message":"Server Error"}""")
             .checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
-        assertTrue(error404 is AppUpdateCheckResult.Error)
-        assertEquals(404, (error404 as AppUpdateCheckResult.Error).httpCode)
-        assertTrue(error404.message.contains("Not Found"))
+        assertTrue(serverError500 is AppUpdateCheckResult.Error)
+        assertEquals(500, (serverError500 as AppUpdateCheckResult.Error).httpCode)
+        assertTrue(serverError500.message.contains("Server Error"))
 
         val ioExceptionManager = AppUpdateManager(
             httpClient = OkHttpClient.Builder()
@@ -195,5 +208,93 @@ class AppUpdateManagerTest {
         assertTrue(networkErr is AppUpdateCheckResult.Error)
         assertNull((networkErr as AppUpdateCheckResult.Error).httpCode)
         assertTrue(networkErr.message.contains("Network unreachable"))
+    }
+
+    @Test
+    fun checkLatestReleaseDetailedBlocking_fallsBackToReleasesListOn404AndHandlesEmptyReleasesAsUpToDate() {
+        val requestedUrls = mutableListOf<String>()
+
+        fun managerWithRouting(handler: (url: String) -> Pair<Int, String>): AppUpdateManager {
+            val client = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val url = chain.request().url.toString()
+                    requestedUrls += url
+                    val (code, body) = handler(url)
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("Mock HTTP $code")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                .build()
+            return AppUpdateManager(httpClient = client)
+        }
+
+        // Case 1: /releases/latest returns 404, /releases returns first published release with APK
+        requestedUrls.clear()
+        val fallbackListJson = """
+            [
+              {
+                "tag_name": "v1.2.0-beta.1",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/tag/v1.2.0-beta.1",
+                "body": "First pre-release build",
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "size": 25000000,
+                    "browser_download_url": "https://github.com/aungcc5288570-spec/mimirecap/releases/download/v1.2.0-beta.1/app-debug.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.5",
+                "draft": false,
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+
+        val fallbackUpdate = managerWithRouting { url ->
+            if (url.endsWith("/releases/latest")) {
+                404 to """{"message":"Not Found"}"""
+            } else {
+                200 to fallbackListJson
+            }
+        }.checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+
+        assertEquals(
+            listOf(
+                AppUpdateManager.GITHUB_LATEST_RELEASE_URL,
+                AppUpdateManager.GITHUB_RELEASES_LIST_URL,
+            ),
+            requestedUrls,
+        )
+        assertTrue(fallbackUpdate is AppUpdateCheckResult.UpdateAvailable)
+        assertEquals("v1.2.0-beta.1", (fallbackUpdate as AppUpdateCheckResult.UpdateAvailable).release.tagName)
+
+        // Case 2: /releases/latest returns 404 AND /releases is empty [] -> UpToDate(noReleasesPublished = true), NO error
+        requestedUrls.clear()
+        val emptyReleasesResult = managerWithRouting { url ->
+            if (url.endsWith("/releases/latest")) {
+                404 to """{"message":"Not Found"}"""
+            } else {
+                200 to "[]"
+            }
+        }.checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+
+        assertTrue(emptyReleasesResult is AppUpdateCheckResult.UpToDate)
+        assertTrue((emptyReleasesResult as AppUpdateCheckResult.UpToDate).noReleasesPublished)
+
+        // Case 3: Both /releases/latest and /releases return 404 -> UpToDate(noReleasesPublished = true), NO HTTP 404 error
+        val double404Result = managerWithRouting {
+            404 to """{"message":"Not Found"}"""
+        }.checkLatestReleaseDetailedBlocking(currentVersionName = "1.0", currentVersionCode = 1)
+
+        assertTrue(double404Result is AppUpdateCheckResult.UpToDate)
+        assertTrue((double404Result as AppUpdateCheckResult.UpToDate).noReleasesPublished)
     }
 }
