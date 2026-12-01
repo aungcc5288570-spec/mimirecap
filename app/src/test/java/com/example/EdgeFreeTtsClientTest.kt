@@ -41,6 +41,13 @@ class EdgeFreeTtsClientTest {
         assertTrue(ssml.contains("rate='+20%'"))
         assertTrue(ssml.contains("pitch='-4Hz'"))
         assertTrue(ssml.contains("မင်္ဂလာပါ &lt;Hero&gt; &amp; &apos;Nilar&apos;"))
+
+        val ssmlWithBreaks = EdgeFreeTtsClient.buildEdgeSsml(
+            text = "မင်္ဂလာပါ။ နီလာပါ၊ ဇာတ်လမ်းစမယ်",
+            voiceName = "my-MM-NilarNeural",
+        )
+        assertTrue(ssmlWithBreaks.contains("။<break time='230ms'/>"))
+        assertTrue(ssmlWithBreaks.contains("၊<break time='120ms'/>"))
     }
 
     @Test
@@ -58,9 +65,10 @@ class EdgeFreeTtsClientTest {
     }
 
     @Test
-    fun freeVoicePresetsAndFallbackMapping_supportBurmeseAndGlobalVoicesWithoutKeys() {
+    fun freeVoicePresetsAndFallbackMapping_supportOnlyBurmeseMaleAndFemaleVoicesWithoutKeys() {
         val edgePresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
-        assertEquals(26, edgePresets.size)
+        assertEquals(10, edgePresets.size)
+        assertTrue(edgePresets.all { it.isBurmeseNative && it.voiceIdOrName.startsWith("my-MM-") })
         val burmeseMale = NeuralVoicePresets.presetsForGender(
             engine = NeuralVoiceEngineType.EDGE_TTS,
             gender = com.example.model.VoiceGender.MALE,
@@ -160,8 +168,12 @@ class EdgeFreeTtsClientTest {
             EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-ThihaNeural#minkhant", "ဒီဇာတ်ကား", preferFemale = false),
         )
         assertEquals(
-            "en-US-AndrewMultilingualNeural",
-            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans"),
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans", preferFemale = false),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans", preferFemale = true),
         )
     }
 
@@ -195,7 +207,7 @@ class EdgeFreeTtsClientTest {
         assertTrue(ssmlVariant.contains("<voice name='my-MM-ThihaNeural'>"))
         assertFalse(ssmlVariant.contains("#minkhant"))
 
-        assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch <= 0.75f)
+        assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch <= 0.86f)
         assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch < BurmeseVoiceProfile.NILA.defaultPitch)
     }
 

@@ -70,31 +70,29 @@ class EdgeFreeTtsClient(
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
         val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
         val presetTimbre = resolveTimbreForVoice(resolvedVoice)
-        val basePitch = (pitch * presetTimbre.pitchMultiplier).let { combined ->
-            if (resolvedVoice.contains("Thiha", ignoreCase = true) && combined >= 0.98f) {
-                (combined * 0.90f).coerceAtLeast(0.60f)
-            } else {
-                combined.coerceIn(0.55f, 1.45f)
-            }
-        }
-        val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.60f, 1.60f)
+        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.84f, 1.16f)
+        val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.75f, 1.45f)
         val chunks = splitTextForFreeTts(spokenText, maxChars = 420)
         val combinedMp3 = ByteArrayOutputStream()
         var anyGoogleFallback = false
         var lastError: Throwable? = null
 
         for (chunk in chunks) {
-            val edgeAudio = runCatching {
-                synthesizeChunkViaEdgeWebSocket(
-                    text = chunk,
-                    voiceName = resolvedVoice,
-                    speechRate = effectiveRate,
-                    pitch = basePitch,
-                )
-            }.onFailure { err ->
-                lastError = err
-                safeLogW("Edge WSS synthesis failed for $resolvedVoice, trying fallback: ${err.message}")
-            }.getOrNull()
+            var edgeAudio: ByteArray? = null
+            for (attempt in 1..2) {
+                edgeAudio = runCatching {
+                    synthesizeChunkViaEdgeWebSocket(
+                        text = chunk,
+                        voiceName = resolvedVoice,
+                        speechRate = effectiveRate,
+                        pitch = basePitch,
+                    )
+                }.onFailure { err ->
+                    lastError = err
+                    safeLogW("Edge WSS attempt $attempt failed for $resolvedVoice: ${err.message}")
+                }.getOrNull()
+                if (edgeAudio != null && edgeAudio.isNotEmpty()) break
+            }
 
             if (edgeAudio != null && edgeAudio.isNotEmpty()) {
                 combinedMp3.write(edgeAudio)
@@ -219,11 +217,14 @@ class EdgeFreeTtsClient(
             "&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION" +
             "&ConnectionId=$connectionId"
 
+        val muid = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.US)
         val request = Request.Builder()
             .url(wssUrl)
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
             .header("Origin", EDGE_ORIGIN)
+            .header("Cookie", "muid=$muid")
+            .header("Accept-Language", "my,en-US;q=0.9,en;q=0.8")
             .header("User-Agent", EDGE_USER_AGENT)
             .build()
 
@@ -308,24 +309,39 @@ class EdgeFreeTtsClient(
 
         for (sub in smallChunks) {
             val encodedQ = URLEncoder.encode(sub, "UTF-8")
-            val url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$langCode&q=$encodedQ"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", GOOGLE_TTS_USER_AGENT)
-                .header("Referer", "https://translate.google.com/")
-                .get()
-                .build()
+            val candidateUrls = listOf(
+                "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$langCode&q=$encodedQ",
+                "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=$langCode&q=$encodedQ",
+            )
+            var wrote = false
+            for (url in candidateUrls) {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", GOOGLE_TTS_USER_AGENT)
+                    .header("Referer", "https://translate.google.com/")
+                    .get()
+                    .build()
 
-            runCatching {
-                httpClient.newCall(req).execute().use { resp ->
-                    val bytes = resp.body?.bytes() ?: ByteArray(0)
-                    if (!resp.isSuccessful || bytes.isEmpty()) {
-                        error("Free TTS fallback failed (${resp.code})")
+                val bytes = runCatching {
+                    httpClient.newCall(req).execute().use { resp ->
+                        val payload = resp.body?.bytes() ?: ByteArray(0)
+                        if (!resp.isSuccessful || payload.isEmpty()) {
+                            error("Free TTS fallback failed (${resp.code})")
+                        }
+                        payload
                     }
+                }.onFailure { err ->
+                    lastError = err
+                }.getOrNull()
+
+                if (bytes != null && bytes.isNotEmpty()) {
                     combined.write(bytes)
+                    wrote = true
+                    break
                 }
-            }.onFailure { err ->
-                lastError = err
+            }
+            if (!wrote && lastError == null) {
+                lastError = IllegalStateException("Free Google TTS failed for chunk")
             }
         }
 
@@ -406,6 +422,14 @@ class EdgeFreeTtsClient(
                 """{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"$EDGE_OUTPUT_FORMAT"}}}}"""
         }
 
+        fun injectNaturalBurmeseSsmlBreaks(escapedText: String): String {
+            return escapedText
+                .replace(Regex("။\\s*"), "။<break time='230ms'/> ")
+                .replace(Regex("၊\\s*"), "၊<break time='120ms'/> ")
+                .replace("…", "<break time='200ms'/> ")
+                .trim()
+        }
+
         fun buildEdgeSsml(
             text: String,
             voiceName: String,
@@ -416,7 +440,7 @@ class EdgeFreeTtsClient(
             val localeTag = extractLocaleTag(rawVoice)
             val rateStr = formatEdgeRatePercent(speechRate)
             val pitchStr = formatEdgePitchHz(pitch)
-            val escaped = escapeXml(text.trim())
+            val escaped = injectNaturalBurmeseSsmlBreaks(escapeXml(text.trim()))
             return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$localeTag'>" +
                 "<voice name='$rawVoice'>" +
                 "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escaped</prosody>" +
@@ -646,19 +670,14 @@ class EdgeFreeTtsClient(
             val female = preferFemale ?: isLikelyFemaleVoiceName(cleaned)
             if (cleaned.startsWith("my-MM", ignoreCase = true)) {
                 val cleanedIsFemale = isLikelyFemaleVoiceName(cleaned)
-                return if (preferFemale == null || cleanedIsFemale == female) {
+                return if (cleanedIsFemale == female) {
                     cleaned
                 } else {
                     if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
                 }
             }
-            if (containsMyanmarScript(text)) {
-                return if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
-            }
-            if (cleaned.isEmpty()) {
-                return if (female) "en-US-AvaMultilingualNeural" else "en-US-AndrewMultilingualNeural"
-            }
-            return cleaned
+            // Strict Burmese-only output: always map non-Burmese or empty voice IDs to Burmese neural voices
+            return if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
         }
 
         fun mapVoiceToGoogleLang(voiceId: String, textSample: String = ""): String {

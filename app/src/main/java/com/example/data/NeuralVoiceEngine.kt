@@ -235,8 +235,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 if (decodedMono != null && decodedMono.isNotEmpty()) {
                     val pitchProcessedMono = when {
                         needsMaleFallbackPitchShift -> {
-                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.85f } ?: 0.70f
-                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.54f, 0.78f)
+                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.88f } ?: 0.80f
+                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.75f, 0.86f)
                             PcmWavUtils.pitchShiftPreserveDurationMono(
                                 samples = decodedMono,
                                 sampleRate = NEURAL_PCM_SAMPLE_RATE,
@@ -244,7 +244,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                             )
                         }
                         needsFemaleFallbackPitchShift -> {
-                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.88f, 1.35f)
+                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.92f, 1.15f)
                             PcmWavUtils.pitchShiftPreserveDurationMono(
                                 samples = decodedMono,
                                 sampleRate = NEURAL_PCM_SAMPLE_RATE,
@@ -541,18 +541,10 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 val selectedAzure = config.effectiveVoiceId(profile)
                 return EdgeFreeTtsClient.resolveEdgeVoiceForText(selectedAzure, text, preferFemale = preferFemale)
             }
-            return if (EdgeFreeTtsClient.containsMyanmarScript(text)) {
-                if (preferFemale) {
-                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
-                } else {
-                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
-                }
+            return if (preferFemale) {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
             } else {
-                if (preferFemale) {
-                    "en-US-AvaMultilingualNeural"
-                } else {
-                    "en-US-AndrewMultilingualNeural"
-                }
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
             }
         }
 
@@ -587,18 +579,21 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             speechRate: Float = 1.0f,
             pitch: Float = 1.0f,
         ): String {
-            val rawVoice = EdgeFreeTtsClient.baseVoiceId(voiceName)
-            val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(voiceName)
-            val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.6f, 1.6f)
-            val effectivePitch = (pitch * timbre.pitchMultiplier).coerceIn(0.6f, 1.5f)
-            val localeTag = when {
-                rawVoice.startsWith("my-MM", ignoreCase = true) -> "my-MM"
-                rawVoice.length >= 5 && rawVoice[2] == '-' -> rawVoice.substring(0, 5)
-                else -> "en-US"
+            val candidateBase = EdgeFreeTtsClient.baseVoiceId(voiceName)
+            val rawVoice = if (candidateBase.startsWith("my-MM", ignoreCase = true)) {
+                candidateBase
+            } else if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceName)) {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
             }
+            val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(voiceName)
+            val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.70f, 1.45f)
+            val effectivePitch = (pitch * timbre.pitchMultiplier).coerceIn(0.80f, 1.25f)
+            val localeTag = "my-MM"
             val rateStr = formatSsmlRatePercent(effectiveRate)
             val pitchStr = formatSsmlPitchPercent(effectivePitch)
-            val escapedText = escapeXml(text.trim())
+            val escapedText = EdgeFreeTtsClient.injectNaturalBurmeseSsmlBreaks(escapeXml(text.trim()))
             return """
                 |<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="$localeTag">
                 |  <voice name="$rawVoice">
@@ -676,20 +671,27 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         ): String {
             val cleanedText = text.trim()
             val cleanedStyle = actingStyle.trim()
-            val genderDirective = if (isFemale) {
-                "[Speak strictly in an authentic adult female Burmese voice (အမျိုးသမီးအသံဖြင့်သာ ဖတ်ပြပါ)]"
+            val composedPrompt = if (cleanedStyle.isNotEmpty() && !cleanedStyle.equals(
+                    "Narrate in natural, expressive Burmese movie recap style with engaging pacing and clear emotion.",
+                    ignoreCase = true,
+                )
+            ) {
+                "$cleanedStyle: $cleanedText"
             } else {
-                "[Speak strictly in an authentic adult male Burmese voice (အမျိုးသားအသံဖြင့်သာ ဖတ်ပြပါ)]"
-            }
-            val composedPrompt = if (cleanedStyle.isNotEmpty()) {
-                "$genderDirective $cleanedStyle: $cleanedText"
-            } else {
-                "$genderDirective: $cleanedText"
+                // Keep pure Burmese transcript without English bracket prefixes so Gemini TTS speaks naturally in Burmese
+                cleanedText
             }
             val safePrompt = escapeJsonString(composedPrompt)
-            val safeVoice = escapeJsonString(voiceName.trim().ifEmpty {
+            val candidateVoice = voiceName.trim().ifEmpty {
                 if (isFemale) NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE else NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
-            })
+            }
+            val safeVoice = escapeJsonString(
+                if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(candidateVoice) != isFemale) {
+                    if (isFemale) NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE else NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
+                } else {
+                    candidateVoice
+                }
+            )
             return """{"contents":[{"parts":[{"text":"$safePrompt"}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"$safeVoice"}}}}}"""
         }
 

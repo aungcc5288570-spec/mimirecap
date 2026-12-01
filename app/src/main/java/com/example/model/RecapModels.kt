@@ -92,13 +92,13 @@ enum class BurmeseVoiceProfile(
 ) {
     THIHA(
         shortBurmeseName = "သီဟ",
-        defaultPitch = 0.72f,
-        defaultSpeechRate = 0.98f,
+        defaultPitch = 0.85f,
+        defaultSpeechRate = 0.97f,
     ),
     NILA(
         shortBurmeseName = "နီလာ",
-        defaultPitch = 1.15f,
-        defaultSpeechRate = 1.00f,
+        defaultPitch = 1.04f,
+        defaultSpeechRate = 0.98f,
     ),
 }
 

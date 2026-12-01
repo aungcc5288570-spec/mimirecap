@@ -328,21 +328,50 @@ class SharedPreferencesNeuralVoiceStore(
             ?.let { runCatching { ElevenLabsModelOption.valueOf(it) }.getOrNull() }
             ?: ElevenLabsModelOption.FLASH_V2_5
 
+        val savedEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
+            .orEmpty().trim()
+        val cleanEdge = if (savedEdge.startsWith("my-MM", ignoreCase = true)) {
+            savedEdge
+        } else if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(savedEdge)) {
+            NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+        } else {
+            NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+        }
+
+        val savedAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE)
+            .orEmpty().trim()
+        val cleanAzure = if (savedAzure.startsWith("my-MM", ignoreCase = true)) {
+            savedAzure
+        } else if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(savedAzure)) {
+            NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
+        } else {
+            NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
+        }
+
+        val savedGeminiStyle = prefs.getString(KEY_GEMINI_STYLE, NeuralVoiceConfig.DEFAULT_GEMINI_STYLE)
+            .orEmpty().trim()
+        val cleanGeminiStyle = if (savedGeminiStyle.equals(
+                "Narrate in natural, expressive Burmese movie recap style with engaging pacing and clear emotion.",
+                ignoreCase = true,
+            )
+        ) {
+            ""
+        } else {
+            savedGeminiStyle
+        }
+
         return NeuralVoiceConfig(
             engine = engine,
-            edgeVoiceName = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
-                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE },
+            edgeVoiceName = cleanEdge,
             geminiApiKey = syncedGeminiApiKey,
             geminiTtsModel = geminiModel,
             geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE },
-            geminiActingStyle = prefs.getString(KEY_GEMINI_STYLE, NeuralVoiceConfig.DEFAULT_GEMINI_STYLE)
-                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_STYLE },
+            geminiActingStyle = cleanGeminiStyle,
             azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim(),
             azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION },
-            azureVoiceName = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE)
-                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE },
+            azureVoiceName = cleanAzure,
             elevenLabsKey = prefs.getString(KEY_ELEVENLABS_KEY, "").orEmpty().trim(),
             elevenLabsModel = elevenModel,
             elevenLabsVoiceId = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)

@@ -167,9 +167,27 @@ object PcmWavUtils {
         }
     }
 
+    private fun catmullRomSample(samples: ShortArray, pos: Double): Double {
+        val last = samples.lastIndex
+        val i1 = pos.toInt().coerceIn(0, last)
+        val t = (pos - i1).coerceIn(0.0, 1.0)
+        val p0 = samples[(i1 - 1).coerceIn(0, last)].toDouble()
+        val p1 = samples[i1].toDouble()
+        val p2 = samples[(i1 + 1).coerceIn(0, last)].toDouble()
+        val p3 = samples[(i1 + 2).coerceIn(0, last)].toDouble()
+        val t2 = t * t
+        val t3 = t2 * t
+        return 0.5 * (
+            (2.0 * p1) +
+                (-p0 + p2) * t +
+                (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+                (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+            )
+    }
+
     /**
-     * Converts sample rate and applies playback speed time-scaling via linear interpolation.
-     * A `speedFactor > 1.0` produces fewer output samples (shorter duration).
+     * Converts sample rate and applies playback speed time-scaling via 4-point Catmull-Rom cubic interpolation
+     * to prevent high-frequency aliasing or robotic shimmer.
      */
     fun resampleAndTimeScaleMono(
         samples: ShortArray,
@@ -185,19 +203,16 @@ object PcmWavUtils {
 
         val step = (samples.size - 1).toDouble() / max(1, outLength - 1).toDouble()
         return ShortArray(outLength) { idx ->
-            val srcPos = idx * step
-            val i0 = srcPos.toInt().coerceIn(0, samples.lastIndex)
-            val i1 = (i0 + 1).coerceIn(0, samples.lastIndex)
-            val frac = srcPos - i0
-            val interpolated = samples[i0] + (samples[i1] - samples[i0]) * frac
-            interpolated.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            catmullRomSample(samples, idx * step)
+                .roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
     }
 
     /**
-     * Pure-Kotlin WSOLA + resampling pitch shifter that shifts pitch & vocal formants
-     * by [pitchFactor] (e.g. `0.72f` shifts a female fallback voice into a natural male baritone)
-     * while preserving the exact input audio duration for `.srt` sync stability.
+     * Smooth WSOLA + 4-point cubic pitch shifter that adjusts vocal pitch by [pitchFactor]
+     * while preserving exact input duration and smooth vocal vowel formants for human-like speech.
      */
     fun pitchShiftPreserveDurationMono(
         samples: ShortArray,
@@ -207,11 +222,11 @@ object PcmWavUtils {
         if (samples.size < 256 || abs(pitchFactor - 1.0f) < 0.015f) {
             return samples.copyOf()
         }
-        val clampedPitch = pitchFactor.coerceIn(0.55f, 1.50f).toDouble()
+        val clampedPitch = pitchFactor.coerceIn(0.68f, 1.35f).toDouble()
         val safeSr = sampleRate.coerceIn(8_000, 96_000)
 
-        // Step 1: Time-scale via 50%-overlap Hann-windowed WSOLA so intermediate duration = N * pitchFactor
-        val rawWin = (safeSr * 0.028).roundToInt().coerceIn(256, min(2048, samples.size))
+        // Step 1: Smooth 50%-overlap 36ms Hann WSOLA so intermediate duration = N * pitchFactor
+        val rawWin = (safeSr * 0.036).roundToInt().coerceIn(256, min(2048, samples.size))
         val winSize = (rawWin / 2) * 2
         val halfWin = max(1, winSize / 2)
         if (samples.size <= winSize + 4) {
@@ -221,7 +236,7 @@ object PcmWavUtils {
         val hann = DoubleArray(winSize) { k ->
             0.5 * (1.0 - cos((2.0 * PI * k) / winSize))
         }
-        val searchRadius = (safeSr * 0.008).roundToInt().coerceIn(24, halfWin)
+        val searchRadius = (safeSr * 0.014).roundToInt().coerceIn(32, halfWin)
         val synthesisHop = halfWin
         val analysisHop = synthesisHop / clampedPitch
 
@@ -246,7 +261,7 @@ object PcmWavUtils {
             var bestCand = nominalSrc.coerceIn(minCand, maxCand)
             var bestScore = Double.NEGATIVE_INFINITY
 
-            // Normalized cross-correlation across overlap tail (stride 2 for speed & smoothness)
+            // Normalized cross-correlation across overlap tail (stride 2)
             var cand = minCand
             while (cand <= maxCand) {
                 var dot = 0.0
@@ -284,23 +299,19 @@ object PcmWavUtils {
             v.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
 
-        // Step 2: Resample intermediate scaledLen back to exact original samples.size -> shifts F0 + formants cleanly
+        // Step 2: 4-point cubic resample back to exact original samples.size (zero linear-aliasing metallic sheen)
         val step = (timeScaled.size - 1).toDouble() / max(1, samples.size - 1).toDouble()
         return ShortArray(samples.size) { idx ->
-            val srcPos = idx * step
-            val i0 = srcPos.toInt().coerceIn(0, timeScaled.lastIndex)
-            val i1 = (i0 + 1).coerceIn(0, timeScaled.lastIndex)
-            val frac = srcPos - i0
-            val interpolated = timeScaled[i0] + (timeScaled[i1] - timeScaled[i0]) * frac
-            interpolated.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            catmullRomSample(timeScaled, idx * step)
+                .roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
     }
 
     /**
-     * Shapes vocal timbre with lightweight 1-pole chest warmth (low-shelf ~220Hz) and
-     * clarity/presence tilt (~2.6kHz) while preserving exact sample count and headroom.
-     * When [isMaleTarget] is true on pitch-shifted fallback audio, subtly attenuates excess
-     * upper-harmonic brightness while enriching lower-register male resonance.
+     * Shapes vocal timbre with sub-70Hz DC/rumble cleanup, natural chest warmth (~190Hz),
+     * and crisp speech presence (~2.8kHz) while preserving human clarity and headroom.
      */
     fun shapeVoiceTimbreMono(
         samples: ShortArray,
@@ -310,29 +321,34 @@ object PcmWavUtils {
         isMaleTarget: Boolean = false,
     ): ShortArray {
         if (samples.isEmpty()) return ShortArray(0)
-        val clampedWarmth = warmthDb.coerceIn(-6.0f, 8.0f)
-        val clampedClarity = clarityDb.coerceIn(-6.0f, 6.0f)
+        val clampedWarmth = warmthDb.coerceIn(-4.0f, 5.0f)
+        val clampedClarity = clarityDb.coerceIn(-4.0f, 5.0f)
         if (!isMaleTarget && abs(clampedWarmth) < 0.25f && abs(clampedClarity) < 0.25f) {
             return samples.copyOf()
         }
 
         val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
-        val lowCutoff = 220.0
-        val highCutoff = 2_600.0
+        val rumbleCutoff = 70.0
+        val lowCutoff = 195.0
+        val highCutoff = 2_800.0
+        val rumbleAlpha = (2.0 * PI * rumbleCutoff) / (2.0 * PI * rumbleCutoff + sr)
         val lowAlpha = (2.0 * PI * lowCutoff) / (2.0 * PI * lowCutoff + sr)
         val highAlpha = (2.0 * PI * highCutoff) / (2.0 * PI * highCutoff + sr)
 
         val lowGain = java.lang.Math.pow(10.0, clampedWarmth / 20.0) - 1.0
-        val effectiveHighDb = if (isMaleTarget) (clampedClarity - 1.5f) else clampedClarity
+        val effectiveHighDb = if (isMaleTarget) (clampedClarity - 0.5f) else clampedClarity
         val highGain = java.lang.Math.pow(10.0, effectiveHighDb / 20.0) - 1.0
 
+        var rumbleState = 0.0
         var lowState = 0.0
         var highLowpassState = 0.0
         val floatOut = DoubleArray(samples.size)
         var peak = 1.0
 
         for (i in samples.indices) {
-            val x = samples[i].toDouble()
+            val raw = samples[i].toDouble()
+            rumbleState += rumbleAlpha * (raw - rumbleState)
+            val x = raw - rumbleState
             lowState += lowAlpha * (x - lowState)
             highLowpassState += highAlpha * (x - highLowpassState)
             val highBand = x - highLowpassState

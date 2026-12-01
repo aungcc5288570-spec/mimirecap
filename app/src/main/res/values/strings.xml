@@ -535,7 +535,7 @@
 
     <!-- Human-Like Neural AI Voice & Voice Clone Engine -->
     <string name="nv_section_title">Human AI Voice &amp; Voice Clone</string>
-    <string name="nv_section_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ / နိုင်ငံတကာ AI အသံနှင့် ကိုယ်ပိုင်အသံ Clone စနစ်</string>
+    <string name="nv_section_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ AI အသံနှင့် ကိုယ်ပိုင်အသံ Clone စနစ်</string>
     <string name="nv_engine_selector_label">AI Voice Engine ရွေးချယ်ရန်</string>
     <string name="nv_preset_selector_label">အသံ Character / Cloned Voice ရွေးရန်</string>
     <string name="nv_account_card_title">Human AI Voice &amp; Voice Clone Keys</string>
@@ -650,12 +650,11 @@
     <string name="wallet_assembly_summary_subtitle">Audio Transcription အတွက် AssemblyAI Key (%1$d/6 Ready) ကို အလှည့်ကျ ထည့်သွင်းထားပါသည်</string>
     <string name="wallet_open_full_api_settings">AssemblyAI 6-Key &amp; Voice Settings ဖွင့်ရန်</string>
     <string name="nv_edge_box_title">Edge Free Neural TTS (API Key မလို • 100% အခမဲ့)</string>
-    <string name="nv_edge_box_subtitle">မြန်မာ အမျိုးသား (၅) သံ + အမျိုးသမီး (၅) သံ နှင့် နိုင်ငံတကာ Neural အသံများကို API Key မလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
+    <string name="nv_edge_box_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ အမျိုးသား (၅) သံ + အမျိုးသမီး (၅) သံ ကို API Key မလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
     <string name="nv_gender_lock_male">🔒 Male Lock • အမျိုးသားအသံများသာ ထွက်မည်</string>
     <string name="nv_gender_lock_female">🔒 Female Lock • အမျိုးသမီးအသံများသာ ထွက်မည်</string>
-    <string name="nv_burmese_male_voices_header">🇲🇲 မြန်မာ အမျိုးသားအသံ အသစ်များ (Male)</string>
-    <string name="nv_burmese_female_voices_header">🇲🇲 မြန်မာ အမျိုးသမီးအသံ အသစ်များ (Female)</string>
-    <string name="nv_global_voices_header">🌐 နိုင်ငံတကာအသံများ (%1$s)</string>
+    <string name="nv_burmese_male_voices_header">🇲🇲 မြန်မာ အမျိုးသားအသံများသာ (Male Only)</string>
+    <string name="nv_burmese_female_voices_header">🇲🇲 မြန်မာ အမျိုးသမီးအသံများသာ (Female Only)</string>
     <string name="nv_free_fallback_badge">Free Edge Included ✓</string>
     <string name="nv_free_fallback_banner">API Key မထည့်ရသေးသော်လည်း အခမဲ့ Edge Free Neural TTS ဖြင့် အလိုအလျောက် အသံထွက်ပေးမည် (သို့မဟုတ် %1$s Key ထည့်နိုင်သည်)</string>
 

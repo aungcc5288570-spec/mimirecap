@@ -47,7 +47,7 @@ class TtsVoiceSelectorTest {
     }
 
     @Test
-    fun `falls back gracefully with pitch separation when no burmese voice is installed`() {
+    fun `never selects foreign english voices when no burmese voice is installed`() {
         val voices = listOf(
             VoiceDescriptor("en-us-male-local", "en", false, 400, setOf("male")),
             VoiceDescriptor("en-us-female-local", "en", false, 400, setOf("female")),
@@ -58,8 +58,8 @@ class TtsVoiceSelectorTest {
 
         assertFalse(thiha.hasBurmeseVoice)
         assertFalse(nila.hasBurmeseVoice)
-        assertEquals("en-us-male-local", thiha.voiceName)
-        assertEquals("en-us-female-local", nila.voiceName)
+        assertEquals(null, thiha.voiceName)
+        assertEquals(null, nila.voiceName)
         assertTrue(thiha.pitch < nila.pitch)
     }
 }

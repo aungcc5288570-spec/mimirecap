@@ -253,22 +253,34 @@ class NeuralVoiceEngineTest {
     }
 
     @Test
-    fun geminiTtsPayload_injectsStrictGenderDirectiveAndTimbreEqPreservesLength() {
+    fun geminiTtsPayload_enforcesStrictGenderVoiceAndCleanBurmeseTextWithoutEnglishDirectiveLeak() {
         val malePayload = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
             text = "မင်္ဂလာပါ",
             voiceName = "Iapetus",
-            actingStyle = "Natural narrator",
+            actingStyle = "",
             isFemale = false,
         )
-        assertTrue(malePayload.contains("authentic adult male Burmese voice"))
+        assertTrue(malePayload.contains("\"voiceName\":\"Iapetus\""))
+        assertTrue(malePayload.contains("\"text\":\"မင်္ဂလာပါ\""))
+        assertFalse(malePayload.contains("authentic adult"))
 
-        val femalePayload = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
+        val legacyDefaultStripped = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
             text = "မင်္ဂလာပါ",
             voiceName = "Achernar",
-            actingStyle = "Warm narrator",
+            actingStyle = "Narrate in natural, expressive Burmese movie recap style with engaging pacing and clear emotion.",
             isFemale = true,
         )
-        assertTrue(femalePayload.contains("authentic adult female Burmese voice"))
+        assertTrue(legacyDefaultStripped.contains("\"voiceName\":\"Achernar\""))
+        assertTrue(legacyDefaultStripped.contains("\"text\":\"မင်္ဂလာပါ\""))
+        assertFalse(legacyDefaultStripped.contains("Narrate in natural"))
+
+        val correctedMaleVoice = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
+            text = "မင်္ဂလာပါ",
+            voiceName = "Kore", // Female voice accidentally passed for Male mode -> must force Male voice
+            actingStyle = "",
+            isFemale = false,
+        )
+        assertTrue(correctedMaleVoice.contains("\"voiceName\":\"Charon\""))
 
         val sampleRate = 24_000
         val wave = ShortArray(2400) { idx ->
