@@ -64,10 +64,9 @@ object TtsVoiceSelector {
 
         val genderMatch = findGenderMatch(burmeseVoices, profile)
         if (genderMatch != null) {
-            // Subtle pitch refinement even when a gendered voice exists
             val refinedPitch = when (profile) {
-                BurmeseVoiceProfile.THIHA -> 0.90f
-                BurmeseVoiceProfile.NILA -> 1.06f
+                BurmeseVoiceProfile.THIHA -> 0.84f
+                BurmeseVoiceProfile.NILA -> 1.08f
             }
             return SelectedVoiceTuning(
                 voiceName = genderMatch.name,
@@ -77,7 +76,8 @@ object TtsVoiceSelector {
             )
         }
 
-        // If multiple Burmese voices exist without explicit gender labels, pick distinct entries
+        // Unlabeled device Burmese voices (typically female Google system voice on Android):
+        // always lock pitch strictly low for THIHA (Male) and feminine-bright for NILA (Female).
         val chosen = if (burmeseVoices.size >= 2) {
             when (profile) {
                 BurmeseVoiceProfile.THIHA -> burmeseVoices[0]
@@ -89,7 +89,10 @@ object TtsVoiceSelector {
 
         return SelectedVoiceTuning(
             voiceName = chosen.name,
-            pitch = profile.defaultPitch,
+            pitch = when (profile) {
+                BurmeseVoiceProfile.THIHA -> 0.68f
+                BurmeseVoiceProfile.NILA -> 1.15f
+            },
             speechRate = profile.defaultSpeechRate,
             hasBurmeseVoice = true,
         )

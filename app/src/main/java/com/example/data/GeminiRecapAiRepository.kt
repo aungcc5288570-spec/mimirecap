@@ -5,8 +5,10 @@ import android.net.Uri
 import android.util.Log
 import com.example.model.DashboardTool
 import com.example.model.GeminiTextGenerationStyle
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.ProcessingStage
+import com.example.model.RECAP_15_MIN_LIMIT_WARNING_MM
 import com.example.model.RecapRequest
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
@@ -86,8 +88,9 @@ class GeminiRecapAiRepository(
     ): RecapResult = withContext(Dispatchers.IO) {
         onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.12f, "Analyzing source duration & language…")
 
-        // Ensure at least one valid AIza... Gemini key is available before starting pipeline work
+        // Ensure at least one valid AIza... or AQ.... Gemini key is available before starting pipeline work
         val initialGeminiCandidates = geminiFailoverCandidatesProvider()
+            .map { it.first to it.second.trim() }
             .filter { GeminiApiKeyValidator.isValid(it.second) }
         if (initialGeminiCandidates.isEmpty()) {
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
@@ -131,33 +134,50 @@ class GeminiRecapAiRepository(
             is RecapRequest.VideoUrl -> request.selectedWindows
             is RecapRequest.TextInput -> request.selectedWindows
         }
-        val windows = if (customWindows.isNotEmpty()) {
-            customWindows
-        } else {
-            LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
-        }
-        val effectiveDurationMs = if (customWindows.isNotEmpty()) {
-            customWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
-        } else {
-            durationMs
+        val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+            originalDurationMs = durationMs,
+            windowMinutes = windowMinutes,
+            selectedWindows = customWindows,
+            maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+        )
+        val windows = cappedPlan.windows
+        val effectiveDurationMs = cappedPlan.effectiveDurationMs
+        val wasTruncatedTo15Min = cappedPlan.wasTruncatedTo15Min
+        val limitNotice = if (wasTruncatedTo15Min) RECAP_15_MIN_LIMIT_WARNING_MM else null
+
+        if (wasTruncatedTo15Min) {
+            onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.14f, RECAP_15_MIN_LIMIT_WARNING_MM)
         }
 
-        val rawTextInput = (request as? RecapRequest.TextInput)?.text?.trim().orEmpty()
-        val urlBodyText = urlMeta?.captionText?.takeIf { it.isNotBlank() }
+        val rawTextInput = LongFormRecapEngine.sliceTextToRecapCap(
+            rawText = (request as? RecapRequest.TextInput)?.text?.trim().orEmpty(),
+            originalDurationMs = cappedPlan.originalDurationMs,
+            effectiveDurationMs = effectiveDurationMs,
+            maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+        )
+        val urlBodyRaw = urlMeta?.captionText?.takeIf { it.isNotBlank() }
             ?: urlMeta?.description?.takeIf { it.isNotBlank() }
             ?: ""
+        val urlBodyText = LongFormRecapEngine.sliceTextToRecapCap(
+            rawText = urlBodyRaw,
+            originalDurationMs = cappedPlan.originalDurationMs,
+            effectiveDurationMs = effectiveDurationMs,
+            maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+        )
 
         val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && (windows.size > 1 || customWindows.isNotEmpty())) {
             val mapped = UrlMetadataAndCaptionExtractor.partitionCuesIntoWindows(urlMeta.captionCues, windows)
             if (mapped.any { it.isNotBlank() }) mapped else emptyList()
         } else if (urlBodyText.isNotBlank()) {
             LongFormRecapEngine.splitLongTranscriptIntoChunks(urlBodyText, maxCharsPerChunk = 4_200)
+                .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
         } else {
             emptyList()
         }
 
         val textChunks = when {
             rawTextInput.isNotEmpty() -> LongFormRecapEngine.splitLongTranscriptIntoChunks(rawTextInput, maxCharsPerChunk = 4_200)
+                .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
             urlWindowTexts.isNotEmpty() -> urlWindowTexts
             else -> emptyList()
         }
@@ -209,24 +229,27 @@ class GeminiRecapAiRepository(
             }
             perChunkParagraphs += paragraphs
         } else {
-            // Multi-window pipeline up to 3 hours
+            // Multi-window pipeline strictly capped at 15 minutes (900 seconds)
             val effectiveWindows = if (windows.size == totalSteps) {
                 windows
             } else {
-                LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes = (durationMs / 60_000L / totalSteps).toInt().coerceAtLeast(3))
-                    .let { built ->
-                        if (built.size == totalSteps) built else (0 until totalSteps).map { idx ->
-                            val start = (durationMs * idx) / totalSteps
-                            val end = (durationMs * (idx + 1)) / totalSteps
-                            RecapTimeWindow(
-                                chunkIndex = idx,
-                                totalChunks = totalSteps,
-                                startMs = start,
-                                endMs = end.coerceAtLeast(start + 1_000L),
-                                label = "${SrtFormatter.formatDurationReadable(start)} – ${SrtFormatter.formatDurationReadable(end)}",
-                            )
-                        }
+                LongFormRecapEngine.buildTimeWindows(
+                    totalDurationMs = effectiveDurationMs,
+                    windowMinutes = (effectiveDurationMs / 60_000L / totalSteps).toInt().coerceAtLeast(3),
+                    maxDurationMs = MAX_RECAP_DURATION_MS,
+                ).let { built ->
+                    if (built.size == totalSteps) built else (0 until totalSteps).map { idx ->
+                        val start = (effectiveDurationMs * idx) / totalSteps
+                        val end = (effectiveDurationMs * (idx + 1)) / totalSteps
+                        RecapTimeWindow(
+                            chunkIndex = idx,
+                            totalChunks = totalSteps,
+                            startMs = start,
+                            endMs = end.coerceAtLeast(start + 1_000L),
+                            label = "${SrtFormatter.formatDurationReadable(start)} – ${SrtFormatter.formatDurationReadable(end)}",
+                        )
                     }
+                }
             }
 
             val turboConfig = VadAudioTrimmer.extractConfig(request)
@@ -440,6 +463,9 @@ class GeminiRecapAiRepository(
                 toolUsed = toolUsed,
                 targetLanguage = targetLang,
                 processedChunkCount = totalSteps,
+                isTruncatedAtMaxLimit = wasTruncatedTo15Min,
+                sourceOriginalDurationMs = cappedPlan.originalDurationMs,
+                limitNoticeMessage = limitNotice,
             )
         }
 
@@ -459,6 +485,9 @@ class GeminiRecapAiRepository(
             toolUsed = toolUsed,
             targetLanguage = targetLang,
             processedChunkCount = 1,
+            isTruncatedAtMaxLimit = wasTruncatedTo15Min,
+            sourceOriginalDurationMs = cappedPlan.originalDurationMs,
+            limitNoticeMessage = limitNotice,
         )
     }
 
@@ -481,6 +510,7 @@ class GeminiRecapAiRepository(
         onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): String {
         val rawCandidates = geminiFailoverCandidatesProvider()
+            .map { it.first to it.second.trim() }
             .filter { GeminiApiKeyValidator.isValid(it.second) }
         if (rawCandidates.isEmpty()) {
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
@@ -497,7 +527,8 @@ class GeminiRecapAiRepository(
         var lastError: Exception? = null
 
         for ((pos, candidate) in orderedCandidates.withIndex()) {
-            val (slotIndex, apiKey) = candidate
+            val (slotIndex, rawApiKey) = candidate
+            val apiKey = rawApiKey.trim()
             try {
                 val text = if (customTextGenerator != null) {
                     customTextGenerator.invoke(apiKey, modelId, prompt)

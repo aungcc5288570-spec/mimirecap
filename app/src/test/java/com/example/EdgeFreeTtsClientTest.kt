@@ -60,9 +60,23 @@ class EdgeFreeTtsClientTest {
     @Test
     fun freeVoicePresetsAndFallbackMapping_supportBurmeseAndGlobalVoicesWithoutKeys() {
         val edgePresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
-        assertEquals(18, edgePresets.size)
-        assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-ThihaNeural" })
-        assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-NilarNeural" })
+        assertEquals(26, edgePresets.size)
+        val burmeseMale = NeuralVoicePresets.presetsForGender(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            gender = com.example.model.VoiceGender.MALE,
+            burmeseOnly = true,
+        )
+        val burmeseFemale = NeuralVoicePresets.presetsForGender(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            gender = com.example.model.VoiceGender.FEMALE,
+            burmeseOnly = true,
+        )
+        assertEquals(5, burmeseMale.size)
+        assertEquals(5, burmeseFemale.size)
+        assertTrue(burmeseMale.all { !it.isFemale && it.isBurmeseNative })
+        assertTrue(burmeseFemale.all { it.isFemale && it.isBurmeseNative })
+        assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-ThihaNeural#minkhant" })
+        assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-NilarNeural#maythu" })
 
         val defaultConfig = NeuralVoiceConfig()
         assertEquals(NeuralVoiceEngineType.EDGE_TTS, defaultConfig.engine)
@@ -132,6 +146,19 @@ class EdgeFreeTtsClientTest {
             "my-MM-NilarNeural",
             EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AvaMultilingualNeural", "မင်္ဂလာပါရှင်"),
         )
+        // Strict gender enforcement overrides mismatched Burmese persona IDs too
+        assertEquals(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-NilarNeural", "မင်္ဂလာပါ", preferFemale = false),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-ThihaNeural#minkhant", "မင်္ဂလာပါ", preferFemale = true),
+        )
+        assertEquals(
+            "my-MM-ThihaNeural#minkhant",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-ThihaNeural#minkhant", "ဒီဇာတ်ကား", preferFemale = false),
+        )
         assertEquals(
             "en-US-AndrewMultilingualNeural",
             EdgeFreeTtsClient.resolveEdgeVoiceForText("en-US-AndrewMultilingualNeural", "Hello movie recap fans"),
@@ -146,11 +173,27 @@ class EdgeFreeTtsClientTest {
         assertFalse(msg.contains("${ts}Z"))
 
         assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-ThihaNeural"))
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-ThihaNeural#minkhant"))
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-ThihaNeural#kyawzin"))
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Iapetus"))
         assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Charon"))
         assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName("onyx"))
         assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-NilarNeural"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-NilarNeural#maythu"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("my-MM-NilarNeural#sumyat"))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Achernar"))
         assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("Zephyr"))
         assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName("en-US-AvaMultilingualNeural"))
+
+        // Virtual persona #suffix must be stripped inside Edge SSML <voice name='...'>
+        val ssmlVariant = EdgeFreeTtsClient.buildEdgeSsml(
+            text = "ဇာတ်လမ်းစပြီ",
+            voiceName = "my-MM-ThihaNeural#minkhant",
+            speechRate = 1.0f,
+            pitch = 0.74f,
+        )
+        assertTrue(ssmlVariant.contains("<voice name='my-MM-ThihaNeural'>"))
+        assertFalse(ssmlVariant.contains("#minkhant"))
 
         assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch <= 0.75f)
         assertTrue(BurmeseVoiceProfile.THIHA.defaultPitch < BurmeseVoiceProfile.NILA.defaultPitch)

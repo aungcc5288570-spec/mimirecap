@@ -116,6 +116,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             return SynthesizedAudioFiles(wavFile = outWavFile, mp3File = null)
         }
 
+        val synthTargetFemale = (profile == BurmeseVoiceProfile.NILA)
         val paidResult = runCatching {
             when (config.engine) {
                 NeuralVoiceEngineType.GEMINI_TTS -> synthesizeGeminiWavBytes(
@@ -124,6 +125,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     modelId = modelId,
                     voiceName = activeVoiceId,
                     actingStyle = config.geminiActingStyle,
+                    isFemale = synthTargetFemale,
                 )
                 NeuralVoiceEngineType.AZURE_NEURAL_MM -> synthesizeAzureWavBytes(
                     text = cleaned,
@@ -193,7 +195,9 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         pitch: Float,
         cacheDir: File?,
     ): SynthesizedAudioFiles {
+        val targetIsFemale = (profile == BurmeseVoiceProfile.NILA)
         val edgeVoice = resolveFreeFallbackEdgeVoice(config, profile, text)
+        val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(edgeVoice)
         val workingMp3 = outMp3File
             ?: File(cacheDir ?: outWavFile?.parentFile ?: File("."), "edge_tmp_${System.nanoTime()}.mp3")
         val edgeResult = edgeFreeTts.synthesizeFileWithSourceBlocking(
@@ -205,13 +209,17 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             cacheDir = cacheDir,
         )
         val synthesizedMp3 = edgeResult.mp3File
-        val isMaleTarget = !EdgeFreeTtsClient.isLikelyFemaleVoiceName(edgeVoice) &&
-            profile != BurmeseVoiceProfile.NILA
-        val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && isMaleTarget
+        val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && !targetIsFemale
+        val needsFemaleFallbackPitchShift = edgeResult.usedGoogleFallback && targetIsFemale &&
+            kotlin.math.abs(timbre.googleFallbackPitch - 1.0f) > 0.03f
+        val needsFallbackShift = needsMaleFallbackPitchShift || needsFemaleFallbackPitchShift
 
         var resolvedWav: File? = null
-        val effectiveOutWav = outWavFile ?: if (needsMaleFallbackPitchShift) {
-            File(cacheDir ?: workingMp3.parentFile ?: File("."), "edge_male_${System.nanoTime()}.wav")
+        val effectiveOutWav = outWavFile ?: if (needsFallbackShift) {
+            File(
+                cacheDir ?: workingMp3.parentFile ?: File("."),
+                if (targetIsFemale) "edge_female_${System.nanoTime()}.wav" else "edge_male_${System.nanoTime()}.wav",
+            )
         } else {
             null
         }
@@ -225,19 +233,40 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
                 )
                 if (decodedMono != null && decodedMono.isNotEmpty()) {
-                    val processedMono = if (needsMaleFallbackPitchShift) {
-                        val malePitchFactor = (0.72f * pitch).coerceIn(0.58f, 0.85f)
-                        PcmWavUtils.pitchShiftPreserveDurationMono(
-                            samples = decodedMono,
+                    val pitchProcessedMono = when {
+                        needsMaleFallbackPitchShift -> {
+                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.85f } ?: 0.70f
+                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.54f, 0.78f)
+                            PcmWavUtils.pitchShiftPreserveDurationMono(
+                                samples = decodedMono,
+                                sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                                pitchFactor = malePitchFactor,
+                            )
+                        }
+                        needsFemaleFallbackPitchShift -> {
+                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.88f, 1.35f)
+                            PcmWavUtils.pitchShiftPreserveDurationMono(
+                                samples = decodedMono,
+                                sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                                pitchFactor = femalePitchFactor,
+                            )
+                        }
+                        else -> decodedMono
+                    }
+                    val shapedMono = if (needsMaleFallbackPitchShift || timbre.hasCustomEq) {
+                        PcmWavUtils.shapeVoiceTimbreMono(
+                            samples = pitchProcessedMono,
                             sampleRate = NEURAL_PCM_SAMPLE_RATE,
-                            pitchFactor = malePitchFactor,
+                            warmthDb = if (needsMaleFallbackPitchShift) timbre.warmthDb.coerceAtLeast(3.5f) else timbre.warmthDb,
+                            clarityDb = timbre.clarityDb,
+                            isMaleTarget = !targetIsFemale,
                         )
                     } else {
-                        decodedMono
+                        pitchProcessedMono
                     }
-                    val leBytes = ByteArray(processedMono.size * 2)
-                    for (i in processedMono.indices) {
-                        val s = processedMono[i].toInt()
+                    val leBytes = ByteArray(shapedMono.size * 2)
+                    for (i in shapedMono.indices) {
+                        val s = shapedMono[i].toInt()
                         leBytes[i * 2] = (s and 0xFF).toByte()
                         leBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
                     }
@@ -247,8 +276,11 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 }
             }
             if (resolvedWav == null) {
-                if (outMp3File == null) {
+                if (outMp3File == null || needsMaleFallbackPitchShift) {
                     runCatching { synthesizedMp3.delete() }
+                }
+                if (needsMaleFallbackPitchShift) {
+                    error("Cannot pitch-shift female fallback audio into male WAV")
                 }
                 if (outWavFile != null) {
                     error("MP3 to WAV decode unavailable for Edge TTS")
@@ -258,15 +290,11 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         if (outMp3File == null && resolvedWav != null) {
             runCatching { synthesizedMp3.delete() }
         }
+        // Strict gender protection: never return an unshifted female Google MP3 when pitch-shifting was required.
+        val allowMp3 = outMp3File != null && !needsFallbackShift
         return SynthesizedAudioFiles(
             wavFile = resolvedWav,
-            // If Google's female MP3 was used for a male target (Thiha) and we produced a male-shifted WAV,
-            // omit the unshifted female MP3 so playback/export always uses the male-pitched WAV.
-            mp3File = if (outMp3File != null && !(needsMaleFallbackPitchShift && resolvedWav != null)) {
-                synthesizedMp3
-            } else {
-                null
-            },
+            mp3File = if (allowMp3) synthesizedMp3 else null,
         )
     }
 
@@ -323,15 +351,19 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         modelId: String,
         voiceName: String,
         actingStyle: String,
+        isFemale: Boolean,
     ): ByteArray {
-        require(apiKey.isNotEmpty()) { "Gemini API key required" }
+        val cleanedKey = apiKey.trim()
+        require(cleanedKey.isNotEmpty()) { "Gemini API key required" }
         val safeModel = modelId.ifBlank { NeuralVoiceConfig().geminiTtsModel.modelId }
         val payload = buildGeminiTtsJsonPayload(
             text = text,
             voiceName = voiceName,
             actingStyle = actingStyle,
+            isFemale = isFemale,
         )
-        val url = "$GEMINI_API_BASE/$safeModel:generateContent?key=$apiKey"
+        val encodedKey = java.net.URLEncoder.encode(cleanedKey, "UTF-8")
+        val url = "$GEMINI_API_BASE/$safeModel:generateContent?key=$encodedKey"
         val request = Request.Builder()
             .url(url)
             .header("Content-Type", "application/json")
@@ -483,36 +515,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         fun resolveActiveVoiceId(
             config: NeuralVoiceConfig,
             profile: BurmeseVoiceProfile,
-        ): String = when (config.engine) {
-            NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName.ifBlank {
-                if (profile == BurmeseVoiceProfile.NILA) {
-                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
-                } else {
-                    NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
-                }
-            }
-            NeuralVoiceEngineType.DEVICE_TTS -> profile.name
-            NeuralVoiceEngineType.GEMINI_TTS -> config.geminiVoiceName.ifBlank {
-                if (profile == BurmeseVoiceProfile.NILA) {
-                    NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
-                } else {
-                    NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
-                }
-            }
-            NeuralVoiceEngineType.AZURE_NEURAL_MM -> config.azureVoiceName.ifBlank {
-                if (profile == BurmeseVoiceProfile.NILA) {
-                    NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
-                } else {
-                    NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
-                }
-            }
-            NeuralVoiceEngineType.ELEVENLABS ->
-                config.elevenLabsVoiceId.ifBlank { NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID }
-            NeuralVoiceEngineType.FISH_AUDIO ->
-                config.fishReferenceId.ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID }
-            NeuralVoiceEngineType.OPENAI_TTS ->
-                config.openAiVoice.ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_VOICE }
-        }
+        ): String = config.effectiveVoiceId(profile)
 
         fun resolveActiveModelId(config: NeuralVoiceConfig): String = when (config.engine) {
             NeuralVoiceEngineType.EDGE_TTS -> "edge-free-neural"
@@ -529,17 +532,15 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             profile: BurmeseVoiceProfile,
             text: String,
         ): String {
+            val preferFemale = (profile == BurmeseVoiceProfile.NILA)
             if (config.engine == NeuralVoiceEngineType.EDGE_TTS) {
-                return resolveActiveVoiceId(config, profile)
+                val selected = config.effectiveVoiceId(profile)
+                return EdgeFreeTtsClient.resolveEdgeVoiceForText(selected, text, preferFemale = preferFemale)
             }
             if (config.engine == NeuralVoiceEngineType.AZURE_NEURAL_MM && config.azureVoiceName.contains("Neural")) {
-                return config.azureVoiceName
+                val selectedAzure = config.effectiveVoiceId(profile)
+                return EdgeFreeTtsClient.resolveEdgeVoiceForText(selectedAzure, text, preferFemale = preferFemale)
             }
-            val currentId = resolveActiveVoiceId(config, profile)
-            val matchedPreset = NeuralVoicePresets.all.firstOrNull {
-                it.engine == config.engine && it.voiceIdOrName == currentId
-            }
-            val preferFemale = matchedPreset?.isFemale ?: (profile == BurmeseVoiceProfile.NILA)
             return if (EdgeFreeTtsClient.containsMyanmarScript(text)) {
                 if (preferFemale) {
                     NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
@@ -576,7 +577,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         }
 
         fun formatSsmlPitchPercent(pitchMultiplier: Float): String {
-            val pct = ((pitchMultiplier.coerceIn(0.7f, 1.4f) - 1.0f) * 100f).roundToInt()
+            val pct = ((pitchMultiplier.coerceIn(0.6f, 1.5f) - 1.0f) * 100f).roundToInt()
             return if (pct >= 0) "+$pct%" else "$pct%"
         }
 
@@ -586,17 +587,21 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             speechRate: Float = 1.0f,
             pitch: Float = 1.0f,
         ): String {
+            val rawVoice = EdgeFreeTtsClient.baseVoiceId(voiceName)
+            val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(voiceName)
+            val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.6f, 1.6f)
+            val effectivePitch = (pitch * timbre.pitchMultiplier).coerceIn(0.6f, 1.5f)
             val localeTag = when {
-                voiceName.startsWith("my-MM", ignoreCase = true) -> "my-MM"
-                voiceName.length >= 5 && voiceName[2] == '-' -> voiceName.substring(0, 5)
+                rawVoice.startsWith("my-MM", ignoreCase = true) -> "my-MM"
+                rawVoice.length >= 5 && rawVoice[2] == '-' -> rawVoice.substring(0, 5)
                 else -> "en-US"
             }
-            val rateStr = formatSsmlRatePercent(speechRate)
-            val pitchStr = formatSsmlPitchPercent(pitch)
+            val rateStr = formatSsmlRatePercent(effectiveRate)
+            val pitchStr = formatSsmlPitchPercent(effectivePitch)
             val escapedText = escapeXml(text.trim())
             return """
                 |<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="$localeTag">
-                |  <voice name="$voiceName">
+                |  <voice name="$rawVoice">
                 |    <prosody rate="$rateStr" pitch="$pitchStr">$escapedText</prosody>
                 |  </voice>
                 |</speak>
@@ -667,16 +672,24 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             text: String,
             voiceName: String,
             actingStyle: String = "",
+            isFemale: Boolean = EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceName),
         ): String {
             val cleanedText = text.trim()
             val cleanedStyle = actingStyle.trim()
-            val composedPrompt = if (cleanedStyle.isNotEmpty()) {
-                "$cleanedStyle: $cleanedText"
+            val genderDirective = if (isFemale) {
+                "[Speak strictly in an authentic adult female Burmese voice (အမျိုးသမီးအသံဖြင့်သာ ဖတ်ပြပါ)]"
             } else {
-                cleanedText
+                "[Speak strictly in an authentic adult male Burmese voice (အမျိုးသားအသံဖြင့်သာ ဖတ်ပြပါ)]"
+            }
+            val composedPrompt = if (cleanedStyle.isNotEmpty()) {
+                "$genderDirective $cleanedStyle: $cleanedText"
+            } else {
+                "$genderDirective: $cleanedText"
             }
             val safePrompt = escapeJsonString(composedPrompt)
-            val safeVoice = escapeJsonString(voiceName.trim().ifEmpty { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE })
+            val safeVoice = escapeJsonString(voiceName.trim().ifEmpty {
+                if (isFemale) NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE else NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
+            })
             return """{"contents":[{"parts":[{"text":"$safePrompt"}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"$safeVoice"}}}}}"""
         }
 

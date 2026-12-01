@@ -297,6 +297,60 @@ object PcmWavUtils {
     }
 
     /**
+     * Shapes vocal timbre with lightweight 1-pole chest warmth (low-shelf ~220Hz) and
+     * clarity/presence tilt (~2.6kHz) while preserving exact sample count and headroom.
+     * When [isMaleTarget] is true on pitch-shifted fallback audio, subtly attenuates excess
+     * upper-harmonic brightness while enriching lower-register male resonance.
+     */
+    fun shapeVoiceTimbreMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        warmthDb: Float = 0.0f,
+        clarityDb: Float = 0.0f,
+        isMaleTarget: Boolean = false,
+    ): ShortArray {
+        if (samples.isEmpty()) return ShortArray(0)
+        val clampedWarmth = warmthDb.coerceIn(-6.0f, 8.0f)
+        val clampedClarity = clarityDb.coerceIn(-6.0f, 6.0f)
+        if (!isMaleTarget && abs(clampedWarmth) < 0.25f && abs(clampedClarity) < 0.25f) {
+            return samples.copyOf()
+        }
+
+        val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
+        val lowCutoff = 220.0
+        val highCutoff = 2_600.0
+        val lowAlpha = (2.0 * PI * lowCutoff) / (2.0 * PI * lowCutoff + sr)
+        val highAlpha = (2.0 * PI * highCutoff) / (2.0 * PI * highCutoff + sr)
+
+        val lowGain = java.lang.Math.pow(10.0, clampedWarmth / 20.0) - 1.0
+        val effectiveHighDb = if (isMaleTarget) (clampedClarity - 1.5f) else clampedClarity
+        val highGain = java.lang.Math.pow(10.0, effectiveHighDb / 20.0) - 1.0
+
+        var lowState = 0.0
+        var highLowpassState = 0.0
+        val floatOut = DoubleArray(samples.size)
+        var peak = 1.0
+
+        for (i in samples.indices) {
+            val x = samples[i].toDouble()
+            lowState += lowAlpha * (x - lowState)
+            highLowpassState += highAlpha * (x - highLowpassState)
+            val highBand = x - highLowpassState
+            val shaped = x + (lowState * lowGain) + (highBand * highGain)
+            floatOut[i] = shaped
+            val a = abs(shaped)
+            if (a > peak) peak = a
+        }
+
+        val normScale = if (peak > 31_000.0) 31_000.0 / peak else 1.0
+        return ShortArray(samples.size) { i ->
+            (floatOut[i] * normScale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    /**
      * Places each synced voice-over segment onto a single timeline buffer aligned with `.srt` cues.
      * Applies smooth fade-in/out edges and hard-caps segment duration inside its synced cue window.
      */

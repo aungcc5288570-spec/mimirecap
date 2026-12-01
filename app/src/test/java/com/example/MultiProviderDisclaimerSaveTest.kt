@@ -93,14 +93,15 @@ class MultiProviderDisclaimerSaveTest {
         assertEquals(ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS, initial.assemblySlots.size)
         assertFalse(initial.hasLocalGeminiKey)
 
-        // Reject invalid non-AIza keys
+        // Reject invalid non-AIza / non-AQ. keys
         assertFalse(store.saveGeminiKeyAtSlot(0, "invalid_key_123456"))
         assertFalse(store.saveGeminiKeyAtSlot(1, "AIzaShort"))
+        assertFalse(store.saveGeminiKeyAtSlot(2, "AQ.Short"))
 
-        // Save valid AIza keys across multiple slots
-        assertTrue(store.saveGeminiKeyAtSlot(0, "AIzaSyGeminiKeySlot1_0001"))
-        assertTrue(store.saveGeminiKeyAtSlot(1, "AIzaSyGeminiKeySlot2_0002"))
-        assertTrue(store.saveGeminiKeyAtSlot(6, "AIzaSyGeminiKeySlot7_0007"))
+        // Save valid AIza and AQ. keys across slots
+        assertTrue(store.saveGeminiKeyAtSlot(0, "  AIzaSyGeminiKeySlot1_0001  "))
+        assertTrue(store.saveGeminiKeyAtSlot(1, "  AQ.Ab8RN6Slot2Key_0002  "))
+        assertTrue(store.saveGeminiKeyAtSlot(6, "  AQ.Ab8RN6Slot7Key_0007  "))
         store.selectGeminiModel(GeminiModelOption.PRO_2_5)
 
         val updated = store.state.value

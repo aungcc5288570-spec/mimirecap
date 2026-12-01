@@ -3,8 +3,10 @@ package com.example.model
 import android.graphics.Bitmap
 import android.net.Uri
 
-const val MAX_VIDEO_DURATION_MS = 10_800_000L // 3 hours (180 minutes) — supports 2-hour movies & long videos
+const val MAX_VIDEO_DURATION_MS = 10_800_000L // 3 hours (180 minutes) — supported for Auto Split / Timeline cutting
+const val MAX_RECAP_DURATION_MS = 900_000L // 15 minutes (900 seconds) — hard cap for Translation / Recap
 const val LONG_FORM_THRESHOLD_MS = 240_000L // 4+ minutes switches cleanly into chunked long-form translation/recap
+const val RECAP_15_MIN_LIMIT_WARNING_MM = "ဘာသာပြန်/Recap ကို ၁၅ မိနစ်အထိသာ ကန့်သတ်ထားပါသည်"
 
 enum class InputMode {
     FILE,
@@ -196,6 +198,9 @@ data class RecapResult(
     val toolUsed: DashboardTool = DashboardTool.RECAP,
     val targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
     val processedChunkCount: Int = 1,
+    val isTruncatedAtMaxLimit: Boolean = false,
+    val sourceOriginalDurationMs: Long = durationMs,
+    val limitNoticeMessage: String? = null,
 ) {
     val fullScript: String
         get() = paragraphs.joinToString(separator = "\n\n")

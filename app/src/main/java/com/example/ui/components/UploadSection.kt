@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +84,7 @@ import com.example.model.ExtractedUrlMetadata
 import com.example.model.GeminiTtsModelOption
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePreset
@@ -203,6 +205,13 @@ fun UploadSection(
                         onPickClick = onPickVideoClick,
                         onClearClick = onClearVideoClick,
                     )
+                    if (selectedVideo != null && selectedVideo.durationMs > MAX_RECAP_DURATION_MS) {
+                        Recap15MinLimitWarningBanner(
+                            originalDurationMs = selectedVideo.durationMs,
+                            enabled = !isProcessing,
+                            onOpenEpisodeSplitter = onOpenEpisodeSplitter,
+                        )
+                    }
                 }
                 InputMode.URL -> {
                     UrlInputArea(
@@ -614,7 +623,11 @@ private fun FilePickerArea(
                                 shape = CircleShape,
                             ) {
                                 Text(
-                                    text = "${SrtFormatter.formatDurationReadable(selectedVideo.durationMs)} / 180:00",
+                                    text = if (selectedVideo.durationMs > MAX_RECAP_DURATION_MS) {
+                                        "${SrtFormatter.formatDurationReadable(selectedVideo.durationMs)} • Max Recap 15:00"
+                                    } else {
+                                        SrtFormatter.formatDurationReadable(selectedVideo.durationMs)
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -882,7 +895,11 @@ private fun ExtractedUrlMetadataCard(
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.4f)),
                     ) {
                         Text(
-                            text = "${SrtFormatter.formatDurationReadable(dur)} / 60:00",
+                            text = if (dur > MAX_RECAP_DURATION_MS) {
+                                "${SrtFormatter.formatDurationReadable(dur)} • Max Recap 15:00"
+                            } else {
+                                SrtFormatter.formatDurationReadable(dur)
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Gold400,
                             fontWeight = FontWeight.SemiBold,
@@ -985,6 +1002,107 @@ private fun ExtractedUrlMetadataCard(
                         color = Gold300,
                     )
                 }
+            }
+            if ((metadata.durationMs ?: 0L) > MAX_RECAP_DURATION_MS) {
+                Surface(
+                    color = GoldTintDark,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("url_15min_limit_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.msg_recap_15min_limit_warning),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Recap15MinLimitWarningBanner(
+    originalDurationMs: Long,
+    enabled: Boolean,
+    onOpenEpisodeSplitter: () -> Unit,
+) {
+    Surface(
+        color = GoldTintDark,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("recap_15min_limit_banner"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.msg_recap_15min_limit_warning),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                    Text(
+                        text = "Original: ${SrtFormatter.formatDurationReadable(originalDurationMs)} -> Recap: 00:00 – 15:00",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate200,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenEpisodeSplitter,
+                enabled = enabled,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("recap_limit_open_splitter_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.splitter_open_shortcut_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
             }
         }
     }

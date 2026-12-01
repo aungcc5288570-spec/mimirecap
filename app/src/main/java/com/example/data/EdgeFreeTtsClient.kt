@@ -69,11 +69,15 @@ class EdgeFreeTtsClient(
 
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
         val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
-        val effectiveEdgePitch = if (resolvedVoice.contains("Thiha", ignoreCase = true) && pitch >= 0.98f) {
-            (pitch * 0.94f).coerceAtLeast(0.75f)
-        } else {
-            pitch
+        val presetTimbre = resolveTimbreForVoice(resolvedVoice)
+        val basePitch = (pitch * presetTimbre.pitchMultiplier).let { combined ->
+            if (resolvedVoice.contains("Thiha", ignoreCase = true) && combined >= 0.98f) {
+                (combined * 0.90f).coerceAtLeast(0.60f)
+            } else {
+                combined.coerceIn(0.55f, 1.45f)
+            }
         }
+        val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.60f, 1.60f)
         val chunks = splitTextForFreeTts(spokenText, maxChars = 420)
         val combinedMp3 = ByteArrayOutputStream()
         var anyGoogleFallback = false
@@ -84,8 +88,8 @@ class EdgeFreeTtsClient(
                 synthesizeChunkViaEdgeWebSocket(
                     text = chunk,
                     voiceName = resolvedVoice,
-                    speechRate = speechRate,
-                    pitch = effectiveEdgePitch,
+                    speechRate = effectiveRate,
+                    pitch = basePitch,
                 )
             }.onFailure { err ->
                 lastError = err
@@ -157,10 +161,13 @@ class EdgeFreeTtsClient(
 
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
         val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
+        val timbre = resolveTimbreForVoice(resolvedVoice)
+        val effectiveCachePitch = (pitch * timbre.pitchMultiplier).coerceIn(0.55f, 1.45f)
+        val effectiveCacheRate = (speechRate * timbre.rateMultiplier).coerceIn(0.60f, 1.60f)
         val cacheKey = computeEdgeCacheKey(
             voiceId = resolvedVoice,
-            speechRate = speechRate,
-            pitch = pitch,
+            speechRate = effectiveCacheRate,
+            pitch = effectiveCachePitch,
             text = spokenText,
         )
         val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v2_$cacheKey.mp3") }
@@ -369,13 +376,26 @@ class EdgeFreeTtsClient(
             return digest.joinToString("") { "%02X".format(it) }
         }
 
+        fun baseVoiceId(voiceName: String): String {
+            return voiceName.trim().substringBefore('#').trim()
+        }
+
+        fun resolveTimbreForVoice(voiceId: String): com.example.model.BurmeseVoiceTimbreProfile {
+            val cleaned = voiceId.trim()
+            if (cleaned.isEmpty()) return com.example.model.BurmeseVoiceTimbreProfile.NEUTRAL
+            com.example.model.NeuralVoicePresets.all.firstOrNull {
+                it.voiceIdOrName.equals(cleaned, ignoreCase = true)
+            }?.let { return it.timbre }
+            return com.example.model.BurmeseVoiceTimbreProfile.NEUTRAL
+        }
+
         fun formatEdgeRatePercent(speechRate: Float): String {
             val pct = ((speechRate.coerceIn(0.6f, 1.6f) - 1.0f) * 100f).roundToInt()
             return if (pct >= 0) "+$pct%" else "$pct%"
         }
 
         fun formatEdgePitchHz(pitch: Float): String {
-            val hz = ((pitch.coerceIn(0.7f, 1.4f) - 1.0f) * 40f).roundToInt()
+            val hz = ((pitch.coerceIn(0.50f, 1.50f) - 1.0f) * 40f).roundToInt()
             return if (hz >= 0) "+${hz}Hz" else "${hz}Hz"
         }
 
@@ -392,12 +412,13 @@ class EdgeFreeTtsClient(
             speechRate: Float = 1.0f,
             pitch: Float = 1.0f,
         ): String {
-            val localeTag = extractLocaleTag(voiceName)
+            val rawVoice = baseVoiceId(voiceName)
+            val localeTag = extractLocaleTag(rawVoice)
             val rateStr = formatEdgeRatePercent(speechRate)
             val pitchStr = formatEdgePitchHz(pitch)
             val escaped = escapeXml(text.trim())
             return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$localeTag'>" +
-                "<voice name='$voiceName'>" +
+                "<voice name='$rawVoice'>" +
                 "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escaped</prosody>" +
                 "</voice></speak>"
         }
@@ -578,6 +599,10 @@ class EdgeFreeTtsClient(
             val lower = voiceName.lowercase(Locale.US)
             return lower.contains("nilar") ||
                 lower.contains("nila") ||
+                lower.contains("maythu") ||
+                lower.contains("sumyat") ||
+                lower.contains("hninwai") ||
+                lower.contains("zarchi") ||
                 lower.contains("female") ||
                 lower.contains("ava") ||
                 lower.contains("emma") ||
@@ -595,22 +620,38 @@ class EdgeFreeTtsClient(
                 lower.contains("gacrux") ||
                 lower.contains("despina") ||
                 lower.contains("vindemiatrix") ||
+                lower.contains("achernar") ||
+                lower.contains("autonoe") ||
+                lower.contains("callirrhoe") ||
+                lower.contains("erinome") ||
+                lower.contains("laomedeia") ||
+                lower.contains("pulcherrima") ||
                 lower.contains("rachel") ||
                 lower.contains("sarah") ||
+                lower.contains("21m00tcm4tlvdq8ikwam") ||
+                lower.contains("exavitqu4vr4xnsdxmal") ||
+                lower.contains("54e3a85ac9594ffa83264bc8a42f0651") ||
                 lower.contains("nova") ||
-                lower.contains("shimmer")
+                lower.contains("shimmer") ||
+                lower.contains("coral") ||
+                lower.contains("sage")
         }
 
         fun resolveEdgeVoiceForText(
             requestedVoice: String,
             text: String,
-            preferFemale: Boolean = false,
+            preferFemale: Boolean? = null,
         ): String {
             val cleaned = requestedVoice.trim()
+            val female = preferFemale ?: isLikelyFemaleVoiceName(cleaned)
             if (cleaned.startsWith("my-MM", ignoreCase = true)) {
-                return cleaned
+                val cleanedIsFemale = isLikelyFemaleVoiceName(cleaned)
+                return if (preferFemale == null || cleanedIsFemale == female) {
+                    cleaned
+                } else {
+                    if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
+                }
             }
-            val female = preferFemale || isLikelyFemaleVoiceName(cleaned)
             if (containsMyanmarScript(text)) {
                 return if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
             }
@@ -621,7 +662,7 @@ class EdgeFreeTtsClient(
         }
 
         fun mapVoiceToGoogleLang(voiceId: String, textSample: String = ""): String {
-            val lower = voiceId.trim().lowercase(Locale.US)
+            val lower = baseVoiceId(voiceId).lowercase(Locale.US)
             return when {
                 lower.startsWith("my-") -> "my"
                 lower.startsWith("th-") -> "th"
@@ -635,7 +676,7 @@ class EdgeFreeTtsClient(
         }
 
         fun extractLocaleTag(voiceName: String): String {
-            val parts = voiceName.trim().split('-')
+            val parts = baseVoiceId(voiceName).split('-')
             return if (parts.size >= 2) "${parts[0]}-${parts[1]}" else "en-US"
         }
 

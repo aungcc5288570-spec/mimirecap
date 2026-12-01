@@ -40,11 +40,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -83,9 +85,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SrtFormatter
 import com.example.data.VideoPartSplitterEngine
+import com.example.model.BatchExportedPartItem
 import com.example.model.DeviceSaveState
 import com.example.model.EpisodeSplitterState
 import com.example.model.RecapTargetLanguage
+import com.example.model.SplitterSplitMode
 import com.example.model.VideoSplitPart
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
@@ -134,6 +138,13 @@ fun EpisodeSplitterScreen(
     onSaveCutPartsToFiles: () -> Unit,
     onToggleFastKeyframeCut: (Boolean) -> Unit = {},
     onSelectChunkDurationSec: (Int) -> Unit = {},
+    onSelectSplitMode: (SplitterSplitMode) -> Unit = {},
+    onSelectTargetPartCount: (Int) -> Unit = {},
+    onPreviewPart: (Int) -> Unit = {},
+    onDownloadSinglePart: (Int) -> Unit = {},
+    onPreviewBatchPart: (BatchExportedPartItem) -> Unit = {},
+    onSaveSingleBatchPart: (Int) -> Unit = {},
+    onDismissPreview: () -> Unit = {},
     onTogglePartBadgeOverlay: (Boolean) -> Unit = {},
     onExportSeparatePartsMp4: () -> Unit = {},
     onSaveAllBatchPartsToGallery: () -> Unit = {},
@@ -141,6 +152,18 @@ fun EpisodeSplitterScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
+
+    val activePreview = state.previewTarget
+    if (activePreview != null) {
+        val batchItem = state.batchSeparateParts.firstOrNull { it.partNumber == activePreview.partNumber }
+        SplitterPartVideoPreviewDialog(
+            target = activePreview,
+            isDownloadingThisPart = state.singlePartActionPartNumber == activePreview.partNumber,
+            isSavedToPhone = batchItem?.savedToGallery == true,
+            onDownloadPart = onDownloadSinglePart,
+            onDismiss = onDismissPreview,
+        )
+    }
 
     val startCutExportWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportCutPartsMp4)
     val startSeparateBatchWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportSeparatePartsMp4)
@@ -259,16 +282,20 @@ fun EpisodeSplitterScreen(
                 )
             }
 
-            // Card 2: Dedicated Part Duration Selector (60s, 90s, 3m + 4m..15m + Custom +/-)
+            // Card 2: Dedicated Auto Split Mode & Presets (3m / 5m or 50 / 60 Parts)
             item {
                 SplitterChunkSelectorCard(
+                    splitMode = state.splitMode,
                     chunkMinutes = state.chunkMinutes,
                     chunkDurationSec = state.chunkDurationSec,
+                    targetPartCount = state.targetPartCount,
                     totalDurationMs = state.totalDurationMs,
                     partsCount = state.parts.size,
                     targetLanguage = state.targetLanguage,
+                    onSelectSplitMode = onSelectSplitMode,
                     onSelectChunkMinutes = onSelectChunkMinutes,
                     onSelectChunkDurationSec = onSelectChunkDurationSec,
+                    onSelectTargetPartCount = onSelectTargetPartCount,
                     onSelectTargetLanguage = onSelectTargetLanguage,
                 )
             }
@@ -322,6 +349,8 @@ fun EpisodeSplitterScreen(
                         state = state,
                         onSaveAllToGallery = onSaveAllBatchPartsToGallery,
                         onCancelExport = onCancelBackgroundExport,
+                        onSaveSinglePart = onSaveSingleBatchPart,
+                        onPreviewPart = onPreviewBatchPart,
                     )
                 }
             }
@@ -381,6 +410,8 @@ fun EpisodeSplitterScreen(
                     key = { it.partNumber },
                 ) { part ->
                     val thumbnail = state.partThumbnails[part.partNumber]
+                    val exportedItem = state.batchSeparateParts.firstOrNull { it.partNumber == part.partNumber }
+                    val canPreviewOrDownload = state.sourceVideoUri != null || exportedItem != null
                     LaunchedEffect(part.partNumber, state.sourceVideoUri) {
                         if (state.sourceVideoUri != null && thumbnail == null) {
                             onRequestPartThumbnail(part.partNumber)
@@ -390,8 +421,13 @@ fun EpisodeSplitterScreen(
                         part = part,
                         isSelected = part.partNumber in state.selectedPartNumbers,
                         thumbnail = thumbnail,
+                        canPreviewOrDownload = canPreviewOrDownload,
+                        isDownloadingThisPart = state.singlePartActionPartNumber == part.partNumber,
+                        isSavedToPhone = exportedItem?.savedToGallery == true,
                         onToggleSelect = { onTogglePartSelection(part.partNumber) },
                         onSelectOnlyThis = { onSelectSinglePart(part.partNumber) },
+                        onPreviewPart = { onPreviewPart(part.partNumber) },
+                        onDownloadPart = { onDownloadSinglePart(part.partNumber) },
                     )
                 }
             }
@@ -819,21 +855,29 @@ private fun SplitterSourceCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SplitterChunkSelectorCard(
+    splitMode: SplitterSplitMode,
     chunkMinutes: Int,
     chunkDurationSec: Int,
+    targetPartCount: Int,
     totalDurationMs: Long,
     partsCount: Int,
     targetLanguage: RecapTargetLanguage,
+    onSelectSplitMode: (SplitterSplitMode) -> Unit,
     onSelectChunkMinutes: (Int) -> Unit,
     onSelectChunkDurationSec: (Int) -> Unit,
+    onSelectTargetPartCount: (Int) -> Unit,
     onSelectTargetLanguage: (RecapTargetLanguage) -> Unit,
 ) {
-    val activeDurationLabel = when {
-        chunkDurationSec == 60 -> "60s"
-        chunkDurationSec == 90 -> "90s"
-        chunkDurationSec == 180 -> "3m"
-        chunkDurationSec % 60 == 0 -> "${chunkDurationSec / 60}m"
-        else -> "${chunkDurationSec}s"
+    val activeBadgeLabel = if (splitMode == SplitterSplitMode.BY_PART_COUNT) {
+        "$partsCount Parts"
+    } else {
+        when {
+            chunkDurationSec == 60 -> "60s"
+            chunkDurationSec == 90 -> "90s"
+            chunkDurationSec == 180 -> "3m"
+            chunkDurationSec % 60 == 0 -> "${chunkDurationSec / 60}m"
+            else -> "${chunkDurationSec}s"
+        }.let { durLabel -> "$partsCount Parts • $durLabel" }
     }
 
     Surface(
@@ -879,7 +923,7 @@ private fun SplitterChunkSelectorCard(
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
                     ) {
                         Text(
-                            text = "$partsCount Parts • $activeDurationLabel",
+                            text = activeBadgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Gold300,
@@ -889,129 +933,268 @@ private fun SplitterChunkSelectorCard(
                 }
             }
 
-            // TikTok / Shorts / IG Reels short-form presets (60s, 90s, 3m) + long episode presets (4m..15m)
-            FlowRow(
+            // Mode Switch: By Duration (3m / 5m) vs By Part Count (50 / 60 Parts)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                VideoPartSplitterEngine.PRESET_SHORT_SECONDS.forEach { sec ->
-                    val selected = chunkDurationSec == sec
-                    val chipText = when (sec) {
-                        60 -> "60s TikTok"
-                        90 -> "90s Reels"
-                        180 -> "3m Shorts"
-                        else -> "${sec}s"
-                    }
-                    Surface(
-                        color = if (selected) Gold400 else PurpleTintDark,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) Gold400 else Gold400.copy(alpha = 0.45f),
-                        ),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .minimumInteractiveComponentSize()
-                            .clickable { onSelectChunkDurationSec(sec) }
-                            .testTag("splitter_preset_${sec}s"),
-                    ) {
-                        Text(
-                            text = chipText,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) Obsidian950 else Gold300,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-
-                VideoPartSplitterEngine.PRESET_CHUNK_MINUTES.forEach { mins ->
-                    val selected = chunkDurationSec == mins * 60
+                listOf(
+                    SplitterSplitMode.BY_DURATION to stringResource(R.string.splitter_mode_duration_btn),
+                    SplitterSplitMode.BY_PART_COUNT to stringResource(R.string.splitter_mode_count_btn),
+                ).forEach { (mode, label) ->
+                    val selected = splitMode == mode
                     Surface(
                         color = if (selected) Gold400 else Obsidian950,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) Gold400 else PurpleBorder,
-                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
                             .minimumInteractiveComponentSize()
-                            .clickable { onSelectChunkMinutes(mins) }
-                            .testTag("splitter_preset_${mins}m"),
+                            .clickable { onSelectSplitMode(mode) }
+                            .testTag(
+                                if (mode == SplitterSplitMode.BY_DURATION) {
+                                    "splitter_mode_duration_btn"
+                                } else {
+                                    "splitter_mode_count_btn"
+                                }
+                            ),
                     ) {
-                        Text(
-                            text = "$mins min",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) Obsidian950 else PureWhite,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Obsidian950 else PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
-            // Custom Minute Stepper (1m to 30m)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.splitter_custom_minutes_label, chunkMinutes),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Slate200,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            if (splitMode == SplitterSplitMode.BY_DURATION) {
+                // Short-form presets (60s, 90s) + Duration presets (3m, 5m, 7m, 10m, 15m)
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Surface(
-                        color = Obsidian950,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, PurpleBorder),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = chunkMinutes > 1) {
-                                onSelectChunkMinutes((chunkMinutes - 1).coerceAtLeast(1))
-                            }
-                            .testTag("splitter_minus_min_btn"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Remove,
-                                contentDescription = "Decrease minutes",
-                                tint = PureWhite,
-                                modifier = Modifier.size(18.dp),
+                    VideoPartSplitterEngine.PRESET_SHORT_SECONDS.filter { it < 180 }.forEach { sec ->
+                        val selected = chunkDurationSec == sec
+                        val chipText = when (sec) {
+                            60 -> "60s TikTok"
+                            90 -> "90s Reels"
+                            else -> "${sec}s"
+                        }
+                        Surface(
+                            color = if (selected) Gold400 else PurpleTintDark,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) Gold400 else Gold400.copy(alpha = 0.45f),
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .minimumInteractiveComponentSize()
+                                .clickable { onSelectChunkDurationSec(sec) }
+                                .testTag("splitter_preset_${sec}s"),
+                        ) {
+                            Text(
+                                text = chipText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Obsidian950 else Gold300,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                             )
                         }
                     }
-                    Text(
-                        text = "${chunkMinutes}m",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                    )
-                    Surface(
-                        color = Obsidian950,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, PurpleBorder),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = chunkMinutes < 30) {
-                                onSelectChunkMinutes((chunkMinutes + 1).coerceAtMost(30))
-                            }
-                            .testTag("splitter_plus_min_btn"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Increase minutes",
-                                tint = PureWhite,
-                                modifier = Modifier.size(18.dp),
+
+                    VideoPartSplitterEngine.PRESET_CHUNK_MINUTES.forEach { mins ->
+                        val selected = chunkDurationSec == mins * 60
+                        Surface(
+                            color = if (selected) Gold400 else Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) Gold400 else PurpleBorder,
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .minimumInteractiveComponentSize()
+                                .clickable { onSelectChunkMinutes(mins) }
+                                .testTag("splitter_preset_${mins}m"),
+                        ) {
+                            Text(
+                                text = "$mins min",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Obsidian950 else PureWhite,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             )
+                        }
+                    }
+                }
+
+                // Custom Minute Stepper (1m to 30m)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.splitter_custom_minutes_label, chunkMinutes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Slate200,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = chunkMinutes > 1) {
+                                    onSelectChunkMinutes((chunkMinutes - 1).coerceAtLeast(1))
+                                }
+                                .testTag("splitter_minus_min_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = "Decrease minutes",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${chunkMinutes}m",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = chunkMinutes < 30) {
+                                    onSelectChunkMinutes((chunkMinutes + 1).coerceAtMost(30))
+                                }
+                                .testTag("splitter_plus_min_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Increase minutes",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Part-Count Presets (10, 20, 30, 50, 60 Parts)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    VideoPartSplitterEngine.PRESET_PART_COUNTS.forEach { count ->
+                        val selected = targetPartCount == count
+                        Surface(
+                            color = if (selected) Gold400 else Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .minimumInteractiveComponentSize()
+                                .clickable { onSelectTargetPartCount(count) }
+                                .testTag("splitter_part_count_$count"),
+                        ) {
+                            Text(
+                                text = "$count Parts",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Obsidian950 else PureWhite,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Custom Part Count Stepper (2 to 120 Parts)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.splitter_custom_parts_label, targetPartCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Slate200,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = targetPartCount > 2) {
+                                    onSelectTargetPartCount((targetPartCount - 5).coerceAtLeast(2))
+                                }
+                                .testTag("splitter_minus_parts_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = "Decrease parts",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$targetPartCount",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = targetPartCount < 120) {
+                                    onSelectTargetPartCount((targetPartCount + 5).coerceAtMost(120))
+                                }
+                                .testTag("splitter_plus_parts_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Increase parts",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1056,8 +1239,13 @@ private fun SplitterPartRowCard(
     part: VideoSplitPart,
     isSelected: Boolean,
     thumbnail: Bitmap?,
+    canPreviewOrDownload: Boolean,
+    isDownloadingThisPart: Boolean,
+    isSavedToPhone: Boolean,
     onToggleSelect: () -> Unit,
     onSelectOnlyThis: () -> Unit,
+    onPreviewPart: () -> Unit,
+    onDownloadPart: () -> Unit,
 ) {
     Surface(
         color = if (isSelected) PurpleTintDark.copy(alpha = 0.7f) else PurpleCardSurface,
@@ -1073,96 +1261,184 @@ private fun SplitterPartRowCard(
             .clickable(onClick = onToggleSelect)
             .testTag("splitter_part_card_${part.partNumber}"),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                contentDescription = if (isSelected) "Selected" else "Not selected",
-                tint = if (isSelected) Gold400 else Slate400,
-                modifier = Modifier.size(22.dp),
-            )
-
-            // Part Thumbnail Preview
-            Box(
-                modifier = Modifier
-                    .size(width = 72.dp, height = 46.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Obsidian950)
-                    .border(
-                        width = 1.dp,
-                        color = if (isSelected) Gold400.copy(alpha = 0.6f) else PurpleBorder,
-                        shape = RoundedCornerShape(8.dp),
-                    ),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (thumbnail != null) {
-                    Image(
-                        bitmap = thumbnail.asImageBitmap(),
-                        contentDescription = part.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = if (isSelected) Gold400 else Slate400,
+                    modifier = Modifier.size(22.dp),
+                )
+
+                // Part Thumbnail Preview
+                Box(
+                    modifier = Modifier
+                        .size(width = 72.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Obsidian950)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) Gold400.copy(alpha = 0.6f) else PurpleBorder,
+                            shape = RoundedCornerShape(8.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail.asImageBitmap(),
+                            contentDescription = part.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = "#${part.partNumber}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold400,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.splitter_part_title, part.partNumber),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = SrtFormatter.formatDurationReadable(part.durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "#${part.partNumber}",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = part.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSelected) Gold300 else Slate200,
+                    )
+                }
+
+                TextButton(
+                    onClick = onSelectOnlyThis,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("splitter_only_part_${part.partNumber}_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.splitter_only_this_btn),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = Gold400,
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
+            if (canPreviewOrDownload) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.splitter_part_title, part.partNumber),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                    )
-                    Surface(
-                        color = Obsidian950,
-                        shape = CircleShape,
+                    OutlinedButton(
+                        onClick = onPreviewPart,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("splitter_preview_part_${part.partNumber}_btn"),
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Preview Part ${part.partNumber}",
+                            tint = Gold400,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = SrtFormatter.formatDurationReadable(part.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Slate400,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            text = stringResource(R.string.splitter_part_preview_btn),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                Text(
-                    text = part.label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isSelected) Gold300 else Slate200,
-                )
-            }
 
-            TextButton(
-                onClick = onSelectOnlyThis,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("splitter_only_part_${part.partNumber}_btn"),
-            ) {
-                Text(
-                    text = stringResource(R.string.splitter_only_this_btn),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Gold400,
-                )
+                    OutlinedButton(
+                        onClick = onDownloadPart,
+                        enabled = !isDownloadingThisPart,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSavedToPhone) EmeraldSuccessDark else Gold400.copy(alpha = 0.75f),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("splitter_download_part_${part.partNumber}_btn"),
+                    ) {
+                        if (isDownloadingThisPart) {
+                            CircularProgressIndicator(
+                                color = Gold400,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Saving…",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                maxLines = 1,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isSavedToPhone) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                                contentDescription = "Download Part ${part.partNumber}",
+                                tint = if (isSavedToPhone) EmeraldSuccessDark else Gold400,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (isSavedToPhone) "Saved" else stringResource(R.string.splitter_part_download_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSavedToPhone) EmeraldSuccessDark else Gold300,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

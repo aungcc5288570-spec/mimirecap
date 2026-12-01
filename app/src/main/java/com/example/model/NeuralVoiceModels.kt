@@ -70,6 +70,43 @@ enum class ElevenLabsModelOption(
     ),
 }
 
+enum class VoiceGender(
+    val burmeseLabel: String,
+    val badge: String,
+) {
+    MALE(
+        burmeseLabel = "အမျိုးသားအသံ (Male)",
+        badge = "♂ Male",
+    ),
+    FEMALE(
+        burmeseLabel = "အမျိုးသမီးအသံ (Female)",
+        badge = "♀ Female",
+    ),
+    ;
+
+    companion object {
+        fun fromProfile(profile: BurmeseVoiceProfile): VoiceGender = when (profile) {
+            BurmeseVoiceProfile.THIHA -> MALE
+            BurmeseVoiceProfile.NILA -> FEMALE
+        }
+    }
+}
+
+data class BurmeseVoiceTimbreProfile(
+    val pitchMultiplier: Float = 1.0f,
+    val rateMultiplier: Float = 1.0f,
+    val googleFallbackPitch: Float = 1.0f,
+    val warmthDb: Float = 0.0f,
+    val clarityDb: Float = 0.0f,
+) {
+    val hasCustomEq: Boolean
+        get() = kotlin.math.abs(warmthDb) > 0.25f || kotlin.math.abs(clarityDb) > 0.25f
+
+    companion object {
+        val NEUTRAL = BurmeseVoiceTimbreProfile()
+    }
+}
+
 data class NeuralVoicePreset(
     val id: String,
     val engine: NeuralVoiceEngineType,
@@ -77,7 +114,12 @@ data class NeuralVoicePreset(
     val subtitle: String,
     val isFemale: Boolean,
     val voiceIdOrName: String,
-)
+    val isBurmeseNative: Boolean = false,
+    val timbre: BurmeseVoiceTimbreProfile = BurmeseVoiceTimbreProfile.NEUTRAL,
+) {
+    val gender: VoiceGender
+        get() = if (isFemale) VoiceGender.FEMALE else VoiceGender.MALE
+}
 
 data class ClonedVoiceEntry(
     val voiceId: String,
@@ -95,23 +137,175 @@ sealed interface VoiceCloneUiState {
 
 object NeuralVoicePresets {
     val all: List<NeuralVoicePreset> = listOf(
-        // Edge Free Neural Voices (Zero API Key Required — Burmese + Global Voices)
+        // =========================================================================
+        // Edge Free Neural Voices — Burmese Male Personas (Zero API Key Free!)
+        // =========================================================================
         NeuralVoicePreset(
             id = "edge_mm_thiha",
             engine = NeuralVoiceEngineType.EDGE_TTS,
-            label = "Thiha Neural (MM Free)",
-            subtitle = "မြန်မာ အမျိုးသား Neural အသံ (Free)",
+            label = "သီဟ Classic (MM Male)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — ကြည်လင်သဘာဝကျ (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.88f,
+                rateMultiplier = 1.00f,
+                googleFallbackPitch = 0.70f,
+                warmthDb = 2.0f,
+                clarityDb = 1.0f,
+            ),
         ),
+        NeuralVoicePreset(
+            id = "edge_mm_minkhant",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "မင်းခန့် Deep (MM Male)",
+            subtitle = "မြန်မာ အမျိုးသား ဘေ့စ်အသံဩဩ — Cinema Thriller (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#minkhant",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.74f,
+                rateMultiplier = 0.95f,
+                googleFallbackPitch = 0.63f,
+                warmthDb = 4.5f,
+                clarityDb = 0.5f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_kyawzin",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ကျော်ဇင် Action (MM Male)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — Action & Anime ခပ်သွက်သွက် (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#kyawzin",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.85f,
+                rateMultiplier = 1.08f,
+                googleFallbackPitch = 0.69f,
+                warmthDb = 2.5f,
+                clarityDb = 3.0f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_kohtet",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ကိုထက် Story (MM Male)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — ညှင်းညှင်းသာသာ ပုံပြောလေသံ (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#kohtet",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.81f,
+                rateMultiplier = 0.93f,
+                googleFallbackPitch = 0.66f,
+                warmthDb = 3.5f,
+                clarityDb = 0.0f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_aungmyo",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "အောင်မျိုး News (MM Male)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — သတင်းနှင့် Documentary တည်ကြည် (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#aungmyo",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.87f,
+                rateMultiplier = 1.03f,
+                googleFallbackPitch = 0.71f,
+                warmthDb = 1.5f,
+                clarityDb = 3.2f,
+            ),
+        ),
+
+        // =========================================================================
+        // Edge Free Neural Voices — Burmese Female Personas (Zero API Key Free!)
+        // =========================================================================
         NeuralVoicePreset(
             id = "edge_mm_nilar",
             engine = NeuralVoiceEngineType.EDGE_TTS,
-            label = "Nilar Neural (MM Free)",
-            subtitle = "မြန်မာ အမျိုးသမီး Neural အသံ (Free)",
+            label = "နီလာ Classic (MM Female)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — ကြည်လင်သဘာဝကျ (Free)",
             isFemale = true,
             voiceIdOrName = "my-MM-NilarNeural",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.00f,
+                rateMultiplier = 1.00f,
+                googleFallbackPitch = 1.02f,
+                warmthDb = 0.5f,
+                clarityDb = 1.5f,
+            ),
         ),
+        NeuralVoicePreset(
+            id = "edge_mm_maythu",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "မေသူ Sweet (MM Female)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — နူးညံ့ချိုသာ K-Drama (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#maythu",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.12f,
+                rateMultiplier = 1.04f,
+                googleFallbackPitch = 1.11f,
+                warmthDb = 0.0f,
+                clarityDb = 3.0f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_sumyat",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "စုမြတ် Drama (MM Female)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — မေတ္တာဇာတ်လမ်း ခံစားချက်ပါ (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#sumyat",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.97f,
+                rateMultiplier = 0.94f,
+                googleFallbackPitch = 0.97f,
+                warmthDb = 2.0f,
+                clarityDb = 1.0f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_hninwai",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "နှင်းဝေ News (MM Female)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — ကြည်လင်ပြတ်သား သတင်းလေသံ (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#hninwai",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.06f,
+                rateMultiplier = 1.02f,
+                googleFallbackPitch = 1.05f,
+                warmthDb = 0.5f,
+                clarityDb = 3.5f,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_zarchi",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ဇာခြည် Lively (MM Female)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — Reels / TikTok ခပ်မြူးမြူး (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#zarchi",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.16f,
+                rateMultiplier = 1.10f,
+                googleFallbackPitch = 1.13f,
+                warmthDb = 0.0f,
+                clarityDb = 3.2f,
+            ),
+        ),
+
+        // Global Edge Free Neural Voices (Optional Multi-Language Support)
         NeuralVoicePreset(
             id = "edge_en_andrew",
             engine = NeuralVoiceEngineType.EDGE_TTS,
@@ -241,168 +435,324 @@ object NeuralVoicePresets {
             voiceIdOrName = "zh-CN-XiaoxiaoNeural",
         ),
 
-        // Gemini Native AI Voices (2.5 Flash / Pro TTS)
+        // =========================================================================
+        // Gemini Native AI Voices (2.5 Flash / Pro TTS — Burmese Capable Studio)
+        // =========================================================================
         NeuralVoicePreset(
             id = "gemini_charon",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Charon (Cinema)",
-            subtitle = "Deep Informative Thriller Narrator",
+            subtitle = "မြန်မာ Thriller & Cinema အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Charon",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_enceladus",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Enceladus (Drama)",
-            subtitle = "Breathy Intense Storyteller",
+            subtitle = "မြန်မာ Drama နူးညံ့ခံစားချက် အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Enceladus",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_fenrir",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Fenrir (Action)",
-            subtitle = "Bold Punchy Action & Anime Recap",
+            subtitle = "မြန်မာ Action & Anime အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Fenrir",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_puck",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Puck (Upbeat)",
-            subtitle = "Lively Energetic Hook Narrator",
+            subtitle = "မြန်မာ ခပ်သွက်သွက် Hook အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Puck",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_kore",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Kore (Firm Female)",
-            subtitle = "Clear Confident Recap Narrator",
+            subtitle = "မြန်မာ ကြည်လင်တည်ငြိမ် အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Kore",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_zephyr",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Zephyr (Bright)",
-            subtitle = "Modern K-Drama & Series Voice",
+            subtitle = "မြန်မာ K-Drama & Series အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Zephyr",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_aoede",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Aoede (Warm)",
-            subtitle = "Smooth Conversational Storyteller",
+            subtitle = "မြန်မာ နွေးထွေးပြေပြစ် အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Aoede",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_sulafat",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Sulafat (Emotion)",
-            subtitle = "Rich Emotional Romance Voice",
+            subtitle = "မြန်မာ Romance ခံစားချက် အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Sulafat",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_algenib",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Algenib (Horror)",
-            subtitle = "Gravelly Thriller & Mystery",
+            subtitle = "မြန်မာ Mystery & Horror အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Algenib",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_orus",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Orus (Crime)",
-            subtitle = "Firm Detective & Suspense",
+            subtitle = "မြန်မာ Detective & Crime အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Orus",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_alnilam",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Alnilam (Sci-Fi)",
-            subtitle = "Bold Trailer & Action Voice",
+            subtitle = "မြန်မာ Trailer ခပ်မိုက်မိုက် အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Alnilam",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_umbriel",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Umbriel (Chill)",
-            subtitle = "Easy-Going Long Story",
+            subtitle = "မြန်မာ ဇာတ်လမ်းရှည် အေးဆေး အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Umbriel",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_algieba",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Algieba (Smooth)",
-            subtitle = "Deep Smooth Narrator",
+            subtitle = "မြန်မာ ဘေ့စ်ချောမွေ့ အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Algieba",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_rasalgethi",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Rasalgethi (Doc)",
-            subtitle = "Clear Documentary Recap",
+            subtitle = "မြန်မာ Documentary ရှင်းလင်း အမျိုးသားအသံ",
             isFemale = false,
             voiceIdOrName = "Rasalgethi",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_iapetus",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Iapetus (Clear Male)",
+            subtitle = "မြန်မာ ကြည်လင်တိကျ အမျိုးသားအသံ (New)",
+            isFemale = false,
+            voiceIdOrName = "Iapetus",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_schedar",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Schedar (Steady Male)",
+            subtitle = "မြန်မာ တည်ငြိမ်လေးနက် အမျိုးသားအသံ (New)",
+            isFemale = false,
+            voiceIdOrName = "Schedar",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_achird",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Achird (Friendly Male)",
+            subtitle = "မြန်မာ ဖော်ရွေရင်းနှီး အမျိုးသားအသံ (New)",
+            isFemale = false,
+            voiceIdOrName = "Achird",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_sadachbia",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Sadachbia (Lively Male)",
+            subtitle = "မြန်မာ တက်ကြွသွက်လက် အမျိုးသားအသံ (New)",
+            isFemale = false,
+            voiceIdOrName = "Sadachbia",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_sadaltager",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Sadaltager (Deep Male)",
+            subtitle = "မြန်မာ ဗဟုသုတ Documentary အမျိုးသားအသံ (New)",
+            isFemale = false,
+            voiceIdOrName = "Sadaltager",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_leda",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Leda (Anime)",
-            subtitle = "Youthful Lively Voice",
+            subtitle = "မြန်မာ Anime & Youth အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Leda",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_gacrux",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Gacrux (Mature)",
-            subtitle = "Steady Family & K-Drama",
+            subtitle = "မြန်မာ တည်ငြိမ်ရင့်ကျက် အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Gacrux",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_despina",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Despina (Romance)",
-            subtitle = "Soft Smooth Storyteller",
+            subtitle = "မြန်မာ ချိုသာပျော့ပျောင်း အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Despina",
+            isBurmeseNative = true,
         ),
         NeuralVoicePreset(
             id = "gemini_vindemiatrix",
             engine = NeuralVoiceEngineType.GEMINI_TTS,
             label = "Vindemiatrix (Gentle)",
-            subtitle = "Emotional Drama Voice",
+            subtitle = "မြန်မာ ညှင်းသာ Drama အမျိုးသမီးအသံ",
             isFemale = true,
             voiceIdOrName = "Vindemiatrix",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_achernar",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Achernar (Soft Female)",
+            subtitle = "မြန်မာ နူးညံ့သာယာ အမျိုးသမီးအသံ (New)",
+            isFemale = true,
+            voiceIdOrName = "Achernar",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_callirrhoe",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Callirrhoe (Calm Female)",
+            subtitle = "မြန်မာ အေးဆေးသက်သာ အမျိုးသမီးအသံ (New)",
+            isFemale = true,
+            voiceIdOrName = "Callirrhoe",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_autonoe",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Autonoe (Bright Female)",
+            subtitle = "မြန်မာ ရွှင်လန်းတက်ကြွ အမျိုးသမီးအသံ (New)",
+            isFemale = true,
+            voiceIdOrName = "Autonoe",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_erinome",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Erinome (Clear Female)",
+            subtitle = "မြန်မာ ကြည်လင်ပြတ်သား အမျိုးသမီးအသံ (New)",
+            isFemale = true,
+            voiceIdOrName = "Erinome",
+            isBurmeseNative = true,
+        ),
+        NeuralVoicePreset(
+            id = "gemini_pulcherrima",
+            engine = NeuralVoiceEngineType.GEMINI_TTS,
+            label = "Pulcherrima (Story Female)",
+            subtitle = "မြန်မာ ပုံပြောဆွဲဆောင် အမျိုးသမီးအသံ (New)",
+            isFemale = true,
+            voiceIdOrName = "Pulcherrima",
+            isBurmeseNative = true,
         ),
 
-        // Azure Burmese Neural + Multilingual Cinema Narrators
+        // =========================================================================
+        // Azure Burmese Neural + Burmese Persona Variants
+        // =========================================================================
         NeuralVoicePreset(
             id = "azure_mm_thiha",
             engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
-            label = "Thiha Neural (MM)",
+            label = "သီဟ Neural (Azure MM)",
             subtitle = "မြန်မာ အမျိုးသား လူသံအစစ်",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 0.90f, warmthDb = 2.0f),
+        ),
+        NeuralVoicePreset(
+            id = "azure_mm_minkhant",
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            label = "မင်းခန့် Deep (Azure MM)",
+            subtitle = "မြန်မာ အမျိုးသား ဘေ့စ်အသံဩဩ (Cinema)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#minkhant",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 0.78f, rateMultiplier = 0.95f, warmthDb = 4.5f),
+        ),
+        NeuralVoicePreset(
+            id = "azure_mm_kyawzin",
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            label = "ကျော်ဇင် Action (Azure MM)",
+            subtitle = "မြန်မာ အမျိုးသား Action ခပ်သွက်သွက်",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#kyawzin",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 0.87f, rateMultiplier = 1.08f, clarityDb = 3.0f),
         ),
         NeuralVoicePreset(
             id = "azure_mm_nilar",
             engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
-            label = "Nilar Neural (MM)",
+            label = "နီလာ Neural (Azure MM)",
             subtitle = "မြန်မာ အမျိုးသမီး လူသံအစစ်",
             isFemale = true,
             voiceIdOrName = "my-MM-NilarNeural",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 1.00f, clarityDb = 1.5f),
+        ),
+        NeuralVoicePreset(
+            id = "azure_mm_maythu",
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            label = "မေသူ Sweet (Azure MM)",
+            subtitle = "မြန်မာ အမျိုးသမီး ချိုသာ K-Drama",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#maythu",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 1.12f, rateMultiplier = 1.04f, clarityDb = 3.0f),
+        ),
+        NeuralVoicePreset(
+            id = "azure_mm_sumyat",
+            engine = NeuralVoiceEngineType.AZURE_NEURAL_MM,
+            label = "စုမြတ် Drama (Azure MM)",
+            subtitle = "မြန်မာ အမျိုးသမီး ခံစားချက် Drama",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#sumyat",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(pitchMultiplier = 0.96f, rateMultiplier = 0.94f, warmthDb = 2.0f),
         ),
         NeuralVoicePreset(
             id = "azure_en_andrew",
@@ -477,7 +827,7 @@ object NeuralVoicePresets {
         NeuralVoicePreset(
             id = "openai_onyx",
             engine = NeuralVoiceEngineType.OPENAI_TTS,
-            label = "Onyx (Deep)",
+            label = "Onyx (Deep Male)",
             subtitle = "Cinematic Trailer Voice",
             isFemale = false,
             voiceIdOrName = "onyx",
@@ -485,7 +835,7 @@ object NeuralVoicePresets {
         NeuralVoicePreset(
             id = "openai_nova",
             engine = NeuralVoiceEngineType.OPENAI_TTS,
-            label = "Nova (Warm)",
+            label = "Nova (Warm Female)",
             subtitle = "Engaging Recap Voice",
             isFemale = true,
             voiceIdOrName = "nova",
@@ -493,23 +843,113 @@ object NeuralVoicePresets {
         NeuralVoicePreset(
             id = "openai_ash",
             engine = NeuralVoiceEngineType.OPENAI_TTS,
-            label = "Ash (Dramatic)",
+            label = "Ash (Dramatic Male)",
             subtitle = "Suspense Narration",
             isFemale = false,
             voiceIdOrName = "ash",
         ),
         NeuralVoicePreset(
+            id = "openai_echo",
+            engine = NeuralVoiceEngineType.OPENAI_TTS,
+            label = "Echo (Smooth Male)",
+            subtitle = "Balanced Storyteller",
+            isFemale = false,
+            voiceIdOrName = "echo",
+        ),
+        NeuralVoicePreset(
             id = "openai_shimmer",
             engine = NeuralVoiceEngineType.OPENAI_TTS,
-            label = "Shimmer (Clear)",
+            label = "Shimmer (Clear Female)",
             subtitle = "Smooth Emotional Read",
             isFemale = true,
             voiceIdOrName = "shimmer",
+        ),
+        NeuralVoicePreset(
+            id = "openai_coral",
+            engine = NeuralVoiceEngineType.OPENAI_TTS,
+            label = "Coral (Bright Female)",
+            subtitle = "Expressive Storytelling",
+            isFemale = true,
+            voiceIdOrName = "coral",
         ),
     )
 
     fun presetsFor(engine: NeuralVoiceEngineType): List<NeuralVoicePreset> {
         return all.filter { it.engine == engine }
+    }
+
+    fun presetsForGender(
+        engine: NeuralVoiceEngineType,
+        gender: VoiceGender,
+        burmeseOnly: Boolean = false,
+    ): List<NeuralVoicePreset> {
+        val wantFemale = gender == VoiceGender.FEMALE
+        return all.filter {
+            it.engine == engine &&
+                it.isFemale == wantFemale &&
+                (!burmeseOnly || it.isBurmeseNative)
+        }
+    }
+
+    fun findPreset(
+        engine: NeuralVoiceEngineType,
+        voiceIdOrName: String,
+    ): NeuralVoicePreset? {
+        val cleaned = voiceIdOrName.trim()
+        if (cleaned.isEmpty()) return null
+        return all.firstOrNull {
+            it.engine == engine && it.voiceIdOrName.equals(cleaned, ignoreCase = true)
+        }
+    }
+
+    fun isFemaleVoice(
+        engine: NeuralVoiceEngineType,
+        voiceIdOrName: String,
+        fallbackIsFemale: Boolean = false,
+    ): Boolean {
+        val cleaned = voiceIdOrName.trim()
+        if (cleaned.isEmpty()) return fallbackIsFemale
+        val matched = findPreset(engine, cleaned)
+        if (matched != null) return matched.isFemale
+        val lower = cleaned.lowercase(java.util.Locale.US)
+        return when {
+            lower.contains("nilar") || lower.contains("maythu") || lower.contains("sumyat") ||
+                lower.contains("hninwai") || lower.contains("zarchi") -> true
+            lower.contains("thiha") || lower.contains("minkhant") || lower.contains("kyawzin") ||
+                lower.contains("kohtet") || lower.contains("aungmyo") -> false
+            else -> com.example.data.EdgeFreeTtsClient.isLikelyFemaleVoiceName(cleaned)
+        }
+    }
+
+    fun defaultVoiceFor(
+        engine: NeuralVoiceEngineType,
+        profile: BurmeseVoiceProfile,
+    ): String {
+        val wantFemale = profile == BurmeseVoiceProfile.NILA
+        return when (engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> if (wantFemale) {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+            }
+            NeuralVoiceEngineType.DEVICE_TTS -> profile.name
+            NeuralVoiceEngineType.GEMINI_TTS -> if (wantFemale) {
+                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
+            }
+            NeuralVoiceEngineType.AZURE_NEURAL_MM -> if (wantFemale) {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
+            }
+            NeuralVoiceEngineType.ELEVENLABS -> presetsForGender(engine, VoiceGender.fromProfile(profile))
+                .firstOrNull()?.voiceIdOrName ?: NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID
+            NeuralVoiceEngineType.FISH_AUDIO -> presetsForGender(engine, VoiceGender.fromProfile(profile))
+                .firstOrNull()?.voiceIdOrName ?: NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID
+            NeuralVoiceEngineType.OPENAI_TTS -> presetsForGender(engine, VoiceGender.fromProfile(profile))
+                .firstOrNull()?.voiceIdOrName ?: NeuralVoiceConfig.DEFAULT_OPENAI_VOICE
+        }
     }
 }
 
@@ -559,35 +999,94 @@ data class NeuralVoiceConfig(
         NeuralVoiceEngineType.OPENAI_TTS -> hasOpenAiKey
     }
 
-    fun activeVoiceLabel(profile: BurmeseVoiceProfile): String = when (engine) {
-        NeuralVoiceEngineType.EDGE_TTS -> {
-            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
-                .firstOrNull { it.voiceIdOrName == edgeVoiceName }?.label ?: edgeVoiceName
+    /**
+     * Resolves the active voice ID strictly honoring [profile] gender (`THIHA` = Male ONLY,
+     * `NILA` = Female ONLY). If the configured voice contradicts the requested gender,
+     * switches deterministically to the matching gendered voice so wrong-gender audio never plays.
+     */
+    fun effectiveVoiceId(profile: BurmeseVoiceProfile): String {
+        val wantFemale = profile == BurmeseVoiceProfile.NILA
+        return when (engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> {
+                val raw = edgeVoiceName.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
+            NeuralVoiceEngineType.DEVICE_TTS -> profile.name
+            NeuralVoiceEngineType.GEMINI_TTS -> {
+                val raw = geminiVoiceName.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
+            NeuralVoiceEngineType.AZURE_NEURAL_MM -> {
+                val raw = azureVoiceName.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
+            NeuralVoiceEngineType.ELEVENLABS -> {
+                val raw = elevenLabsVoiceId.trim().ifBlank { DEFAULT_ELEVENLABS_VOICE_ID }
+                val isClone = clonedVoices.any { it.voiceId == raw && it.provider == engine }
+                if (!isClone && NeuralVoicePresets.findPreset(engine, raw)?.isFemale?.let { it != wantFemale } == true) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
+            NeuralVoiceEngineType.FISH_AUDIO -> {
+                val raw = fishReferenceId.trim().ifBlank { DEFAULT_FISH_VOICE_ID }
+                val isClone = clonedVoices.any { it.voiceId == raw && it.provider == engine }
+                if (!isClone && NeuralVoicePresets.findPreset(engine, raw)?.isFemale?.let { it != wantFemale } == true) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
+            NeuralVoiceEngineType.OPENAI_TTS -> {
+                val raw = openAiVoice.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
         }
-        NeuralVoiceEngineType.DEVICE_TTS -> "${profile.shortBurmeseName} (Device)"
-        NeuralVoiceEngineType.GEMINI_TTS -> {
-            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS)
-                .firstOrNull { it.voiceIdOrName == geminiVoiceName }?.label ?: geminiVoiceName
-        }
-        NeuralVoiceEngineType.AZURE_NEURAL_MM -> {
-            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.AZURE_NEURAL_MM)
-                .firstOrNull { it.voiceIdOrName == azureVoiceName }?.label ?: azureVoiceName
-        }
-        NeuralVoiceEngineType.ELEVENLABS -> {
-            clonedVoices.firstOrNull { it.voiceId == elevenLabsVoiceId }?.name?.let { "$it (Clone)" }
-                ?: NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.ELEVENLABS)
-                    .firstOrNull { it.voiceIdOrName == elevenLabsVoiceId }?.label
-                ?: "ElevenLabs Voice"
-        }
-        NeuralVoiceEngineType.FISH_AUDIO -> {
-            clonedVoices.firstOrNull { it.voiceId == fishReferenceId }?.name?.let { "$it (Fish Clone)" }
-                ?: NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.FISH_AUDIO)
-                    .firstOrNull { it.voiceIdOrName == fishReferenceId }?.label
-                ?: "Fish Custom Voice"
-        }
-        NeuralVoiceEngineType.OPENAI_TTS -> {
-            NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.OPENAI_TTS)
-                .firstOrNull { it.voiceIdOrName == openAiVoice }?.label ?: openAiVoice
+    }
+
+    fun activeVoiceLabel(profile: BurmeseVoiceProfile): String {
+        val effectiveId = effectiveVoiceId(profile)
+        return when (engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> {
+                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.EDGE_TTS, effectiveId)?.label ?: effectiveId
+            }
+            NeuralVoiceEngineType.DEVICE_TTS -> "${profile.shortBurmeseName} (Device)"
+            NeuralVoiceEngineType.GEMINI_TTS -> {
+                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.GEMINI_TTS, effectiveId)?.label ?: effectiveId
+            }
+            NeuralVoiceEngineType.AZURE_NEURAL_MM -> {
+                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.AZURE_NEURAL_MM, effectiveId)?.label ?: effectiveId
+            }
+            NeuralVoiceEngineType.ELEVENLABS -> {
+                clonedVoices.firstOrNull { it.voiceId == effectiveId }?.name?.let { "$it (Clone)" }
+                    ?: NeuralVoicePresets.findPreset(NeuralVoiceEngineType.ELEVENLABS, effectiveId)?.label
+                    ?: "ElevenLabs Voice"
+            }
+            NeuralVoiceEngineType.FISH_AUDIO -> {
+                clonedVoices.firstOrNull { it.voiceId == effectiveId }?.name?.let { "$it (Fish Clone)" }
+                    ?: NeuralVoicePresets.findPreset(NeuralVoiceEngineType.FISH_AUDIO, effectiveId)?.label
+                    ?: "Fish Custom Voice"
+            }
+            NeuralVoiceEngineType.OPENAI_TTS -> {
+                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.OPENAI_TTS, effectiveId)?.label ?: effectiveId
+            }
         }
     }
 

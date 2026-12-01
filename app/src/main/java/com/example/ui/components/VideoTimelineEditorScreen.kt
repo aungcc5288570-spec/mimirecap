@@ -1293,7 +1293,7 @@ private fun TimelinePreviewViewport(
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     onDragSubtitle(
-                                        dragAmount.x / canvasWidthPx,
+                                        0f,
                                         dragAmount.y / canvasHeightPx,
                                     )
                                 },
@@ -2077,7 +2077,7 @@ private fun SubtitleStylePanel(
             listOf(
                 "Top" to 0.16f,
                 "Mid" to 0.50f,
-                "Bottom" to 0.85f,
+                "Bottom" to 0.75f,
             ).forEach { (label, frac) ->
                 val selected = abs(style.verticalPositionFraction - frac) < 0.08f
                 Surface(
@@ -2266,8 +2266,8 @@ private fun SubtitleStylePanel(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val bgSwatches = listOf(
             "none" to 0x00000000L,
+            "black" to 0xB8000000L,
             "obsidian" to 0xCC090711L,
-            "black" to 0xE6000000L,
             "purple" to 0xCC3B1E6DL,
             "gold" to 0xCC78350FL,
             "crimson" to 0xCC7F1D1DL,

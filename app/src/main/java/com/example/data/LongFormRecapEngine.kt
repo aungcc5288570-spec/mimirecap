@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
 import com.example.model.LONG_FORM_THRESHOLD_MS
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.RecapTimeWindow
 import com.example.model.SrtCue
@@ -37,11 +38,108 @@ object LongFormRecapEngine {
 
     private val srtTimestampRegex = Regex("""(\d{2}):(\d{2}):(\d{2})[,.](\d{3})""")
 
+    data class CappedRecapWindowPlan(
+        val windows: List<RecapTimeWindow>,
+        val effectiveDurationMs: Long,
+        val originalDurationMs: Long,
+        val wasTruncatedTo15Min: Boolean,
+    )
+
+    fun buildCappedRecapPlan(
+        originalDurationMs: Long,
+        windowMinutes: Int = 10,
+        selectedWindows: List<RecapTimeWindow> = emptyList(),
+        maxRecapDurationMs: Long = MAX_RECAP_DURATION_MS,
+    ): CappedRecapWindowPlan {
+        val safeMaxMs = maxRecapDurationMs.coerceAtLeast(1_000L)
+        if (selectedWindows.isEmpty()) {
+            val safeOrig = originalDurationMs.coerceAtLeast(1_000L)
+            val truncated = safeOrig > safeMaxMs
+            val effectiveDuration = min(safeOrig, safeMaxMs)
+            val windows = buildTimeWindows(
+                totalDurationMs = effectiveDuration,
+                windowMinutes = windowMinutes,
+                maxDurationMs = safeMaxMs,
+            )
+            return CappedRecapWindowPlan(
+                windows = windows,
+                effectiveDurationMs = effectiveDuration,
+                originalDurationMs = safeOrig,
+                wasTruncatedTo15Min = truncated,
+            )
+        }
+
+        val totalSelectedSpanMs = selectedWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
+        val keptWindows = mutableListOf<RecapTimeWindow>()
+        var remainingBudgetMs = safeMaxMs
+        var truncated = totalSelectedSpanMs > safeMaxMs
+
+        for (w in selectedWindows) {
+            if (remainingBudgetMs <= 0L) {
+                truncated = true
+                break
+            }
+            val rawSpan = (w.endMs - w.startMs).coerceAtLeast(1_000L)
+            if (rawSpan <= remainingBudgetMs) {
+                keptWindows += w
+                remainingBudgetMs -= rawSpan
+            } else {
+                truncated = true
+                if (remainingBudgetMs >= 1_000L) {
+                    val trimmedEnd = w.startMs + remainingBudgetMs
+                    keptWindows += w.copy(
+                        endMs = trimmedEnd,
+                        label = "${SrtFormatter.formatDurationReadable(w.startMs)} – ${SrtFormatter.formatDurationReadable(trimmedEnd)}",
+                    )
+                    remainingBudgetMs = 0L
+                }
+                break
+            }
+        }
+
+        val normalizedWindows = keptWindows.mapIndexed { idx, w ->
+            w.copy(
+                chunkIndex = idx,
+                totalChunks = keptWindows.size,
+            )
+        }
+        val effectiveDuration = normalizedWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
+            .coerceIn(1_000L, safeMaxMs)
+        return CappedRecapWindowPlan(
+            windows = normalizedWindows,
+            effectiveDurationMs = effectiveDuration,
+            originalDurationMs = totalSelectedSpanMs.coerceAtLeast(1_000L),
+            wasTruncatedTo15Min = truncated,
+        )
+    }
+
+    fun sliceTextToRecapCap(
+        rawText: String,
+        originalDurationMs: Long,
+        effectiveDurationMs: Long,
+        maxRecapDurationMs: Long = MAX_RECAP_DURATION_MS,
+    ): String {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty() || originalDurationMs <= maxRecapDurationMs || originalDurationMs <= effectiveDurationMs) {
+            return trimmed
+        }
+        val ratio = (effectiveDurationMs.toDouble() / originalDurationMs.toDouble()).coerceIn(0.05, 1.0)
+        val targetChars = (trimmed.length * ratio).toInt().coerceIn(200, trimmed.length)
+        if (targetChars >= trimmed.length) return trimmed
+        val candidate = trimmed.substring(0, targetChars)
+        val cleanBreak = candidate.lastIndexOf("\n\n").takeIf { it > targetChars / 2 }
+            ?: candidate.lastIndexOf('\n').takeIf { it > targetChars / 2 }
+            ?: candidate.lastIndexOf(' ').takeIf { it > targetChars / 2 }
+            ?: targetChars
+        return trimmed.substring(0, cleanBreak).trim()
+    }
+
     fun buildTimeWindows(
         totalDurationMs: Long,
         windowMinutes: Int = 10,
+        maxDurationMs: Long = MAX_RECAP_DURATION_MS,
     ): List<RecapTimeWindow> {
-        val clampedDuration = totalDurationMs.coerceIn(1_000L, MAX_VIDEO_DURATION_MS)
+        val clampedDuration = totalDurationMs.coerceIn(1_000L, maxDurationMs.coerceAtLeast(1_000L))
         if (clampedDuration <= LONG_FORM_THRESHOLD_MS) {
             return listOf(
                 RecapTimeWindow(

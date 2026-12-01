@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -458,6 +459,8 @@ fun SplitterBatchPartsStatusCard(
     state: EpisodeSplitterState,
     onSaveAllToGallery: () -> Unit,
     onCancelExport: () -> Unit,
+    onSaveSinglePart: ((Int) -> Unit)? = null,
+    onPreviewPart: ((BatchExportedPartItem) -> Unit)? = null,
 ) {
     val selectedTotal = state.selectedParts.size.coerceAtLeast(1)
     if (state.isBatchExportingSeparate) {
@@ -495,7 +498,8 @@ fun SplitterBatchPartsStatusCard(
                     isSavingAll = state.isSavingBatchGallery,
                     savedCount = state.batchSaveCompletedCount,
                     onSaveAllToGallery = onSaveAllToGallery,
-                    onSaveSinglePart = null,
+                    onSaveSinglePart = onSaveSinglePart,
+                    onPreviewPart = onPreviewPart,
                 )
             }
         }
@@ -509,6 +513,7 @@ private fun BatchExportedPartsResultList(
     savedCount: Int,
     onSaveAllToGallery: () -> Unit,
     onSaveSinglePart: ((Int) -> Unit)?,
+    onPreviewPart: ((BatchExportedPartItem) -> Unit)? = null,
 ) {
     Surface(
         color = Obsidian900.copy(alpha = 0.92f),
@@ -602,47 +607,77 @@ private fun BatchExportedPartsResultList(
                             )
                         }
 
-                        if (part.savedToGallery) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = "Saved to Gallery",
-                                    tint = EmeraldSuccessDark,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Saved",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldSuccessDark,
-                                )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (onPreviewPart != null) {
+                                OutlinedButton(
+                                    onClick = { onPreviewPart(part) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("batch_part_play_btn_${part.partNumber}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Preview Part ${part.partNumber}",
+                                        tint = Gold400,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "Play",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Gold300,
+                                    )
+                                }
                             }
-                        } else if (onSaveSinglePart != null) {
-                            OutlinedButton(
-                                onClick = { onSaveSinglePart(part.partNumber) },
-                                enabled = !isSavingAll,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.7f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("batch_part_save_btn_${part.partNumber}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = "Save Part ${part.partNumber} to Gallery",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Gallery",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PureWhite,
-                                )
+
+                            if (part.savedToGallery) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Saved to Gallery",
+                                        tint = EmeraldSuccessDark,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Saved",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldSuccessDark,
+                                    )
+                                }
+                            } else if (onSaveSinglePart != null) {
+                                OutlinedButton(
+                                    onClick = { onSaveSinglePart(part.partNumber) },
+                                    enabled = !isSavingAll,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.7f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("batch_part_save_btn_${part.partNumber}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = "Save Part ${part.partNumber} to Gallery",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Gallery",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PureWhite,
+                                    )
+                                }
                             }
                         }
                     }

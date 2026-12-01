@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -388,6 +389,46 @@ fun ResultSection(
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
             } else {
+                if (result.isTruncatedAtMaxLimit) {
+                    Surface(
+                        color = GoldTintDark,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("result_15min_limit_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = result.limitNoticeMessage
+                                        ?: stringResource(R.string.msg_recap_15min_limit_warning),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                                Text(
+                                    text = "${SrtFormatter.formatDurationReadable(result.sourceOriginalDurationMs)} -> ${SrtFormatter.formatDurationReadable(result.durationMs)} Recap",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate200,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Notice when Firebase AI Logic is not yet connected
                 if (result.isDemoOutput) {
                     Surface(

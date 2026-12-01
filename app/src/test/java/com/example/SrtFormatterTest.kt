@@ -3,7 +3,9 @@ package com.example
 import com.example.data.LongFormRecapEngine
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.SrtFormatter
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.MAX_VIDEO_DURATION_MS
+import com.example.model.RECAP_15_MIN_LIMIT_WARNING_MM
 import com.example.model.RecapRequest
 import com.example.model.RecapTargetLanguage
 import kotlinx.coroutines.test.runTest
@@ -78,21 +80,34 @@ class SrtFormatterTest {
     }
 
     @Test
-    fun `1-hour long form planner splits 60 minute timeline and aligns srt cues cleanly`() = runTest {
+    fun `15-minute recap limit caps 1-hour media and aligns srt cues cleanly`() = runTest {
         assertEquals(10_800_000L, MAX_VIDEO_DURATION_MS)
+        assertEquals(900_000L, MAX_RECAP_DURATION_MS)
+
+        // Default buildTimeWindows enforces 15-minute cap (900_000 ms)
         val windows10m = LongFormRecapEngine.buildTimeWindows(3_600_000L, windowMinutes = 10)
-        assertEquals(6, windows10m.size)
+        assertEquals(2, windows10m.size)
         assertEquals(0L, windows10m.first().startMs)
-        assertEquals(3_600_000L, windows10m.last().endMs)
+        assertEquals(600_000L, windows10m.first().endMs)
+        assertEquals(900_000L, windows10m.last().endMs)
 
         val windows5m = LongFormRecapEngine.buildTimeWindows(3_600_000L, windowMinutes = 5)
-        assertEquals(12, windows5m.size)
+        assertEquals(3, windows5m.size)
 
-        val perWindowParagraphs = windows10m.map { w ->
+        val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+            originalDurationMs = 3_600_000L,
+            windowMinutes = 5,
+        )
+        assertTrue(cappedPlan.wasTruncatedTo15Min)
+        assertEquals(3_600_000L, cappedPlan.originalDurationMs)
+        assertEquals(900_000L, cappedPlan.effectiveDurationMs)
+        assertEquals(3, cappedPlan.windows.size)
+
+        val perWindowParagraphs = windows5m.map { w ->
             listOf("Opening paragraph for ${w.label}.", "Closing paragraph for ${w.label}.")
         }
-        val alignedCues = LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, windows10m)
-        assertEquals(12, alignedCues.size)
+        val alignedCues = LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, windows5m)
+        assertEquals(6, alignedCues.size)
         for (i in alignedCues.indices) {
             assertEquals(i + 1, alignedCues[i].index)
             assertTrue(alignedCues[i].endMs > alignedCues[i].startMs)
@@ -100,13 +115,13 @@ class SrtFormatterTest {
                 assertTrue(alignedCues[i].startMs >= alignedCues[i - 1].startMs)
             }
         }
-        assertTrue(alignedCues.last().endMs >= 3_500_000L)
+        assertTrue(alignedCues.last().endMs <= 900_000L)
 
-        // Long .srt / script duration estimation up to 1 hour
+        // Long .srt timestamp parsing still recognizes full video duration up to MAX_VIDEO_DURATION_MS
         val srtOneHour = "999\n00:59:10,000 --> 00:59:55,000\nClosing line near one hour."
         assertEquals(3_595_000L, LongFormRecapEngine.estimateTextDurationMs(srtOneHour))
 
-        // Long text chunking + Placeholder multi-chunk translation recap
+        // Long text chunking + Placeholder multi-chunk translation recap capped strictly at 15 min
         val longText = (1..20).joinToString("\n\n") { idx ->
             "Chapter $idx source monologue explaining major turning points and character motivations in detail across scene $idx. ".repeat(4)
         }
@@ -118,14 +133,19 @@ class SrtFormatterTest {
             request = RecapRequest.TextInput(
                 text = "$srtOneHour\n\n$longText",
                 targetLanguage = RecapTargetLanguage.MYANMAR,
-                chunkWindowMinutes = 10,
+                chunkWindowMinutes = 5,
             ),
             onProgressDetail = { _, _, _ -> },
         )
         assertEquals(RecapTargetLanguage.MYANMAR, longResult.targetLanguage)
-        assertTrue(longResult.processedChunkCount >= 5)
-        assertTrue(longResult.paragraphs.size >= 10)
+        assertTrue(longResult.isTruncatedAtMaxLimit)
+        assertEquals(900_000L, longResult.durationMs)
+        assertEquals(3_595_000L, longResult.sourceOriginalDurationMs)
+        assertEquals(RECAP_15_MIN_LIMIT_WARNING_MM, longResult.limitNoticeMessage)
+        assertEquals(3, longResult.processedChunkCount)
+        assertTrue(longResult.paragraphs.size >= 6)
         assertEquals(longResult.paragraphs.size, longResult.srtCues.size)
+        assertTrue(longResult.srtCues.last().endMs <= 900_000L)
     }
 
     @Test

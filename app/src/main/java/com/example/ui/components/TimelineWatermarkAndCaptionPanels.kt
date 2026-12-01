@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -66,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
@@ -82,8 +84,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,6 +136,13 @@ fun LiveAnimatedCaptionPreview(
     val activeStyle = style.captionAnimation
     val borderColor = Color(style.borderColorArgb)
     val density = LocalDensity.current
+    val baseShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.88f),
+            offset = Offset(0f, 2f),
+            blurRadius = 4f,
+        )
+    }
     val dragOutline = if (isDragHighlighted) {
         BorderStroke(1.2.dp, Gold400.copy(alpha = 0.85f))
     } else {
@@ -140,7 +151,9 @@ fun LiveAnimatedCaptionPreview(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier
+            .fillMaxWidth(AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION)
+            .padding(vertical = 2.dp),
     ) {
         if (isDragHighlighted) {
             Surface(
@@ -172,178 +185,310 @@ fun LiveAnimatedCaptionPreview(
             color = Color(style.backgroundColorArgb),
             shape = RoundedCornerShape(style.backgroundCornerRadiusDp.dp),
             border = dragOutline,
-            modifier = Modifier.testTag("timeline_subtitle_preview"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("timeline_subtitle_preview"),
         ) {
-            if (activeStyle == CaptionAnimationStyle.STATIC) {
-                val staticText = remember(cue?.text, fallbackText, style.emphasizeUppercaseEnglish) {
-                    AnimatedCaptionEngine.formatWordForDisplay(
-                        word = cue?.text ?: fallbackText,
-                        emphasizeUppercaseEnglish = style.emphasizeUppercaseEnglish,
-                    )
-                }
-                OutlinedCaptionText(
-                    text = staticText,
-                    fontFamily = fontFamily,
-                    fontSize = style.fontSizeSp.sp,
-                    lineHeight = (style.fontSizeSp * 1.38f).sp,
-                    fillColor = Color(style.textColorArgb),
-                    borderColor = borderColor,
-                    borderSizePx = style.borderSizePx,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                )
-            } else {
-                val previewCue = cue ?: SrtCue(
-                    index = 0,
-                    startMs = 0L,
-                    endMs = 4_000L,
-                    text = fallbackText,
-                )
-                val safePlayhead = if (cue != null) playheadMs else (playheadMs % 4_000L)
-                val frame = remember(
-                    previewCue,
-                    safePlayhead,
-                    activeStyle,
-                    style.phraseGrouping,
-                    style.highlightScaleMultiplier,
-                ) {
-                    AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, style)
-                }
-                val rawWords = if (activeStyle == CaptionAnimationStyle.WORD_REVEAL) {
-                    val revealLimit = (frame.visibleActiveWordIndex + 1).coerceIn(1, frame.visibleWords.size.coerceAtLeast(1))
-                    frame.visibleWords.take(revealLimit)
-                } else {
-                    frame.visibleWords
-                }
-                val displayWords = remember(rawWords, style.emphasizeUppercaseEnglish) {
-                    rawWords.map { word ->
-                        AnimatedCaptionEngine.formatWordForDisplay(word, style.emphasizeUppercaseEnglish)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val maxTextWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(32f)
+                val strokePadPx = with(density) { (style.borderSizePx.coerceIn(0f, 8f) * 1.9f).dp.toPx() }
+
+                if (activeStyle == CaptionAnimationStyle.STATIC) {
+                    val staticText = remember(cue?.text, fallbackText, style.emphasizeUppercaseEnglish) {
+                        val singleLine = AnimatedCaptionEngine.normalizeSingleLineText(cue?.text ?: fallbackText)
+                        AnimatedCaptionEngine.formatWordForDisplay(
+                            word = singleLine,
+                            emphasizeUppercaseEnglish = style.emphasizeUppercaseEnglish,
+                        )
                     }
-                }
-                val highlightColor = Color(style.highlightColorArgb)
-                val baseColor = Color(style.textColorArgb)
-                val wordBoxTextColor = Color(
-                    AnimatedCaptionEngine.contrastInkOnColor(style.highlightColorArgb)
-                )
+                    val fittedFontSizeSp = rememberAutoFitSingleLineFontSizeSp(
+                        textForMeasure = staticText,
+                        fontFamily = fontFamily,
+                        desiredFontSizeSp = style.fontSizeSp,
+                        minFontSizeSp = 7.5f,
+                        fontWeight = FontWeight.Bold,
+                        availableWidthPx = maxTextWidthPx,
+                        extraReservedPx = strokePadPx + 4f,
+                    )
+                    OutlinedCaptionText(
+                        text = staticText,
+                        fontFamily = fontFamily,
+                        fontSize = fittedFontSizeSp.sp,
+                        lineHeight = (fittedFontSizeSp * 1.28f).sp,
+                        fillColor = Color(style.textColorArgb),
+                        borderColor = borderColor,
+                        borderSizePx = style.borderSizePx,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        shadow = baseShadow,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    val previewCue = cue ?: SrtCue(
+                        index = 0,
+                        startMs = 0L,
+                        endMs = 4_000L,
+                        text = fallbackText,
+                    )
+                    val safePlayhead = if (cue != null) playheadMs else (playheadMs % 4_000L)
+                    val frame = remember(
+                        previewCue,
+                        safePlayhead,
+                        activeStyle,
+                        style.phraseGrouping,
+                        style.highlightScaleMultiplier,
+                    ) {
+                        AnimatedCaptionEngine.computeCueFrame(previewCue, safePlayhead, style)
+                    }
+                    val rawWords = if (activeStyle == CaptionAnimationStyle.WORD_REVEAL) {
+                        val revealLimit = (frame.visibleActiveWordIndex + 1).coerceIn(1, frame.visibleWords.size.coerceAtLeast(1))
+                        frame.visibleWords.take(revealLimit)
+                    } else {
+                        frame.visibleWords
+                    }
+                    val displayWords = remember(rawWords, style.emphasizeUppercaseEnglish) {
+                        rawWords.map { word ->
+                            AnimatedCaptionEngine.formatWordForDisplay(word, style.emphasizeUppercaseEnglish)
+                        }
+                    }
+                    val joinedForMeasure = remember(displayWords) {
+                        displayWords.joinToString(separator = " ")
+                    }
+                    val tokenSpacingDp = 4.dp
+                    val tokenSpacingPx = with(density) { tokenSpacingDp.toPx() }
+                    val wordBoxExtraPx = if (activeStyle == CaptionAnimationStyle.WORD_BOX) {
+                        with(density) { 14.dp.toPx() }
+                    } else {
+                        0f
+                    }
+                    val bounceExtraPx = if (
+                        activeStyle == CaptionAnimationStyle.POP_BOUNCE ||
+                        activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH
+                    ) {
+                        maxTextWidthPx * 0.08f
+                    } else {
+                        0f
+                    }
+                    val reservedPx = strokePadPx +
+                        (displayWords.size - 1).coerceAtLeast(0) * tokenSpacingPx +
+                        wordBoxExtraPx +
+                        bounceExtraPx +
+                        6f
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    displayWords.forEachIndexed { idx, word ->
-                        val isActive = idx == frame.visibleActiveWordIndex
-                        val isSpoken = idx < frame.visibleActiveWordIndex
+                    val fittedFontSizeSp = rememberAutoFitSingleLineFontSizeSp(
+                        textForMeasure = joinedForMeasure,
+                        fontFamily = fontFamily,
+                        desiredFontSizeSp = style.fontSizeSp,
+                        minFontSizeSp = 7.5f,
+                        fontWeight = FontWeight.ExtraBold,
+                        availableWidthPx = maxTextWidthPx,
+                        extraReservedPx = reservedPx,
+                    )
+                    val highlightColor = Color(style.highlightColorArgb)
+                    val baseColor = Color(style.textColorArgb)
+                    val wordBoxTextColor = Color(
+                        AnimatedCaptionEngine.contrastInkOnColor(style.highlightColorArgb)
+                    )
 
-                        when (activeStyle) {
-                            CaptionAnimationStyle.WORD_BOX -> {
-                                Surface(
-                                    color = if (isActive) highlightColor else Color.Transparent,
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(tokenSpacingDp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        displayWords.forEachIndexed { idx, word ->
+                            val isActive = idx == frame.visibleActiveWordIndex
+                            val isSpoken = idx < frame.visibleActiveWordIndex
+
+                            when (activeStyle) {
+                                CaptionAnimationStyle.WORD_BOX -> {
+                                    Surface(
+                                        color = if (isActive) highlightColor else Color.Transparent,
+                                        shape = RoundedCornerShape(6.dp),
+                                    ) {
+                                        OutlinedCaptionText(
+                                            text = word,
+                                            fontFamily = fontFamily,
+                                            fontSize = fittedFontSizeSp.sp,
+                                            lineHeight = (fittedFontSizeSp * 1.25f).sp,
+                                            fillColor = if (isActive) wordBoxTextColor else baseColor,
+                                            borderColor = borderColor,
+                                            borderSizePx = if (isActive) 0f else style.borderSizePx,
+                                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip,
+                                            shadow = if (isActive) null else baseShadow,
+                                            modifier = Modifier.padding(
+                                                horizontal = if (isActive) 6.dp else 1.dp,
+                                                vertical = 1.dp,
+                                            ),
+                                        )
+                                    }
+                                }
+
+                                CaptionAnimationStyle.KARAOKE_GLOW -> {
                                     OutlinedCaptionText(
                                         text = word,
                                         fontFamily = fontFamily,
-                                        fontSize = style.fontSizeSp.sp,
-                                        lineHeight = (style.fontSizeSp * 1.3f).sp,
-                                        fillColor = if (isActive) wordBoxTextColor else baseColor,
+                                        fontSize = fittedFontSizeSp.sp,
+                                        lineHeight = (fittedFontSizeSp * 1.25f).sp,
+                                        fillColor = when {
+                                            isActive -> highlightColor
+                                            isSpoken -> highlightColor.copy(alpha = 0.88f)
+                                            else -> baseColor.copy(alpha = 0.78f)
+                                        },
                                         borderColor = borderColor,
-                                        borderSizePx = if (isActive) 0f else style.borderSizePx,
-                                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        modifier = Modifier.padding(
-                                            horizontal = if (isActive) 6.dp else 1.dp,
-                                            vertical = 1.dp,
-                                        ),
+                                        borderSizePx = style.borderSizePx,
+                                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        shadow = if (isActive) {
+                                            Shadow(color = highlightColor, blurRadius = 14f)
+                                        } else {
+                                            baseShadow
+                                        },
                                     )
                                 }
-                            }
 
-                            CaptionAnimationStyle.KARAOKE_GLOW -> {
-                                OutlinedCaptionText(
-                                    text = word,
-                                    fontFamily = fontFamily,
-                                    fontSize = style.fontSizeSp.sp,
-                                    lineHeight = (style.fontSizeSp * 1.35f).sp,
-                                    fillColor = when {
+                                CaptionAnimationStyle.POP_BOUNCE -> {
+                                    val tokenScale = if (isActive) frame.bounceScale else 1.0f
+                                    OutlinedCaptionText(
+                                        text = word,
+                                        fontFamily = fontFamily,
+                                        fontSize = fittedFontSizeSp.sp,
+                                        lineHeight = (fittedFontSizeSp * 1.25f).sp,
+                                        fillColor = if (isActive) highlightColor else baseColor,
+                                        borderColor = borderColor,
+                                        borderSizePx = style.borderSizePx,
+                                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        shadow = baseShadow,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = tokenScale
+                                            scaleY = tokenScale
+                                        },
+                                    )
+                                }
+
+                                CaptionAnimationStyle.HORMOZI_PUNCH,
+                                CaptionAnimationStyle.WORD_REVEAL -> {
+                                    val tokenScale = if (isActive) frame.bounceScale else 1.0f
+                                    val slidePx = if (isActive) {
+                                        with(density) { (frame.slideOffsetFraction * 7f).dp.toPx() }
+                                    } else {
+                                        0f
+                                    }
+                                    val fillColor = when {
                                         isActive -> highlightColor
-                                        isSpoken -> highlightColor.copy(alpha = 0.88f)
-                                        else -> baseColor.copy(alpha = 0.72f)
-                                    },
-                                    borderColor = borderColor,
-                                    borderSizePx = style.borderSizePx,
-                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    shadow = if (isActive) {
-                                        Shadow(color = highlightColor, blurRadius = 14f)
+                                        isSpoken || activeStyle == CaptionAnimationStyle.WORD_REVEAL -> baseColor
+                                        else -> baseColor.copy(alpha = 0.78f)
+                                    }
+                                    val weight = if (isActive || activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH) {
+                                        FontWeight.ExtraBold
                                     } else {
-                                        null
-                                    },
-                                )
-                            }
-
-                            CaptionAnimationStyle.POP_BOUNCE -> {
-                                val tokenScale = if (isActive) frame.bounceScale else 1.0f
-                                OutlinedCaptionText(
-                                    text = word,
-                                    fontFamily = fontFamily,
-                                    fontSize = style.fontSizeSp.sp,
-                                    lineHeight = (style.fontSizeSp * 1.35f).sp,
-                                    fillColor = if (isActive) highlightColor else baseColor,
-                                    borderColor = borderColor,
-                                    borderSizePx = style.borderSizePx,
-                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = tokenScale
-                                        scaleY = tokenScale
-                                    },
-                                )
-                            }
-
-                            CaptionAnimationStyle.HORMOZI_PUNCH,
-                            CaptionAnimationStyle.WORD_REVEAL -> {
-                                val tokenScale = if (isActive) frame.bounceScale else 1.0f
-                                val slidePx = if (isActive) {
-                                    with(density) { (frame.slideOffsetFraction * 7f).dp.toPx() }
-                                } else {
-                                    0f
+                                        FontWeight.Bold
+                                    }
+                                    OutlinedCaptionText(
+                                        text = word,
+                                        fontFamily = fontFamily,
+                                        fontSize = fittedFontSizeSp.sp,
+                                        lineHeight = (fittedFontSizeSp * 1.25f).sp,
+                                        fillColor = fillColor,
+                                        borderColor = borderColor,
+                                        borderSizePx = style.borderSizePx,
+                                        fontWeight = weight,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
+                                        shadow = baseShadow,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = tokenScale
+                                            scaleY = tokenScale
+                                            translationY = slidePx
+                                        },
+                                    )
                                 }
-                                val fillColor = when {
-                                    isActive -> highlightColor
-                                    isSpoken || activeStyle == CaptionAnimationStyle.WORD_REVEAL -> baseColor
-                                    else -> baseColor.copy(alpha = 0.72f)
-                                }
-                                val weight = if (isActive || activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH) {
-                                    FontWeight.ExtraBold
-                                } else {
-                                    FontWeight.SemiBold
-                                }
-                                OutlinedCaptionText(
-                                    text = word,
-                                    fontFamily = fontFamily,
-                                    fontSize = style.fontSizeSp.sp,
-                                    lineHeight = (style.fontSizeSp * 1.32f).sp,
-                                    fillColor = fillColor,
-                                    borderColor = borderColor,
-                                    borderSizePx = style.borderSizePx,
-                                    fontWeight = weight,
-                                    shadow = if (isActive) {
-                                        Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 10f)
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = tokenScale
-                                        scaleY = tokenScale
-                                        translationY = slidePx
-                                    },
-                                )
-                            }
 
-                            CaptionAnimationStyle.STATIC -> Unit
+                                CaptionAnimationStyle.STATIC -> Unit
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberAutoFitSingleLineFontSizeSp(
+    textForMeasure: String,
+    fontFamily: FontFamily,
+    desiredFontSizeSp: Float,
+    minFontSizeSp: Float,
+    fontWeight: FontWeight,
+    availableWidthPx: Float,
+    extraReservedPx: Float = 0f,
+): Float {
+    val textMeasurer = rememberTextMeasurer()
+    val targetWidthPx = (availableWidthPx - extraReservedPx).coerceAtLeast(24f)
+    return remember(
+        textForMeasure,
+        fontFamily,
+        desiredFontSizeSp,
+        minFontSizeSp,
+        fontWeight,
+        targetWidthPx,
+    ) {
+        if (textForMeasure.isBlank()) {
+            desiredFontSizeSp
+        } else {
+            fun measureWidth(sp: Float): Float {
+                val res = textMeasurer.measure(
+                    text = textForMeasure,
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontSize = sp.sp,
+                        fontWeight = fontWeight,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    constraints = Constraints(maxWidth = Int.MAX_VALUE),
+                )
+                return res.size.width.toFloat()
+            }
+
+            val desiredWidth = measureWidth(desiredFontSizeSp)
+            if (desiredWidth <= targetWidthPx) {
+                desiredFontSizeSp
+            } else {
+                var low = minFontSizeSp.coerceAtMost(desiredFontSizeSp)
+                var high = desiredFontSizeSp
+                var best = AnimatedCaptionEngine.computeAutoFitTextSize(
+                    desiredSize = desiredFontSizeSp,
+                    minSize = minFontSizeSp,
+                    availableWidth = targetWidthPx,
+                    measuredWidthAtDesired = desiredWidth,
+                )
+                repeat(6) {
+                    if (measureWidth(best) <= targetWidthPx) {
+                        low = best
+                    } else {
+                        high = best
+                    }
+                    best = (low + high) / 2f
+                }
+                if (measureWidth(best) <= targetWidthPx) best else low
             }
         }
     }
@@ -358,9 +503,11 @@ private fun OutlinedCaptionText(
     fillColor: Color,
     borderColor: Color,
     borderSizePx: Float,
-    fontWeight: FontWeight = FontWeight.SemiBold,
+    fontWeight: FontWeight = FontWeight.Bold,
     textAlign: TextAlign = TextAlign.Start,
-    maxLines: Int = Int.MAX_VALUE,
+    maxLines: Int = 1,
+    softWrap: Boolean = false,
+    overflow: TextOverflow = TextOverflow.Clip,
     shadow: Shadow? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -390,7 +537,8 @@ private fun OutlinedCaptionText(
                     ),
                 ),
                 maxLines = maxLines,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = softWrap,
+                overflow = overflow,
             )
         }
         Text(
@@ -400,7 +548,8 @@ private fun OutlinedCaptionText(
                 shadow = shadow,
             ),
             maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = softWrap,
+            overflow = overflow,
         )
     }
 }

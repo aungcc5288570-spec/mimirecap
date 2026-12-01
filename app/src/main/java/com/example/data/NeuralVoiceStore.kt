@@ -104,62 +104,50 @@ class SharedPreferencesNeuralVoiceStore(
         var changed = false
         val targetFemale = (profile == BurmeseVoiceProfile.NILA)
 
-        fun isVoiceFemale(engine: com.example.model.NeuralVoiceEngineType, voiceId: String): Boolean? {
-            val preset = com.example.model.NeuralVoicePresets.presetsFor(engine)
-                .firstOrNull { it.voiceIdOrName.equals(voiceId, ignoreCase = true) }
-            if (preset != null) return preset.isFemale
-            if (voiceId.isBlank()) return null
-            return EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceId)
+        fun isVoiceFemale(engine: NeuralVoiceEngineType, voiceId: String): Boolean {
+            return com.example.model.NeuralVoicePresets.isFemaleVoice(engine, voiceId, fallbackIsFemale = targetFemale)
         }
 
         val currentEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
         if (currentEdge.isBlank() || isVoiceFemale(NeuralVoiceEngineType.EDGE_TTS, currentEdge) != targetFemale) {
-            val mappedEdge = if (targetFemale) {
-                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
-            } else {
-                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
-            }
+            val mappedEdge = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.EDGE_TTS, profile)
             editor.putString(KEY_EDGE_VOICE, mappedEdge)
             changed = true
         }
 
         val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
         if (currentAzure.isBlank() || isVoiceFemale(NeuralVoiceEngineType.AZURE_NEURAL_MM, currentAzure) != targetFemale) {
-            val mapped = if (targetFemale) {
-                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_FEMALE
-            } else {
-                NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
-            }
-            editor.putString(KEY_AZURE_VOICE, mapped)
+            val mappedAzure = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.AZURE_NEURAL_MM, profile)
+            editor.putString(KEY_AZURE_VOICE, mappedAzure)
             changed = true
         }
 
         val currentGemini = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE).orEmpty()
         if (currentGemini.isBlank() || isVoiceFemale(NeuralVoiceEngineType.GEMINI_TTS, currentGemini) != targetFemale) {
-            val mappedGemini = if (targetFemale) {
-                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE_FEMALE
-            } else {
-                NeuralVoiceConfig.DEFAULT_GEMINI_VOICE
-            }
+            val mappedGemini = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.GEMINI_TTS, profile)
             editor.putString(KEY_GEMINI_VOICE, mappedGemini)
             changed = true
         }
 
         val currentEleven = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID).orEmpty()
-        val elevenPreset = com.example.model.NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.ELEVENLABS)
-            .firstOrNull { it.voiceIdOrName == currentEleven }
+        val elevenPreset = com.example.model.NeuralVoicePresets.findPreset(NeuralVoiceEngineType.ELEVENLABS, currentEleven)
         if (elevenPreset != null && elevenPreset.isFemale != targetFemale) {
-            val mappedEleven = com.example.model.NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.ELEVENLABS)
-                .firstOrNull { it.isFemale == targetFemale }?.voiceIdOrName
-            if (mappedEleven != null) {
-                editor.putString(KEY_ELEVENLABS_VOICE, mappedEleven)
-                changed = true
-            }
+            val mappedEleven = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.ELEVENLABS, profile)
+            editor.putString(KEY_ELEVENLABS_VOICE, mappedEleven)
+            changed = true
+        }
+
+        val currentFish = prefs.getString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID).orEmpty()
+        val fishPreset = com.example.model.NeuralVoicePresets.findPreset(NeuralVoiceEngineType.FISH_AUDIO, currentFish)
+        if (fishPreset != null && fishPreset.isFemale != targetFemale) {
+            val mappedFish = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.FISH_AUDIO, profile)
+            editor.putString(KEY_FISH_REF_ID, mappedFish)
+            changed = true
         }
 
         val currentOpenAi = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE).orEmpty()
         if (currentOpenAi.isBlank() || isVoiceFemale(NeuralVoiceEngineType.OPENAI_TTS, currentOpenAi) != targetFemale) {
-            val mappedOpenAi = if (targetFemale) "nova" else NeuralVoiceConfig.DEFAULT_OPENAI_VOICE
+            val mappedOpenAi = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.OPENAI_TTS, profile)
             editor.putString(KEY_OPENAI_VOICE, mappedOpenAi)
             changed = true
         }

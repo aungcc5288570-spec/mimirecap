@@ -3,6 +3,7 @@ package com.example
 import com.example.data.LongFormRecapEngine
 import com.example.data.ParsedCaptionTrackCandidate
 import com.example.data.UrlMetadataAndCaptionExtractor
+import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.SrtCue
 import com.example.model.UrlSourceKind
 import org.junit.Assert.assertEquals
@@ -120,7 +121,11 @@ class UrlMetadataAndCaptionExtractorTest {
 
     @Test
     fun `partitionCuesIntoWindows aligns long captions chronologically per window`() {
-        val windows = LongFormRecapEngine.buildTimeWindows(totalDurationMs = 1_200_000L, windowMinutes = 10)
+        val windows = LongFormRecapEngine.buildTimeWindows(
+            totalDurationMs = 1_200_000L,
+            windowMinutes = 10,
+            maxDurationMs = MAX_VIDEO_DURATION_MS,
+        )
         assertEquals(2, windows.size)
 
         val cues = listOf(

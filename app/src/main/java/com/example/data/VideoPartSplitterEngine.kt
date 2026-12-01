@@ -22,18 +22,45 @@ import kotlin.math.min
  */
 object VideoPartSplitterEngine {
 
-    val PRESET_CHUNK_MINUTES: List<Int> = listOf(4, 5, 7, 8, 10, 15)
+    val PRESET_CHUNK_MINUTES: List<Int> = listOf(3, 5, 7, 10, 15)
     val PRESET_SHORT_SECONDS: List<Int> = listOf(60, 90, 180)
+    val PRESET_PART_COUNTS: List<Int> = listOf(10, 20, 30, 50, 60)
 
     fun buildParts(
         totalDurationMs: Long,
-        chunkMinutes: Int = 5,
+        chunkMinutes: Int = 3,
     ): List<VideoSplitPart> {
         val safeMinutes = chunkMinutes.coerceIn(1, 30)
         return buildPartsByDurationMs(
             totalDurationMs = totalDurationMs,
             partDurationMs = safeMinutes * 60_000L,
         )
+    }
+
+    fun buildPartsByCount(
+        totalDurationMs: Long,
+        targetPartCount: Int,
+    ): List<VideoSplitPart> {
+        val clampedDuration = totalDurationMs.coerceIn(1_000L, MAX_VIDEO_DURATION_MS)
+        val requestedCount = targetPartCount.coerceIn(1, 120)
+        val maxWholeSecondParts = (clampedDuration / 1_000L).toInt().coerceAtLeast(1)
+        val effectiveCount = min(requestedCount, maxWholeSecondParts).coerceAtLeast(1)
+
+        return (0 until effectiveCount).map { idx ->
+            val start = (clampedDuration * idx) / effectiveCount
+            val end = if (idx == effectiveCount - 1) {
+                clampedDuration
+            } else {
+                min(clampedDuration, (clampedDuration * (idx + 1)) / effectiveCount)
+            }
+            val safeEnd = max(start + 1_000L, end)
+            VideoSplitPart(
+                partNumber = idx + 1,
+                startMs = start,
+                endMs = safeEnd,
+                label = "${SrtFormatter.formatDurationReadable(start)} – ${SrtFormatter.formatDurationReadable(safeEnd)}",
+            )
+        }
     }
 
     fun buildPartsByDurationMs(

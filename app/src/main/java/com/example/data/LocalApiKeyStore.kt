@@ -55,7 +55,7 @@ data class AssemblyKeySlot(
 object GeminiApiKeyValidator {
     fun isValid(rawKey: String): Boolean {
         val cleaned = rawKey.trim()
-        return cleaned.startsWith("AIza") && cleaned.length >= 12
+        return (cleaned.startsWith("AIza") || cleaned.startsWith("AQ.")) && cleaned.length >= 12
     }
 }
 

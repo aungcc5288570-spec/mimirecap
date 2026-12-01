@@ -188,9 +188,100 @@ class NeuralVoiceEngineTest {
         assertEquals("gemini-2.5-flash-preview-tts", NeuralVoiceEngine.resolveActiveModelId(readyConfig))
 
         val geminiPresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.GEMINI_TTS)
-        assertEquals(18, geminiPresets.size)
-        assertEquals(18, geminiPresets.map { it.voiceIdOrName }.distinct().size)
+        assertEquals(28, geminiPresets.size)
+        assertEquals(28, geminiPresets.map { it.voiceIdOrName }.distinct().size)
         assertTrue(geminiPresets.any { it.voiceIdOrName == "Algenib" })
+        assertTrue(geminiPresets.any { it.voiceIdOrName == "Iapetus" })
+        assertTrue(geminiPresets.any { it.voiceIdOrName == "Achernar" })
         assertTrue(geminiPresets.any { it.voiceIdOrName == "Leda" })
+    }
+
+    @Test
+    fun strictGenderLock_preventsCrossGenderVoiceAcrossAllEngines() {
+        // Male profile selected while female voices exist in config -> MUST lock to Male voice
+        val femalePollutedConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            edgeVoiceName = "my-MM-NilarNeural#maythu",
+            geminiVoiceName = "Kore",
+            azureVoiceName = "my-MM-NilarNeural",
+            elevenLabsVoiceId = "21m00Tcm4TlvDq8ikWAM", // Rachel (Female)
+            fishReferenceId = "54e3a85ac9594ffa83264bc8a42f0651", // Female Fish narrator
+            openAiVoice = "nova",
+        )
+
+        assertEquals("my-MM-ThihaNeural", femalePollutedConfig.effectiveVoiceId(BurmeseVoiceProfile.THIHA))
+        assertEquals(
+            "Charon",
+            femalePollutedConfig.copy(engine = NeuralVoiceEngineType.GEMINI_TTS).effectiveVoiceId(BurmeseVoiceProfile.THIHA),
+        )
+        assertEquals(
+            "my-MM-ThihaNeural",
+            femalePollutedConfig.copy(engine = NeuralVoiceEngineType.AZURE_NEURAL_MM).effectiveVoiceId(BurmeseVoiceProfile.THIHA),
+        )
+        assertEquals(
+            "pNInz6obpgDQGcFmaJgB", // Adam (Male)
+            femalePollutedConfig.copy(engine = NeuralVoiceEngineType.ELEVENLABS).effectiveVoiceId(BurmeseVoiceProfile.THIHA),
+        )
+        assertEquals(
+            "onyx",
+            femalePollutedConfig.copy(engine = NeuralVoiceEngineType.OPENAI_TTS).effectiveVoiceId(BurmeseVoiceProfile.THIHA),
+        )
+
+        // Female profile selected while male voices exist in config -> MUST lock to Female voice
+        val malePollutedConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            edgeVoiceName = "my-MM-ThihaNeural#minkhant",
+            geminiVoiceName = "Iapetus",
+            azureVoiceName = "my-MM-ThihaNeural#kyawzin",
+            elevenLabsVoiceId = "pNInz6obpgDQGcFmaJgB", // Adam (Male)
+            openAiVoice = "onyx",
+        )
+
+        assertEquals("my-MM-NilarNeural", malePollutedConfig.effectiveVoiceId(BurmeseVoiceProfile.NILA))
+        assertEquals(
+            "Kore",
+            malePollutedConfig.copy(engine = NeuralVoiceEngineType.GEMINI_TTS).effectiveVoiceId(BurmeseVoiceProfile.NILA),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            malePollutedConfig.copy(engine = NeuralVoiceEngineType.AZURE_NEURAL_MM).effectiveVoiceId(BurmeseVoiceProfile.NILA),
+        )
+        assertEquals(
+            "nova",
+            malePollutedConfig.copy(engine = NeuralVoiceEngineType.OPENAI_TTS).effectiveVoiceId(BurmeseVoiceProfile.NILA),
+        )
+    }
+
+    @Test
+    fun geminiTtsPayload_injectsStrictGenderDirectiveAndTimbreEqPreservesLength() {
+        val malePayload = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
+            text = "မင်္ဂလာပါ",
+            voiceName = "Iapetus",
+            actingStyle = "Natural narrator",
+            isFemale = false,
+        )
+        assertTrue(malePayload.contains("authentic adult male Burmese voice"))
+
+        val femalePayload = NeuralVoiceEngine.buildGeminiTtsJsonPayload(
+            text = "မင်္ဂလာပါ",
+            voiceName = "Achernar",
+            actingStyle = "Warm narrator",
+            isFemale = true,
+        )
+        assertTrue(femalePayload.contains("authentic adult female Burmese voice"))
+
+        val sampleRate = 24_000
+        val wave = ShortArray(2400) { idx ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * idx / sampleRate) * 14_000.0).toInt().toShort()
+        }
+        val shapedMale = PcmWavUtils.shapeVoiceTimbreMono(
+            samples = wave,
+            sampleRate = sampleRate,
+            warmthDb = 4.5f,
+            clarityDb = 2.0f,
+            isMaleTarget = true,
+        )
+        assertEquals(wave.size, shapedMale.size)
+        assertTrue(shapedMale.any { it.toInt() != 0 })
     }
 }

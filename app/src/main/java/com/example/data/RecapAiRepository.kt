@@ -3,8 +3,10 @@ package com.example.data
 import android.net.Uri
 import com.example.model.DashboardTool
 import com.example.model.LONG_FORM_THRESHOLD_MS
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.ProcessingStage
+import com.example.model.RECAP_15_MIN_LIMIT_WARNING_MM
 import com.example.model.RecapRequest
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
@@ -84,38 +86,42 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
             is RecapRequest.VideoUrl -> request.selectedWindows
             is RecapRequest.TextInput -> request.selectedWindows
         }
-        val windows = if (customWindows.isNotEmpty()) {
-            customWindows
-        } else {
-            LongFormRecapEngine.buildTimeWindows(durationMs, windowMinutes)
-        }
-        val effectiveResultDurationMs = if (customWindows.isNotEmpty()) {
-            customWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) }
-        } else {
-            durationMs
-        }
+        val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+            originalDurationMs = durationMs,
+            windowMinutes = windowMinutes,
+            selectedWindows = customWindows,
+            maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+        )
+        val windows = cappedPlan.windows
+        val effectiveResultDurationMs = cappedPlan.effectiveDurationMs
+        val wasTruncatedTo15Min = cappedPlan.wasTruncatedTo15Min
+        val limitNotice = if (wasTruncatedTo15Min) RECAP_15_MIN_LIMIT_WARNING_MM else null
 
         onProgressDetail(
             ProcessingStage.EXTRACTING_AUDIO,
             0.18f,
-            "Scanning ${SrtFormatter.formatDurationReadable(effectiveResultDurationMs)} (${windows.size} part(s))…",
+            if (wasTruncatedTo15Min) {
+                RECAP_15_MIN_LIMIT_WARNING_MM
+            } else {
+                "Scanning ${SrtFormatter.formatDurationReadable(effectiveResultDurationMs)} (${windows.size} part(s))…"
+            },
         )
         delay(300L)
 
         onProgressDetail(ProcessingStage.TRANSCRIBING, 0.44f, "${windows.size} window(s) • ${targetLang.label}")
         delay(350L)
 
-        if (customWindows.isEmpty() && windows.size <= 1 && durationMs <= LONG_FORM_THRESHOLD_MS) {
+        if (customWindows.isEmpty() && windows.size <= 1 && effectiveResultDurationMs <= LONG_FORM_THRESHOLD_MS) {
             onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.78f, null)
             delay(350L)
             val paragraphs = buildSampleParagraphs(sourceTitle, request, toolUsed, targetLang)
-            val cues = SrtFormatter.buildCues(paragraphs, durationMs)
+            val cues = SrtFormatter.buildCues(paragraphs, effectiveResultDurationMs)
             val srtContent = SrtFormatter.renderSrt(cues)
             onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, null)
 
             return RecapResult(
                 sourceTitle = sourceTitle,
-                durationMs = durationMs,
+                durationMs = effectiveResultDurationMs,
                 paragraphs = paragraphs,
                 srtCues = cues,
                 srtContent = srtContent,
@@ -123,6 +129,9 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
                 toolUsed = toolUsed,
                 targetLanguage = targetLang,
                 processedChunkCount = 1,
+                isTruncatedAtMaxLimit = wasTruncatedTo15Min,
+                sourceOriginalDurationMs = cappedPlan.originalDurationMs,
+                limitNoticeMessage = limitNotice,
             )
         }
 
@@ -157,6 +166,9 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
             toolUsed = toolUsed,
             targetLanguage = targetLang,
             processedChunkCount = windows.size,
+            isTruncatedAtMaxLimit = wasTruncatedTo15Min,
+            sourceOriginalDurationMs = cappedPlan.originalDurationMs,
+            limitNoticeMessage = limitNotice,
         )
     }
 

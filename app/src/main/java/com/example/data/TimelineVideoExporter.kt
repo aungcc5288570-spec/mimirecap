@@ -167,6 +167,11 @@ class TimelineVideoExporter(
             config = state.disclaimerConfig,
         )
 
+        val initialExportSize = CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = state.canvasRatio,
+            sourceWidth = state.sourceWidthPx,
+            sourceHeight = state.sourceHeightPx,
+        )
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         if (mask.enabled && (mask.mode == HardsubMaskMode.SOLID_BAR || mask.mode == HardsubMaskMode.FEATHERED_BAR)) {
             overlays.add(HardsubCoverBitmapOverlay(mask))
@@ -177,6 +182,8 @@ class TimelineVideoExporter(
                     context = context,
                     cues = effectiveCues,
                     subtitleStyle = state.subtitleStyle,
+                    initialVideoWidth = initialExportSize.width,
+                    initialVideoHeight = initialExportSize.height,
                 )
             )
         }
@@ -304,11 +311,20 @@ private class BurmeseSubtitleBitmapOverlay(
     context: Context,
     private val cues: List<SrtCue>,
     private val subtitleStyle: SubtitleStyleConfig,
+    initialVideoWidth: Int = 1280,
+    initialVideoHeight: Int = 720,
 ) : BitmapOverlay() {
 
+    private var videoWidth: Int = initialVideoWidth.coerceAtLeast(64)
+    private var videoHeight: Int = initialVideoHeight.coerceAtLeast(64)
+
     private val typeface: Typeface = runCatching {
-        ResourcesCompat.getFont(context, subtitleStyle.font.fontResId)
+        val base = ResourcesCompat.getFont(context, subtitleStyle.font.fontResId)
+            ?: Typeface.DEFAULT_BOLD
+        Typeface.create(base, Typeface.BOLD)
     }.getOrNull() ?: Typeface.DEFAULT_BOLD
+
+    private val requiresFakeBold: Boolean = !typeface.isBold
 
     private val transparentBitmap: Bitmap by lazy {
         Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
@@ -317,6 +333,18 @@ private class BurmeseSubtitleBitmapOverlay(
     private var cachedKey: String? = null
     private var cachedBitmap: Bitmap? = null
 
+    override fun configure(videoSize: androidx.media3.common.util.Size) {
+        super.configure(videoSize)
+        val w = videoSize.width.coerceAtLeast(64)
+        val h = videoSize.height.coerceAtLeast(64)
+        if (w != videoWidth || h != videoHeight) {
+            videoWidth = w
+            videoHeight = h
+            cachedKey = null
+            cachedBitmap = null
+        }
+    }
+
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val timeMs = presentationTimeUs / 1000L
         val activeCue = cues.firstOrNull { timeMs in it.startMs..it.endMs }
@@ -324,7 +352,7 @@ private class BurmeseSubtitleBitmapOverlay(
 
         val style = subtitleStyle.captionAnimation
         if (style == CaptionAnimationStyle.STATIC) {
-            val staticKey = "STATIC:${activeCue.index}"
+            val staticKey = "${videoWidth}x${videoHeight}:STATIC:${activeCue.index}:${subtitleStyle.fontSizeSp}"
             if (cachedKey == staticKey && cachedBitmap != null) {
                 return cachedBitmap!!
             }
@@ -339,7 +367,7 @@ private class BurmeseSubtitleBitmapOverlay(
             timeMs = timeMs,
             style = subtitleStyle,
         )
-        val key = AnimatedCaptionEngine.computeExportCacheKey(
+        val key = "${videoWidth}x${videoHeight}:" + AnimatedCaptionEngine.computeExportCacheKey(
             cueIndex = activeCue.index,
             frame = frame,
             style = style,
@@ -365,32 +393,50 @@ private class BurmeseSubtitleBitmapOverlay(
     }
 
     private fun renderStaticCueBitmap(text: String): Bitmap {
-        val maxTextWidth = 860
-        val textSizePx = (subtitleStyle.fontSizeSp * 2.4f).coerceIn(24f, 72f)
-        val borderWidthPx = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * 4.4f)
-        val strokePad = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * 2.5f)
+        val barWidthPx = (videoWidth * AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION)
+            .roundToInt()
+            .coerceAtLeast(96)
+        val minDim = minOf(videoWidth, videoHeight).toFloat()
+        val scaleFactor = (minDim / 420f).coerceIn(1.1f, 3.2f)
+        val desiredTextSizePx = (subtitleStyle.fontSizeSp * scaleFactor).coerceIn(22f, 76f)
+        val minTextSizePx = (10f * scaleFactor).coerceIn(12f, 28f)
+        val borderWidthPx = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * scaleFactor * 1.35f)
+        val strokePad = (borderWidthPx * 0.6f).coerceAtLeast(4f)
+        val padH = (barWidthPx * 0.03f).coerceIn(20f, 44f) + strokePad
+        val padV = (desiredTextSizePx * 0.34f).coerceIn(14f, 26f) + strokePad
+        val maxInnerWidth = (barWidthPx - padH * 2f - borderWidthPx).coerceAtLeast(48f)
+
+        val singleLineText = AnimatedCaptionEngine.formatWordForDisplay(
+            word = AnimatedCaptionEngine.normalizeSingleLineText(text),
+            emphasizeUppercaseEnglish = subtitleStyle.emphasizeUppercaseEnglish,
+        )
+
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = subtitleStyle.textColorArgb.toInt()
-            textSize = textSizePx
+            textSize = desiredTextSizePx
             typeface = this@BurmeseSubtitleBitmapOverlay.typeface
+            isFakeBoldText = requiresFakeBold
         }
 
-        val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, textPaint, maxTextWidth)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(true)
-            .build()
+        val desiredMeasuredW = textPaint.measureText(singleLineText)
+        var fittedTextSizePx = AnimatedCaptionEngine.computeAutoFitTextSize(
+            desiredSize = desiredTextSizePx,
+            minSize = minTextSizePx,
+            availableWidth = maxInnerWidth,
+            measuredWidthAtDesired = desiredMeasuredW,
+        )
+        textPaint.textSize = fittedTextSizePx
+        while (textPaint.measureText(singleLineText) > maxInnerWidth && textPaint.textSize > minTextSizePx) {
+            fittedTextSizePx = (textPaint.textSize * 0.94f).coerceAtLeast(minTextSizePx)
+            textPaint.textSize = fittedTextSizePx
+            if (fittedTextSizePx <= minTextSizePx) break
+        }
+        textPaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
 
-        val padH = 34f + strokePad
-        val padV = 20f + strokePad
-        val contentWidth = (0 until layout.lineCount)
-            .maxOfOrNull { layout.getLineWidth(it) }
-            ?.coerceAtLeast(160f)
-            ?.coerceAtMost(maxTextWidth.toFloat())
-            ?: 200f
-
-        val bmpWidth = (contentWidth + padH * 2f).toInt().coerceAtLeast(16)
-        val bmpHeight = (layout.height + padV * 2f).toInt().coerceAtLeast(16)
+        val fm = textPaint.fontMetrics
+        val textHeight = (fm.descent - fm.ascent).coerceAtLeast(fittedTextSizePx)
+        val bmpWidth = barWidthPx
+        val bmpHeight = (textHeight + padV * 2f).roundToInt().coerceAtLeast(28)
         val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -400,7 +446,8 @@ private class BurmeseSubtitleBitmapOverlay(
                 color = bgArgb
                 style = Paint.Style.FILL
             }
-            val radius = subtitleStyle.backgroundCornerRadiusDp * 2.2f
+            val radius = (subtitleStyle.backgroundCornerRadiusDp * scaleFactor)
+                .coerceIn(6f, bmpHeight / 2f)
             canvas.drawRoundRect(
                 RectF(0f, 0f, bmpWidth.toFloat(), bmpHeight.toFloat()),
                 radius,
@@ -409,25 +456,22 @@ private class BurmeseSubtitleBitmapOverlay(
             )
         }
 
-        canvas.save()
-        canvas.translate((bmpWidth - maxTextWidth) / 2f, padV)
+        val measuredW = textPaint.measureText(singleLineText)
+        val textX = ((bmpWidth - measuredW) / 2f).coerceAtLeast(padH)
+        val baselineY = (bmpHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
+
         if (borderWidthPx > 0.4f) {
             val strokePaint = TextPaint(textPaint).apply {
+                clearShadowLayer()
                 style = Paint.Style.STROKE
                 strokeWidth = borderWidthPx
                 strokeJoin = Paint.Join.ROUND
                 strokeCap = Paint.Cap.ROUND
                 color = subtitleStyle.borderColorArgb.toInt()
             }
-            val strokeLayout = StaticLayout.Builder
-                .obtain(text, 0, text.length, strokePaint, maxTextWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setIncludePad(true)
-                .build()
-            strokeLayout.draw(canvas)
+            canvas.drawText(singleLineText, textX, baselineY, strokePaint)
         }
-        layout.draw(canvas)
-        canvas.restore()
+        canvas.drawText(singleLineText, textX, baselineY, textPaint)
 
         return bitmap
     }
@@ -442,29 +486,24 @@ private class BurmeseSubtitleBitmapOverlay(
         frame: AnimatedCueFrame,
         animationStyle: CaptionAnimationStyle,
     ): Bitmap {
-        val maxTextWidth = 840f
-        val textSizePx = (subtitleStyle.fontSizeSp * 2.4f).coerceIn(24f, 72f)
-        val borderWidthPx = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * 4.4f)
-        val strokePad = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * 2.5f)
+        val barWidthPx = (videoWidth * AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION)
+            .roundToInt()
+            .coerceAtLeast(96)
+        val minDim = minOf(videoWidth, videoHeight).toFloat()
+        val scaleFactor = (minDim / 420f).coerceIn(1.1f, 3.2f)
+        val desiredTextSizePx = (subtitleStyle.fontSizeSp * scaleFactor).coerceIn(22f, 76f)
+        val minTextSizePx = (10f * scaleFactor).coerceIn(12f, 28f)
+        val borderWidthPx = (subtitleStyle.borderSizePx.coerceIn(0f, 8f) * scaleFactor * 1.35f)
+        val strokePad = (borderWidthPx * 0.6f).coerceAtLeast(4f)
+        val padH = (barWidthPx * 0.03f).coerceIn(20f, 44f) + strokePad
+        val padV = (desiredTextSizePx * 0.36f).coerceIn(16f, 28f) + strokePad
+        val maxInnerWidth = (barWidthPx - padH * 2f - borderWidthPx).coerceAtLeast(48f)
+
         val basePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = textSizePx
+            textSize = desiredTextSizePx
             typeface = this@BurmeseSubtitleBitmapOverlay.typeface
-            if (animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH) {
-                isFakeBoldText = true
-            }
+            isFakeBoldText = requiresFakeBold || animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH
         }
-        val strokePaint = if (borderWidthPx > 0.4f) {
-            TextPaint(basePaint).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = borderWidthPx
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-                color = subtitleStyle.borderColorArgb.toInt()
-            }
-        } else {
-            null
-        }
-        val tokenSpacing = textSizePx * 0.28f
 
         val rawWords = if (animationStyle == CaptionAnimationStyle.WORD_REVEAL) {
             val revealLimit = (frame.visibleActiveWordIndex + 1).coerceIn(1, frame.visibleWords.size.coerceAtLeast(1))
@@ -476,36 +515,63 @@ private class BurmeseSubtitleBitmapOverlay(
             AnimatedCaptionEngine.formatWordForDisplay(it, subtitleStyle.emphasizeUppercaseEnglish)
         }
 
-        val lines = mutableListOf<MutableList<WordLineToken>>()
-        var currentLine = mutableListOf<WordLineToken>()
-        var currentLineWidth = 0f
-
-        displayWords.forEachIndexed { idx, word ->
-            val w = basePaint.measureText(word).coerceAtLeast(12f)
-            val needed = if (currentLine.isEmpty()) w else w + tokenSpacing
-            if (currentLine.isNotEmpty() && currentLineWidth + needed > maxTextWidth) {
-                lines.add(currentLine)
-                currentLine = mutableListOf(WordLineToken(idx, word, w))
-                currentLineWidth = w
-            } else {
-                currentLine.add(WordLineToken(idx, word, w))
-                currentLineWidth += needed
-            }
+        val wordBoxExtra = if (animationStyle == CaptionAnimationStyle.WORD_BOX) 24f else 0f
+        val bounceExtra = if (
+            animationStyle == CaptionAnimationStyle.POP_BOUNCE ||
+            animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH
+        ) {
+            maxInnerWidth * 0.06f
+        } else {
+            0f
         }
-        if (currentLine.isNotEmpty()) {
-            lines.add(currentLine)
+
+        fun measureTokensAtSize(sizePx: Float): Pair<List<WordLineToken>, Float> {
+            basePaint.textSize = sizePx
+            val spacing = sizePx * 0.25f
+            val tokens = displayWords.mapIndexed { idx, word ->
+                WordLineToken(idx, word, basePaint.measureText(word).coerceAtLeast(10f))
+            }
+            val totalW = tokens.sumOf { it.width.toDouble() }.toFloat() +
+                (tokens.size - 1).coerceAtLeast(0) * spacing +
+                wordBoxExtra +
+                bounceExtra
+            return tokens to totalW
+        }
+
+        val (_, desiredTotalW) = measureTokensAtSize(desiredTextSizePx)
+        var fittedSizePx = AnimatedCaptionEngine.computeAutoFitTextSize(
+            desiredSize = desiredTextSizePx,
+            minSize = minTextSizePx,
+            availableWidth = maxInnerWidth,
+            measuredWidthAtDesired = desiredTotalW,
+        )
+        var (lineTokens, totalLineWithExtrasW) = measureTokensAtSize(fittedSizePx)
+        while (totalLineWithExtrasW > maxInnerWidth && fittedSizePx > minTextSizePx) {
+            fittedSizePx = (fittedSizePx * 0.94f).coerceAtLeast(minTextSizePx)
+            val measured = measureTokensAtSize(fittedSizePx)
+            lineTokens = measured.first
+            totalLineWithExtrasW = measured.second
+            if (fittedSizePx <= minTextSizePx) break
+        }
+
+        basePaint.textSize = fittedSizePx
+        val tokenSpacing = fittedSizePx * 0.25f
+        val strokePaint = if (borderWidthPx > 0.4f) {
+            TextPaint(basePaint).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = borderWidthPx
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+                color = subtitleStyle.borderColorArgb.toInt()
+            }
+        } else {
+            null
         }
 
         val fm = basePaint.fontMetrics
-        val lineHeight = (fm.descent - fm.ascent) + 18f
-        val padH = 42f + strokePad
-        val padV = 26f + strokePad
-        val maxContentW = lines.maxOfOrNull { line ->
-            line.sumOf { it.width.toDouble() }.toFloat() + (line.size - 1).coerceAtLeast(0) * tokenSpacing
-        }?.coerceAtLeast(180f) ?: 220f
-
-        val bmpWidth = (maxContentW + padH * 2f).roundToInt().coerceAtLeast(24)
-        val bmpHeight = (lines.size * lineHeight + padV * 2f).roundToInt().coerceAtLeast(24)
+        val lineHeight = (fm.descent - fm.ascent) + 16f
+        val bmpWidth = barWidthPx
+        val bmpHeight = (lineHeight + padV * 2f).roundToInt().coerceAtLeast(28)
         val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -515,7 +581,8 @@ private class BurmeseSubtitleBitmapOverlay(
                 color = bgArgb
                 style = Paint.Style.FILL
             }
-            val radius = subtitleStyle.backgroundCornerRadiusDp * 2.2f
+            val radius = (subtitleStyle.backgroundCornerRadiusDp * scaleFactor)
+                .coerceIn(6f, bmpHeight / 2f)
             canvas.drawRoundRect(
                 RectF(0f, 0f, bmpWidth.toFloat(), bmpHeight.toFloat()),
                 radius,
@@ -531,112 +598,110 @@ private class BurmeseSubtitleBitmapOverlay(
             style = Paint.Style.FILL
         }
 
-        lines.forEachIndexed { lineIdx, lineTokens ->
-            val totalLineW = lineTokens.sumOf { it.width.toDouble() }.toFloat() +
-                (lineTokens.size - 1).coerceAtLeast(0) * tokenSpacing
-            var cursorX = (bmpWidth - totalLineW) / 2f
-            val lineTop = padV + lineIdx * lineHeight
-            val baselineY = lineTop - fm.ascent + 6f
+        val totalLineW = lineTokens.sumOf { it.width.toDouble() }.toFloat() +
+            (lineTokens.size - 1).coerceAtLeast(0) * tokenSpacing
+        var cursorX = ((bmpWidth - totalLineW) / 2f).coerceAtLeast(padH)
+        val lineTop = (bmpHeight - lineHeight) / 2f
+        val baselineY = (bmpHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
 
-            lineTokens.forEach { token ->
-                val isActive = token.globalIndex == frame.visibleActiveWordIndex
-                val isSpoken = token.globalIndex < frame.visibleActiveWordIndex
+        lineTokens.forEach { token ->
+            val isActive = token.globalIndex == frame.visibleActiveWordIndex
+            val isSpoken = token.globalIndex < frame.visibleActiveWordIndex
 
-                when (animationStyle) {
-                    CaptionAnimationStyle.WORD_BOX -> {
-                        if (isActive) {
-                            val pillRect = RectF(
-                                cursorX - 10f,
-                                lineTop + 2f,
-                                cursorX + token.width + 10f,
-                                lineTop + lineHeight - 6f,
-                            )
-                            canvas.drawRoundRect(pillRect, 14f, 14f, boxPillPaint)
-                            basePaint.clearShadowLayer()
-                            basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
-                                subtitleStyle.highlightColorArgb
-                            ).toInt()
-                        } else {
-                            strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                            basePaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
-                            basePaint.color = baseColor
-                        }
-                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
-                    }
-
-                    CaptionAnimationStyle.KARAOKE_GLOW -> {
+            when (animationStyle) {
+                CaptionAnimationStyle.WORD_BOX -> {
+                    if (isActive) {
+                        val pillRect = RectF(
+                            cursorX - 10f,
+                            lineTop + 2f,
+                            cursorX + token.width + 10f,
+                            lineTop + lineHeight - 4f,
+                        )
+                        canvas.drawRoundRect(pillRect, 14f, 14f, boxPillPaint)
+                        basePaint.clearShadowLayer()
+                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
+                            subtitleStyle.highlightColorArgb
+                        ).toInt()
+                    } else {
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                        if (isActive) {
-                            basePaint.color = highlightColor
-                            basePaint.setShadowLayer(14f, 0f, 0f, highlightColor)
-                        } else if (isSpoken) {
-                            basePaint.color = highlightColor
-                            basePaint.clearShadowLayer()
-                        } else {
-                            val muted = Color.argb(
-                                (Color.alpha(baseColor) * 0.78f).roundToInt(),
-                                Color.red(baseColor),
-                                Color.green(baseColor),
-                                Color.blue(baseColor),
-                            )
-                            basePaint.color = muted
-                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
-                        }
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+                        basePaint.color = baseColor
+                    }
+                    canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                }
+
+                CaptionAnimationStyle.KARAOKE_GLOW -> {
+                    strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                    if (isActive) {
+                        basePaint.color = highlightColor
+                        basePaint.setShadowLayer(14f, 0f, 0f, highlightColor)
+                    } else if (isSpoken) {
+                        basePaint.color = highlightColor
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                    } else {
+                        val muted = Color.argb(
+                            (Color.alpha(baseColor) * 0.78f).roundToInt(),
+                            Color.red(baseColor),
+                            Color.green(baseColor),
+                            Color.blue(baseColor),
+                        )
+                        basePaint.color = muted
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                    }
+                    canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                }
+
+                CaptionAnimationStyle.POP_BOUNCE -> {
+                    if (isActive) {
+                        val cx = cursorX + token.width / 2f
+                        val cy = bmpHeight / 2f
+                        canvas.save()
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                        basePaint.color = highlightColor
+                        basePaint.setShadowLayer(8f, 0f, 3f, 0xDD000000.toInt())
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                        canvas.restore()
+                    } else {
+                        strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                        basePaint.color = baseColor
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                     }
-
-                    CaptionAnimationStyle.POP_BOUNCE -> {
-                        if (isActive) {
-                            val cx = cursorX + token.width / 2f
-                            val cy = lineTop + lineHeight / 2f
-                            canvas.save()
-                            canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
-                            strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                            basePaint.color = highlightColor
-                            basePaint.setShadowLayer(8f, 0f, 3f, 0xDD000000.toInt())
-                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
-                            canvas.restore()
-                        } else {
-                            strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                            basePaint.color = baseColor
-                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
-                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
-                        }
-                    }
-
-                    CaptionAnimationStyle.HORMOZI_PUNCH,
-                    CaptionAnimationStyle.WORD_REVEAL -> {
-                        if (isActive) {
-                            val cx = cursorX + token.width / 2f
-                            val cy = lineTop + lineHeight / 2f
-                            val slidePx = frame.slideOffsetFraction * (lineHeight * 0.16f)
-                            canvas.save()
-                            canvas.translate(0f, slidePx)
-                            canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
-                            strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                            basePaint.color = highlightColor
-                            basePaint.setShadowLayer(10f, 0f, 4f, 0xDD000000.toInt())
-                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
-                            canvas.restore()
-                        } else {
-                            val dimFactor = if (isSpoken || animationStyle == CaptionAnimationStyle.WORD_REVEAL) 1.0f else 0.72f
-                            val tokenColor = Color.argb(
-                                (Color.alpha(baseColor) * dimFactor).roundToInt(),
-                                Color.red(baseColor),
-                                Color.green(baseColor),
-                                Color.blue(baseColor),
-                            )
-                            strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                            basePaint.color = tokenColor
-                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
-                            canvas.drawText(token.word, cursorX, baselineY, basePaint)
-                        }
-                    }
-
-                    CaptionAnimationStyle.STATIC -> Unit
                 }
-                cursorX += token.width + tokenSpacing
+
+                CaptionAnimationStyle.HORMOZI_PUNCH,
+                CaptionAnimationStyle.WORD_REVEAL -> {
+                    if (isActive) {
+                        val cx = cursorX + token.width / 2f
+                        val cy = bmpHeight / 2f
+                        val slidePx = frame.slideOffsetFraction * (lineHeight * 0.16f)
+                        canvas.save()
+                        canvas.translate(0f, slidePx)
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                        basePaint.color = highlightColor
+                        basePaint.setShadowLayer(10f, 0f, 4f, 0xDD000000.toInt())
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                        canvas.restore()
+                    } else {
+                        val dimFactor = if (isSpoken || animationStyle == CaptionAnimationStyle.WORD_REVEAL) 1.0f else 0.78f
+                        val tokenColor = Color.argb(
+                            (Color.alpha(baseColor) * dimFactor).roundToInt(),
+                            Color.red(baseColor),
+                            Color.green(baseColor),
+                            Color.blue(baseColor),
+                        )
+                        strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                        basePaint.color = tokenColor
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                    }
+                }
+
+                CaptionAnimationStyle.STATIC -> Unit
             }
+            cursorX += token.width + tokenSpacing
         }
 
         return bitmap

@@ -23,12 +23,16 @@ import java.util.concurrent.atomic.AtomicInteger
 class GeminiKeyPoolFailoverTest {
 
     @Test
-    fun validator_acceptsValidAizaKeysAndRejectsInvalidOnes() {
+    fun validator_acceptsValidAizaAndAqKeysAndRejectsInvalidOnes() {
         assertTrue(GeminiApiKeyValidator.isValid("AIzaSyValidKey123456"))
         assertTrue(GeminiApiKeyValidator.isValid("  AIzaSyTrimmed98765  "))
+        assertTrue(GeminiApiKeyValidator.isValid("AQ.Ab8RN6TestKey123456"))
+        assertTrue(GeminiApiKeyValidator.isValid("  AQ.Ab8RNTrimmed98765  "))
         assertFalse(GeminiApiKeyValidator.isValid(""))
         assertFalse(GeminiApiKeyValidator.isValid("   "))
         assertFalse(GeminiApiKeyValidator.isValid("AIzaShort"))
+        assertFalse(GeminiApiKeyValidator.isValid("AQ.Short"))
+        assertFalse(GeminiApiKeyValidator.isValid("aq.LowercaseNotAllowed123"))
         assertFalse(GeminiApiKeyValidator.isValid("gsk_123456789012345"))
         assertFalse(GeminiApiKeyValidator.isValid("not_aiza_key_12345"))
     }
@@ -94,7 +98,7 @@ class GeminiKeyPoolFailoverTest {
             0 to "AIzaSyQuotaKey00001",
             1 to "AIzaSyUnauthKey0002",
             2 to "AIzaSyPermDenied003",
-            3 to "AIzaSyWorkingKey004",
+            3 to "  AQ.Ab8RNWorkingKey004  ",
             4 to "AIzaSyBackupKey0005",
         )
         val attemptedKeys = mutableListOf<String>()
@@ -113,7 +117,7 @@ class GeminiKeyPoolFailoverTest {
                     "AIzaSyQuotaKey00001" -> throw IllegalStateException("HTTP 429 RESOURCE_EXHAUSTED: Quota exceeded")
                     "AIzaSyUnauthKey0002" -> throw IllegalStateException("401 Unauthorized: API key expired")
                     "AIzaSyPermDenied003" -> throw IllegalStateException("403 Permission denied for API_KEY")
-                    "AIzaSyWorkingKey004" -> "ပထမစာပိုဒ် မြန်မာ Recap။\n\nဒုတိယစာပိုဒ် အောင်မြင်စွာ ထွက်ရှိပါသည်။"
+                    "AQ.Ab8RNWorkingKey004" -> "ပထမစာပိုဒ် မြန်မာ Recap။\n\nဒုတိယစာပိုဒ် အောင်မြင်စွာ ထွက်ရှိပါသည်။"
                     else -> "backup"
                 }
             },
@@ -134,7 +138,7 @@ class GeminiKeyPoolFailoverTest {
                 "AIzaSyQuotaKey00001",
                 "AIzaSyUnauthKey0002",
                 "AIzaSyPermDenied003",
-                "AIzaSyWorkingKey004",
+                "AQ.Ab8RNWorkingKey004",
             ),
             attemptedKeys,
         )

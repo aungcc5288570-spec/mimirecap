@@ -102,6 +102,7 @@ import com.example.model.HighlightClipLength
 import com.example.model.HighlightMoment
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
+import com.example.model.MAX_RECAP_DURATION_MS
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -122,6 +123,8 @@ import com.example.model.SmartFairUseConfig
 import com.example.model.SmartFairUseReport
 import com.example.model.SocialKitUiState
 import com.example.model.SocialPlatformPreset
+import com.example.model.SplitterPreviewTarget
+import com.example.model.SplitterSplitMode
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.SyncTimelineReport
@@ -134,6 +137,7 @@ import com.example.model.TimelineToolPanel
 import com.example.model.TtsPlaybackState
 import com.example.model.TurboPipelineConfig
 import com.example.model.UrlInspectionState
+import com.example.model.VideoSplitPart
 import com.example.model.ViralScriptConfig
 import com.example.model.ViralScriptUiState
 import com.example.model.VoiceCloneUiState
@@ -607,6 +611,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 urlExtractor.extract(trimmed, preferredLanguage = lang)
             }.onSuccess { metadata ->
                 _urlInspectionState.value = UrlInspectionState.Ready(metadata)
+                if ((metadata.durationMs ?: 0L) > MAX_RECAP_DURATION_MS) {
+                    _snackbarEvents.tryEmit(app.getString(R.string.msg_recap_15min_limit_warning))
+                }
             }.onFailure { e ->
                 Log.w(TAG, "URL metadata extraction failed", e)
                 _urlInspectionState.value = UrlInspectionState.Error(
@@ -1265,6 +1272,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     is VideoInspectionResult.Valid -> {
                         _selectedVideo.value = inspection.info
                         _uiState.value = RecapUiState.Idle
+                        if (inspection.info.durationMs > MAX_RECAP_DURATION_MS) {
+                            _snackbarEvents.tryEmit(
+                                getApplication<Application>().getString(R.string.msg_recap_15min_limit_warning)
+                            )
+                        }
                     }
                     is VideoInspectionResult.TooLong -> {
                         _selectedVideo.value = null
@@ -1426,6 +1438,38 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     request
                 }
 
+                val exceeds15MinLimit = when (finalRequest) {
+                    is RecapRequest.LocalVideo -> {
+                        if (finalRequest.selectedWindows.isNotEmpty()) {
+                            finalRequest.selectedWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) } > MAX_RECAP_DURATION_MS
+                        } else {
+                            finalRequest.info.durationMs > MAX_RECAP_DURATION_MS
+                        }
+                    }
+                    is RecapRequest.VideoUrl -> {
+                        if (finalRequest.selectedWindows.isNotEmpty()) {
+                            finalRequest.selectedWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) } > MAX_RECAP_DURATION_MS
+                        } else {
+                            val estDur = finalRequest.extractedMetadata?.durationMs
+                                ?: LongFormRecapEngine.estimateTextDurationMs(
+                                    finalRequest.extractedMetadata?.captionText.orEmpty(),
+                                    90_000L,
+                                )
+                            estDur > MAX_RECAP_DURATION_MS
+                        }
+                    }
+                    is RecapRequest.TextInput -> {
+                        if (finalRequest.selectedWindows.isNotEmpty()) {
+                            finalRequest.selectedWindows.sumOf { (it.endMs - it.startMs).coerceAtLeast(1_000L) } > MAX_RECAP_DURATION_MS
+                        } else {
+                            LongFormRecapEngine.estimateTextDurationMs(finalRequest.text, 75_000L) > MAX_RECAP_DURATION_MS
+                        }
+                    }
+                }
+                if (exceeds15MinLimit) {
+                    _snackbarEvents.tryEmit(app.getString(R.string.msg_recap_15min_limit_warning))
+                }
+
                 val result = activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
                     _uiState.value = RecapUiState.Processing(
                         stage = stage,
@@ -1439,6 +1483,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 _hasScriptEdits.value = false
                 val finalResult = AutoDisclaimerFormatter.applyToRecapResult(result, disclaimerConfig.value)
                 _uiState.value = RecapUiState.Success(finalResult)
+                if (finalResult.isTruncatedAtMaxLimit) {
+                    _snackbarEvents.tryEmit(
+                        finalResult.limitNoticeMessage ?: app.getString(R.string.msg_recap_15min_limit_warning)
+                    )
+                }
                 _segmentSourceDraft.value = finalResult.fullScript
                 _contentSegments.value = SrtFormatter.splitContentIntoSegments(
                     rawText = finalResult.fullScript,
@@ -1502,6 +1551,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         activeTtsSpeaker.stop()
         syncNeuralGeminiKeyFromStore()
         neuralVoiceStore.selectEngine(engine)
+        neuralVoiceStore.syncFromProfile(_selectedVoice.value)
         _syncedVoiceWavPath.value = null
         _muxExportState.value = MuxExportState.Idle
     }
@@ -1646,9 +1696,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     private fun syncProfileFromPresetOrName(engine: NeuralVoiceEngineType, voiceIdOrName: String) {
-        val preset = NeuralVoicePresets.presetsFor(engine)
-            .firstOrNull { it.voiceIdOrName.equals(voiceIdOrName, ignoreCase = true) }
-        val isFemale = preset?.isFemale ?: EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceIdOrName)
+        val isFemale = NeuralVoicePresets.isFemaleVoice(
+            engine = engine,
+            voiceIdOrName = voiceIdOrName,
+            fallbackIsFemale = _selectedVoice.value == BurmeseVoiceProfile.NILA,
+        )
         val matched = if (isFemale) BurmeseVoiceProfile.NILA else BurmeseVoiceProfile.THIHA
         _selectedVoice.value = matched
         _syncConfig.update { it.copy(voiceProfile = matched) }
@@ -4018,6 +4070,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
     // Dedicated Episode / Part Splitter Studio (2-Hour Long Video Part Picker)
     // -------------------------------------------------------------------------
 
+    private fun rebuildSplitterPartsForState(
+        totalDurationMs: Long,
+        splitMode: SplitterSplitMode,
+        chunkDurationSec: Int,
+        targetPartCount: Int,
+    ): List<VideoSplitPart> {
+        if (totalDurationMs <= 0L) return emptyList()
+        return when (splitMode) {
+            SplitterSplitMode.BY_PART_COUNT -> VideoPartSplitterEngine.buildPartsByCount(
+                totalDurationMs = totalDurationMs,
+                targetPartCount = targetPartCount,
+            )
+            SplitterSplitMode.BY_DURATION -> VideoPartSplitterEngine.buildPartsByDurationMs(
+                totalDurationMs = totalDurationMs,
+                partDurationMs = chunkDurationSec.coerceIn(30, 1800) * 1000L,
+            )
+        }
+    }
+
     fun openEpisodeSplitter() {
         val picked = _selectedVideo.value
         val readyUrlMeta = (_urlInspectionState.value as? UrlInspectionState.Ready)?.metadata
@@ -4029,18 +4100,20 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val sourceTitle = picked?.displayName
             ?: readyUrlMeta?.title
             ?: ""
-        val chunkMins = _episodeSplitterState.value.chunkMinutes.coerceIn(1, 30)
-        val builtParts = if (totalMs > 0L) {
-            VideoPartSplitterEngine.buildParts(totalMs, chunkMins)
-        } else {
-            emptyList()
-        }
-        val defaultSelection = _episodeSplitterState.value.selectedPartNumbers
+        val currentState = _episodeSplitterState.value
+        val chunkMins = currentState.chunkMinutes.coerceIn(1, 30)
+        val builtParts = rebuildSplitterPartsForState(
+            totalDurationMs = totalMs,
+            splitMode = currentState.splitMode,
+            chunkDurationSec = currentState.chunkDurationSec,
+            targetPartCount = currentState.targetPartCount,
+        )
+        val defaultSelection = currentState.selectedPartNumbers
             .filter { num -> builtParts.any { it.partNumber == num } }
             .toSet()
             .ifEmpty { if (builtParts.isNotEmpty()) setOf(1) else emptySet() }
 
-        _episodeSplitterState.value = _episodeSplitterState.value.copy(
+        _episodeSplitterState.value = currentState.copy(
             isOpen = true,
             sourceTitle = sourceTitle,
             sourceVideoUri = picked?.uri,
@@ -4051,13 +4124,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
             selectedPartNumbers = defaultSelection,
             targetLanguage = _targetLanguage.value,
             errorMessage = null,
+            previewTarget = null,
             saveState = DeviceSaveState.Idle,
         )
     }
 
     fun closeEpisodeSplitter() {
         splitterThumbJob?.cancel()
-        _episodeSplitterState.update { it.copy(isOpen = false) }
+        _episodeSplitterState.update { it.copy(isOpen = false, previewTarget = null) }
     }
 
     fun onVideoPickedForSplitter(uri: Uri) {
@@ -4068,6 +4142,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     isInspectingSource = true,
                     errorMessage = null,
                     exportedCutFilePath = null,
+                    batchSeparateParts = emptyList(),
+                    previewTarget = null,
                     saveState = DeviceSaveState.Idle,
                 )
             }
@@ -4076,8 +4152,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     val info = inspection.info
                     _selectedVideo.value = info
                     pendingSplitterClips = emptyList()
-                    val chunkMins = _episodeSplitterState.value.chunkMinutes
-                    val parts = VideoPartSplitterEngine.buildParts(info.durationMs, chunkMins)
+                    val curr = _episodeSplitterState.value
+                    val parts = rebuildSplitterPartsForState(
+                        totalDurationMs = info.durationMs,
+                        splitMode = curr.splitMode,
+                        chunkDurationSec = curr.chunkDurationSec,
+                        targetPartCount = curr.targetPartCount,
+                    )
                     _episodeSplitterState.update {
                         it.copy(
                             sourceTitle = info.displayName,
@@ -4128,7 +4209,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val lang = _episodeSplitterState.value.targetLanguage
         viewModelScope.launch {
             _episodeSplitterState.update {
-                it.copy(isInspectingSource = true, errorMessage = null, exportedCutFilePath = null)
+                it.copy(isInspectingSource = true, errorMessage = null, exportedCutFilePath = null, previewTarget = null)
             }
             runCatching {
                 urlExtractor.extract(trimmed, preferredLanguage = lang)
@@ -4137,8 +4218,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 _urlInspectionState.value = UrlInspectionState.Ready(meta)
                 val resolvedDuration = (meta.durationMs?.takeIf { it > 0L }
                     ?: LongFormRecapEngine.estimateTextDurationMs(meta.captionText.orEmpty(), 600_000L))
-                val chunkMins = _episodeSplitterState.value.chunkMinutes
-                val parts = VideoPartSplitterEngine.buildParts(resolvedDuration, chunkMins)
+                val curr = _episodeSplitterState.value
+                val parts = rebuildSplitterPartsForState(
+                    totalDurationMs = resolvedDuration,
+                    splitMode = curr.splitMode,
+                    chunkDurationSec = curr.chunkDurationSec,
+                    targetPartCount = curr.targetPartCount,
+                )
                 _episodeSplitterState.update {
                     it.copy(
                         sourceTitle = meta.title.ifBlank { trimmed },
@@ -4163,6 +4249,52 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setSplitterSplitMode(mode: SplitterSplitMode) {
+        val current = _episodeSplitterState.value
+        if (current.splitMode == mode) return
+        val rebuilt = rebuildSplitterPartsForState(
+            totalDurationMs = current.totalDurationMs,
+            splitMode = mode,
+            chunkDurationSec = current.chunkDurationSec,
+            targetPartCount = current.targetPartCount,
+        )
+        _episodeSplitterState.update {
+            it.copy(
+                splitMode = mode,
+                parts = rebuilt,
+                partThumbnails = emptyMap(),
+                selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
+                exportedCutFilePath = null,
+                batchSeparateParts = emptyList(),
+                previewTarget = null,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
+    fun setSplitterTargetPartCount(partCount: Int) {
+        val safeCount = partCount.coerceIn(2, 120)
+        val current = _episodeSplitterState.value
+        val rebuilt = if (current.totalDurationMs > 0L) {
+            VideoPartSplitterEngine.buildPartsByCount(current.totalDurationMs, safeCount)
+        } else {
+            emptyList()
+        }
+        _episodeSplitterState.update {
+            it.copy(
+                splitMode = SplitterSplitMode.BY_PART_COUNT,
+                targetPartCount = safeCount,
+                parts = rebuilt,
+                partThumbnails = emptyMap(),
+                selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
+                exportedCutFilePath = null,
+                batchSeparateParts = emptyList(),
+                previewTarget = null,
+                saveState = DeviceSaveState.Idle,
+            )
+        }
+    }
+
     fun setSplitterChunkMinutes(minutes: Int) {
         val safeMinutes = minutes.coerceIn(1, 30)
         _chunkWindowMinutes.value = safeMinutes
@@ -4174,6 +4306,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
         _episodeSplitterState.update {
             it.copy(
+                splitMode = SplitterSplitMode.BY_DURATION,
                 chunkMinutes = safeMinutes,
                 chunkDurationSec = safeMinutes * 60,
                 parts = rebuilt,
@@ -4181,6 +4314,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
                 exportedCutFilePath = null,
                 batchSeparateParts = emptyList(),
+                previewTarget = null,
                 saveState = DeviceSaveState.Idle,
             )
         }
@@ -4198,6 +4332,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
         _episodeSplitterState.update {
             it.copy(
+                splitMode = SplitterSplitMode.BY_DURATION,
                 chunkMinutes = approxMin,
                 chunkDurationSec = safeSec,
                 parts = rebuilt,
@@ -4205,6 +4340,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 selectedPartNumbers = if (rebuilt.isNotEmpty()) setOf(1) else emptySet(),
                 exportedCutFilePath = null,
                 batchSeparateParts = emptyList(),
+                previewTarget = null,
                 saveState = DeviceSaveState.Idle,
             )
         }
@@ -4690,6 +4826,204 @@ class MiniRecapViewModel @JvmOverloads constructor(
             if (savedCount > 0) {
                 _snackbarEvents.tryEmit(app.getString(R.string.batch_split_saved_all_toast, savedCount))
             } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
+    fun previewSplitterPart(partNumber: Int) {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val exported = state.batchSeparateParts.firstOrNull { it.partNumber == partNumber }
+        val part = state.parts.firstOrNull { it.partNumber == partNumber }
+        val exportedFile = exported?.filePath?.let { File(it) }?.takeIf { it.exists() }
+        if (exportedFile != null) {
+            _episodeSplitterState.update {
+                it.copy(
+                    previewTarget = SplitterPreviewTarget(
+                        partNumber = partNumber,
+                        title = "Part $partNumber / ${exported.totalParts}",
+                        startMs = 0L,
+                        endMs = exported.durationMs,
+                        exportedFilePath = exportedFile.absolutePath,
+                        sourceUri = state.sourceVideoUri,
+                    )
+                )
+            }
+            return
+        }
+        if (part != null && state.sourceVideoUri != null) {
+            _episodeSplitterState.update {
+                it.copy(
+                    previewTarget = SplitterPreviewTarget(
+                        partNumber = part.partNumber,
+                        title = "Part ${part.partNumber} (${part.label})",
+                        startMs = part.startMs,
+                        endMs = part.endMs,
+                        exportedFilePath = null,
+                        sourceUri = state.sourceVideoUri,
+                    )
+                )
+            }
+            return
+        }
+        _episodeSplitterState.update {
+            it.copy(errorMessage = app.getString(R.string.err_splitter_no_video_for_cut))
+        }
+    }
+
+    fun previewSplitterBatchExportedPart(item: BatchExportedPartItem) {
+        _episodeSplitterState.update { state ->
+            state.copy(
+                previewTarget = SplitterPreviewTarget(
+                    partNumber = item.partNumber,
+                    title = "Part ${item.partNumber} / ${item.totalParts}",
+                    startMs = 0L,
+                    endMs = item.durationMs,
+                    exportedFilePath = item.filePath,
+                    sourceUri = state.sourceVideoUri,
+                )
+            )
+        }
+    }
+
+    fun dismissSplitterPreview() {
+        _episodeSplitterState.update { it.copy(previewTarget = null) }
+    }
+
+    fun saveSingleSplitterBatchPartToGallery(partNumber: Int) {
+        val current = _episodeSplitterState.value
+        val item = current.batchSeparateParts.firstOrNull { it.partNumber == partNumber }
+        if (item == null) {
+            downloadSingleSplitterPartToPhone(partNumber)
+            return
+        }
+        if (current.isSavingBatchGallery || current.singlePartActionPartNumber != null) return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            _episodeSplitterState.update { it.copy(singlePartActionPartNumber = partNumber, errorMessage = null) }
+            runCatching {
+                deviceMediaSaver.saveVideoToGallery(
+                    sourceFile = File(item.filePath),
+                    fileName = "mini_recap_part_${item.partNumber}_of_${item.totalParts}_${System.currentTimeMillis()}.mp4",
+                    onProgress = { _, _, _ -> },
+                )
+            }.onSuccess {
+                _episodeSplitterState.update { state ->
+                    val updatedList = state.batchSeparateParts.map {
+                        if (it.partNumber == partNumber) it.copy(savedToGallery = true) else it
+                    }
+                    state.copy(
+                        batchSeparateParts = updatedList,
+                        batchSaveCompletedCount = updatedList.count { it.savedToGallery },
+                        singlePartActionPartNumber = null,
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_splitter_single_part_saved, partNumber))
+            }.onFailure {
+                _episodeSplitterState.update { it.copy(singlePartActionPartNumber = null) }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
+    fun downloadSingleSplitterPartToPhone(partNumber: Int) {
+        val state = _episodeSplitterState.value
+        val app = getApplication<Application>()
+        val existing = state.batchSeparateParts.firstOrNull {
+            it.partNumber == partNumber && File(it.filePath).exists()
+        }
+        if (existing != null) {
+            saveSingleSplitterBatchPartToGallery(partNumber)
+            return
+        }
+        val uri = state.sourceVideoUri
+        val part = state.parts.firstOrNull { it.partNumber == partNumber }
+        if (uri == null || part == null) {
+            _episodeSplitterState.update {
+                it.copy(errorMessage = app.getString(R.string.err_splitter_no_video_for_cut))
+            }
+            return
+        }
+        if (state.isExportingCutParts || state.isBatchExportingSeparate || state.singlePartActionPartNumber != null) return
+
+        val planned = BatchSplitExportPlanner.planSeparateSplitterParts(
+            sourceTitle = state.sourceTitle,
+            sourceUri = uri,
+            selectedParts = listOf(part),
+            disclaimerConfig = disclaimerStore.state.value,
+            watermarkConfig = watermarkStore.state.value,
+            hardsubMask = hardsubMaskStore.state.value,
+            bgmConfig = bgmStore.state.value,
+            copyrightShield = copyrightShieldStore.state.value,
+            includePartBadge = state.addPartBadgeOverlay,
+        ).firstOrNull() ?: return
+
+        viewModelScope.launch {
+            _episodeSplitterState.update {
+                it.copy(singlePartActionPartNumber = partNumber, errorMessage = null)
+            }
+            runCatching {
+                val canFastCopy = state.enableFastKeyframeCut &&
+                    !state.addPartBadgeOverlay &&
+                    _turboConfig.value.enableFastKeyframeCut &&
+                    FastMp4KeyframeCutter.shouldUseFastCopyCut(planned.editorState)
+
+                val outFile = if (canFastCopy) {
+                    runCatching {
+                        FastMp4KeyframeCutter.fastCutPartsToMp4(
+                            context = app,
+                            sourceUri = uri,
+                            clips = planned.editorState.clips,
+                            onProgress = {},
+                        )
+                    }.getOrElse {
+                        timelineVideoExporter.exportTimelineVideo(
+                            state = planned.editorState,
+                            outputFilePrefix = "mini_recap_split_part_$partNumber",
+                            onProgress = {},
+                        )
+                    }
+                } else {
+                    timelineVideoExporter.exportTimelineVideo(
+                        state = planned.editorState,
+                        outputFilePrefix = "mini_recap_split_part_$partNumber",
+                        onProgress = {},
+                    )
+                }
+
+                deviceMediaSaver.saveVideoToGallery(
+                    sourceFile = outFile,
+                    fileName = "mini_recap_part_${partNumber}_of_${state.parts.size.coerceAtLeast(1)}_${System.currentTimeMillis()}.mp4",
+                    onProgress = { _, _, _ -> },
+                )
+                outFile
+            }.onSuccess { outFile ->
+                _episodeSplitterState.update { curr ->
+                    val filtered = curr.batchSeparateParts.filterNot { it.partNumber == partNumber }
+                    val updated = (filtered + BatchExportedPartItem(
+                        partNumber = partNumber,
+                        totalParts = curr.parts.size.coerceAtLeast(1),
+                        durationMs = part.durationMs,
+                        filePath = outFile.absolutePath,
+                        savedToGallery = true,
+                    )).sortedBy { it.partNumber }
+                    curr.copy(
+                        batchSeparateParts = updated,
+                        batchSaveCompletedCount = updated.count { it.savedToGallery },
+                        singlePartActionPartNumber = null,
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_splitter_single_part_saved, partNumber))
+            }.onFailure { e ->
+                Log.e(TAG, "Single part cut & download failed for part $partNumber", e)
+                _episodeSplitterState.update {
+                    it.copy(
+                        singlePartActionPartNumber = null,
+                        errorMessage = e.message ?: app.getString(R.string.msg_mp4_save_failed),
+                    )
+                }
                 _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
             }
         }

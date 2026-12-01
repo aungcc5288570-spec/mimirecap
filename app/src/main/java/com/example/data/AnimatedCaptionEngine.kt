@@ -38,8 +38,36 @@ data class WatermarkAnchor(
  */
 object AnimatedCaptionEngine {
 
+    const val SUBTITLE_BAR_WIDTH_FRACTION: Float = 0.94f
+    const val DEFAULT_SUBTITLE_VERTICAL_FRACTION: Float = 0.75f
+    const val DEFAULT_SUBTITLE_BG_ARGB: Long = 0xB8000000L
+
+    fun normalizeSingleLineText(raw: String): String {
+        return raw
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace('\t', ' ')
+            .trim()
+            .replace(Regex("\\s+"), " ")
+    }
+
+    fun computeAutoFitTextSize(
+        desiredSize: Float,
+        minSize: Float,
+        availableWidth: Float,
+        measuredWidthAtDesired: Float,
+        safetyFactor: Float = 0.97f,
+    ): Float {
+        if (desiredSize <= minSize) return minSize
+        if (availableWidth <= 0f || measuredWidthAtDesired <= 0f) return desiredSize
+        val safeTarget = availableWidth * safetyFactor.coerceIn(0.75f, 1.0f)
+        if (measuredWidthAtDesired <= safeTarget) return desiredSize
+        val scaled = desiredSize * (safeTarget / measuredWidthAtDesired)
+        return scaled.coerceIn(minSize, desiredSize)
+    }
+
     fun tokenizeForAnimation(text: String): List<String> {
-        val normalized = text.trim().replace(Regex("\\s+"), " ")
+        val normalized = normalizeSingleLineText(text)
         if (normalized.isEmpty()) return emptyList()
 
         val spaceTokens = normalized.split(" ").filter { it.isNotBlank() }
@@ -328,8 +356,9 @@ object AnimatedCaptionEngine {
                 fontSizeSp = 16f,
                 textColorArgb = 0xFFFFFFFFL,
                 borderColorArgb = 0xFF000000L,
-                borderSizePx = 2.0f,
-                backgroundColorArgb = 0xCC090711L,
+                borderSizePx = 2.4f,
+                backgroundColorArgb = DEFAULT_SUBTITLE_BG_ARGB,
+                backgroundCornerRadiusDp = 10f,
                 captionAnimation = CaptionAnimationStyle.STATIC,
                 highlightColorArgb = 0xFFF5C451L,
                 phraseGrouping = CaptionPhraseGrouping.FULL_CUE,

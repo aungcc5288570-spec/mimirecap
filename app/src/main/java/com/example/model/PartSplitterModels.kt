@@ -3,6 +3,23 @@ package com.example.model
 import android.graphics.Bitmap
 import android.net.Uri
 
+enum class SplitterSplitMode {
+    BY_DURATION,
+    BY_PART_COUNT,
+}
+
+data class SplitterPreviewTarget(
+    val partNumber: Int,
+    val title: String,
+    val startMs: Long,
+    val endMs: Long,
+    val exportedFilePath: String? = null,
+    val sourceUri: Uri? = null,
+) {
+    val durationMs: Long
+        get() = (endMs - startMs).coerceAtLeast(1_000L)
+}
+
 data class VideoSplitPart(
     val partNumber: Int,
     val startMs: Long,
@@ -19,8 +36,10 @@ data class EpisodeSplitterState(
     val sourceVideoUri: Uri? = null,
     val sourceUrl: String = "",
     val totalDurationMs: Long = 0L,
-    val chunkMinutes: Int = 5,
-    val chunkDurationSec: Int = 300,
+    val splitMode: SplitterSplitMode = SplitterSplitMode.BY_DURATION,
+    val chunkMinutes: Int = 3,
+    val chunkDurationSec: Int = 180,
+    val targetPartCount: Int = 50,
     val parts: List<VideoSplitPart> = emptyList(),
     val partThumbnails: Map<Int, Bitmap> = emptyMap(),
     val selectedPartNumbers: Set<Int> = emptySet(),
@@ -38,6 +57,8 @@ data class EpisodeSplitterState(
     val batchSeparateParts: List<BatchExportedPartItem> = emptyList(),
     val isSavingBatchGallery: Boolean = false,
     val batchSaveCompletedCount: Int = 0,
+    val singlePartActionPartNumber: Int? = null,
+    val previewTarget: SplitterPreviewTarget? = null,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
     val errorMessage: String? = null,
 ) {

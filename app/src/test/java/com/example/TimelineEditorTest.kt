@@ -249,12 +249,12 @@ class TimelineEditorTest {
     fun `subtitle drag clamps XY bounds and maps consistently to overlay alignment`() {
         val base = SubtitleStyleConfig()
         assertEquals(0.50f, base.horizontalPositionFraction, 0.001f)
-        assertEquals(0.85f, base.verticalPositionFraction, 0.001f)
+        assertEquals(0.75f, base.verticalPositionFraction, 0.001f)
 
         val dragged = AnimatedCaptionEngine.applySubtitleDragDelta(
             style = base,
             dxFraction = -0.25f,
-            dyFraction = -0.35f,
+            dyFraction = -0.25f,
         )
         assertEquals(0.25f, dragged.horizontalPositionFraction, 0.001f)
         assertEquals(0.50f, dragged.verticalPositionFraction, 0.001f)
@@ -308,7 +308,7 @@ class TimelineEditorTest {
         viewModel.dragSubtitlePosition(0.15f, -0.20f)
         val afterDrag = viewModel.timelineEditorState.value.subtitleStyle
         assertEquals(0.65f, afterDrag.horizontalPositionFraction, 0.001f)
-        assertEquals(0.65f, afterDrag.verticalPositionFraction, 0.001f)
+        assertEquals(0.55f, afterDrag.verticalPositionFraction, 0.001f)
 
         viewModel.updateSubtitleStyle {
             it.copy(

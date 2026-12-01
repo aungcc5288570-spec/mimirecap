@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +67,7 @@ import com.example.ui.theme.PurpleCardSurface
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate400
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardHomeSection(
     appLanguage: AppLanguage,
@@ -376,11 +379,12 @@ fun DashboardHomeSection(
                     )
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf("4m", "5m", "7m", "8m", "2Hr+").forEach { tag ->
+                    listOf("3m", "5m", "50 Parts", "60 Parts", "Play & Save").forEach { tag ->
                         Surface(
                             color = Obsidian950,
                             shape = CircleShape,

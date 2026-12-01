@@ -183,5 +183,55 @@ class AnimatedCaptionEngineTest {
         assertEquals(-1f, bottomRight.overlayAnchorY)
         assertTrue(bottomRight.backgroundAnchorX > 0f && bottomRight.backgroundAnchorY < 0f)
     }
+
+    @Test
+    fun `normalizeSingleLineText collapses multi-line subtitle cues onto one line`() {
+        val multiline = "  ဒီနေ့ညမှာ\nမထင်မှတ်ထားတဲ့\r\n  အဖြစ်အပျက်ကြီး\tဖြစ်သွားပါတယ်  "
+        assertEquals(
+            "ဒီနေ့ညမှာ မထင်မှတ်ထားတဲ့ အဖြစ်အပျက်ကြီး ဖြစ်သွားပါတယ်",
+            AnimatedCaptionEngine.normalizeSingleLineText(multiline),
+        )
+    }
+
+    @Test
+    fun `computeAutoFitTextSize keeps desired size when text fits and shrinks long text cleanly`() {
+        val fits = AnimatedCaptionEngine.computeAutoFitTextSize(
+            desiredSize = 20f,
+            minSize = 8f,
+            availableWidth = 900f,
+            measuredWidthAtDesired = 500f,
+        )
+        assertEquals(20f, fits, 0.01f)
+
+        val shrunk = AnimatedCaptionEngine.computeAutoFitTextSize(
+            desiredSize = 20f,
+            minSize = 8f,
+            availableWidth = 500f,
+            measuredWidthAtDesired = 1000f,
+            safetyFactor = 1.0f,
+        )
+        assertEquals(10f, shrunk, 0.01f)
+
+        val clampedMin = AnimatedCaptionEngine.computeAutoFitTextSize(
+            desiredSize = 20f,
+            minSize = 9f,
+            availableWidth = 200f,
+            measuredWidthAtDesired = 2000f,
+        )
+        assertEquals(9f, clampedMin, 0.01f)
+    }
+
+    @Test
+    fun `default SubtitleStyleConfig uses full-width dark rounded bar at bottom 25 percent`() {
+        val defaults = SubtitleStyleConfig()
+        assertTrue(AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION in 0.92f..0.96f)
+        assertEquals(0xB8000000L, defaults.backgroundColorArgb)
+        assertEquals(0xFFFFFFFFL, defaults.textColorArgb)
+        assertEquals(0xFF000000L, defaults.borderColorArgb)
+        assertTrue(defaults.borderSizePx >= 2.0f)
+        assertEquals(0.75f, defaults.verticalPositionFraction, 0.001f)
+        assertEquals(0.50f, defaults.horizontalPositionFraction, 0.001f)
+    }
 }
+
 

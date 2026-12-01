@@ -2,10 +2,13 @@ package com.example
 
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.VideoPartSplitterEngine
+import com.example.model.MAX_RECAP_DURATION_MS
+import com.example.model.RECAP_15_MIN_LIMIT_WARNING_MM
 import com.example.model.RecapRequest
 import com.example.model.RecapTargetLanguage
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,8 +80,60 @@ class VideoPartSplitterEngineTest {
 
         assertEquals(2, result.processedChunkCount)
         assertEquals(840_000L, result.durationMs) // 14:00 (2 x 7 min parts)
+        assertFalse(result.isTruncatedAtMaxLimit)
         assertTrue(result.srtCues.isNotEmpty())
         assertEquals(0L, result.srtCues.first().startMs)
         assertTrue(result.srtCues.last().endMs <= 840_000L)
+    }
+
+    @Test
+    fun buildParts_supports3m5mAnd50Or60PartCounts() {
+        val twoHoursMs = 7_200_000L
+        val parts3m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 3)
+        assertEquals(40, parts3m.size)
+        assertEquals(180_000L, parts3m.first().durationMs)
+        assertEquals(twoHoursMs, parts3m.last().endMs)
+
+        val parts50 = VideoPartSplitterEngine.buildPartsByCount(twoHoursMs, targetPartCount = 50)
+        assertEquals(50, parts50.size)
+        assertEquals(0L, parts50.first().startMs)
+        assertEquals(twoHoursMs, parts50.last().endMs)
+        for (i in 1 until parts50.size) {
+            assertEquals(parts50[i - 1].endMs, parts50[i].startMs)
+        }
+
+        val oneHourMs = 3_600_000L
+        val parts60 = VideoPartSplitterEngine.buildPartsByCount(oneHourMs, targetPartCount = 60)
+        assertEquals(60, parts60.size)
+        assertEquals(60_000L, parts60.first().durationMs)
+        assertEquals(oneHourMs, parts60.last().endMs)
+    }
+
+    @Test
+    fun repository_capsSelectedWindowsOver15MinAt900SecondsWithWarning() = runTest {
+        val twoHoursMs = 7_200_000L
+        val parts5m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 5)
+        // Select 4 parts = 20 minutes (> 15 min Recap limit)
+        val picked = parts5m.take(4)
+        val selectedWindows = VideoPartSplitterEngine.buildSelectedRecapWindows(picked)
+
+        val repo = PlaceholderRecapAiRepository()
+        val result = repo.generateLongFormRecap(
+            request = RecapRequest.TextInput(
+                text = "20 minute selected slice sample.",
+                targetLanguage = RecapTargetLanguage.MYANMAR,
+                chunkWindowMinutes = 5,
+                selectedWindows = selectedWindows,
+            ),
+            onProgressDetail = { _, _, _ -> },
+        )
+
+        assertTrue(result.isTruncatedAtMaxLimit)
+        assertEquals(MAX_RECAP_DURATION_MS, result.durationMs)
+        assertEquals(1_200_000L, result.sourceOriginalDurationMs)
+        assertEquals(RECAP_15_MIN_LIMIT_WARNING_MM, result.limitNoticeMessage)
+        assertEquals(3, result.processedChunkCount)
+        assertTrue(result.srtCues.isNotEmpty())
+        assertTrue(result.srtCues.last().endMs <= MAX_RECAP_DURATION_MS)
     }
 }

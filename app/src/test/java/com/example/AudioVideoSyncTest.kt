@@ -250,6 +250,9 @@ class AudioVideoSyncTest {
             watchlistRepository = watchlistRepository,
             apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = ""),
             videoAudioMuxer = com.example.data.VideoAudioMuxer(app, ioDispatcher = testDispatcher),
+            neuralVoiceStore = com.example.data.SharedPreferencesNeuralVoiceStore(app).apply {
+                selectEngine(com.example.model.NeuralVoiceEngineType.DEVICE_TTS)
+            },
         )
 
         val job1 = backgroundScope.launch { viewModel.syncReport.collect {} }
