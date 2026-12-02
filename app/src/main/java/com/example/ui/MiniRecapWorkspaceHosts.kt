@@ -17,6 +17,7 @@ import com.example.data.AppUpdateManager
 import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
 import com.example.model.DashboardTab
+import com.example.model.DashboardTool
 import com.example.model.ProjectDraft
 import com.example.model.RecapUiState
 import com.example.ui.components.AccountTab
@@ -28,6 +29,7 @@ import com.example.ui.components.ResultSection
 import com.example.ui.components.ThumbnailMakerScreen
 import com.example.ui.components.UploadSection
 import com.example.ui.components.VideoTimelineEditorScreen
+import com.example.ui.components.ViralPreCheckScreen
 import java.io.File
 
 @Composable
@@ -46,6 +48,7 @@ internal fun DashboardHomeHost(
         onOpenTimelineEditor = viewModel::openTimelineEditor,
         onOpenThumbnailMaker = { viewModel.openThumbnailMaker() },
         onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
+        onOpenViralPreCheck = viewModel::openViralPreCheck,
         savedDrafts = savedDrafts,
         onResumeDraft = viewModel::resumeProjectDraft,
         onOpenProjectsTab = { viewModel.selectTab(DashboardTab.PROJECTS) },
@@ -72,6 +75,8 @@ internal fun UploadSectionHost(
     val selectedVoice by viewModel.selectedVoice.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val ttsSpeechRate by viewModel.ttsSpeechRate.collectAsStateWithLifecycle()
+    val activeTool by viewModel.activeTool.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -158,6 +163,8 @@ internal fun UploadSectionHost(
         onPreviewVoiceSample = viewModel::previewVoiceSample,
         onStopVoicePreview = viewModel::stopVoicePreview,
         onOpenVoiceSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
+        activeTool = activeTool ?: DashboardTool.RECAP,
+        appLanguage = appLanguage,
     )
 
     ProcessingSection(uiState = uiState)
@@ -529,6 +536,7 @@ internal fun FullScreenOverlaysHost(
     val timelineEditorState by viewModel.timelineEditorState.collectAsStateWithLifecycle()
     val thumbnailMakerState by viewModel.thumbnailMakerState.collectAsStateWithLifecycle()
     val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
+    val viralPreCheckState by viewModel.viralPreCheckState.collectAsStateWithLifecycle()
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
 
     val createTimelineMp4Launcher = rememberLauncherForActivityResult(
@@ -716,7 +724,30 @@ internal fun FullScreenOverlaysHost(
             onTogglePartBadgeOverlay = viewModel::toggleSplitterPartBadge,
             onExportSeparatePartsMp4 = viewModel::exportSplitterSeparatePartsMp4,
             onSaveAllBatchPartsToGallery = viewModel::saveAllSplitterBatchPartsToGallery,
+            onDownloadFullUrlVideo = viewModel::downloadFullSplitterUrlVideoToPhone,
             onCancelBackgroundExport = viewModel::cancelActiveBackgroundExport,
+        )
+    }
+
+    if (viralPreCheckState.isOpen) {
+        ViralPreCheckScreen(
+            state = viralPreCheckState,
+            onClose = viewModel::closeViralPreCheck,
+            onSelectPlatform = viewModel::selectViralPreCheckPlatform,
+            onAutoFillFromProject = viewModel::autoFillViralPreCheckFromProject,
+            onTitleChange = viewModel::updateViralPreCheckTitle,
+            onHookChange = viewModel::updateViralPreCheckHook,
+            onDescriptionChange = viewModel::updateViralPreCheckDescription,
+            onHashtagsChange = viewModel::updateViralPreCheckHashtags,
+            onToggleVoiceover = viewModel::toggleViralPreCheckVoiceover,
+            onToggleVisualShield = viewModel::toggleViralPreCheckShield,
+            onToggleSubtitles = viewModel::toggleViralPreCheckSubtitles,
+            onToggleFairUseDisclaimer = viewModel::toggleViralPreCheckDisclaimer,
+            onRunLocalCheck = viewModel::runLocalViralPreCheck,
+            onRunAiCheck = viewModel::runAiViralPreCheck,
+            onApplySuggestedTitle = viewModel::applyViralPreCheckSuggestedTitle,
+            onApplySuggestedHook = viewModel::applyViralPreCheckSuggestedHook,
+            onApplyRecommendedHashtags = viewModel::applyViralPreCheckRecommendedHashtags,
         )
     }
 }

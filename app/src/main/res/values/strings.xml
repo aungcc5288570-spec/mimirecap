@@ -71,7 +71,8 @@
     <string name="tts_reading_progress">%1$s မှ အပိုဒ် %2$d / %3$d ဖတ်ပြနေသည်…</string>
     <string name="tts_not_ready">စက်၏ အသံထွက်စနစ် (TTS) ပြင်ဆင်နေဆဲဖြစ်ပါသည်။ ခေတ္တစောင့်ပြီး ထပ်နှိပ်ပါ။</string>
     <string name="tts_unavailable">စက်ထဲတွင် အသံထွက်စနစ် (Text-to-Speech) ကို ဖွင့်၍မရပါ။</string>
-    <string name="tts_no_myanmar_pack">စက်ထဲတွင် မြန်မာအသံထွက်ဒေတာ မရှိသေးသောကြောင့် ရရှိနိုင်သော စက်အသံဖြင့် ဖတ်ပြနေပါသည်။</string>
+    <string name="tts_no_myanmar_pack">စက်ထဲတွင် မြန်မာအသံထွက်ဒေတာ မရှိသေးသောကြောင့် English အသံဖြင့် မှားမထွက်စေရန် ပိတ်ထားပါသည်။ Edge Free Burmese Neural ကို အင်တာနက်ဖွင့်၍ အသုံးပြုပါ။</string>
+    <string name="tts_playback_failed">မြန်မာအသံဖိုင် ဖွင့်၍မရပါ။ အင်တာနက်ချိတ်ဆက်မှု စစ်ဆေးပြီး ထပ်မံနှိပ်ပေးပါ။</string>
 
     <string name="action_save_watchlist">Save to Watchlist</string>
     <string name="action_saved_in_watchlist">Saved to Watchlist</string>
@@ -732,6 +733,53 @@
     <string name="capcut_phrase_grouping_label">တစ်ခါပြ စကားလုံး အရေအတွက် (Words / Screen)</string>
     <string name="capcut_pop_strength_label">Word Pop အရွယ် (Bounce Scale)</string>
     <string name="capcut_uppercase_toggle">English စာလုံးကြီး (ALL CAPS) ပြောင်းမည်</string>
+
+    <!-- Original Video to Recap Tool -->
+    <string name="original_to_recap_badge">NEW • STORYTELLER</string>
+    <string name="original_to_recap_workspace_hint_mm">Original Video -> Recap Mode: မူရင်း ရုပ်ရှင်/ဇာတ်လမ်း ဗီဒီယိုမှ ဇာတ်ကောင်မိတ်ဆက်နှင့် ဇာတ်လမ်းစီးဆင်းမှုအပြည့် မြန်မာ Storytelling Recap အဖြစ် တိုက်ရိုက်ပြောင်းလဲပေးပါမည်။</string>
+    <string name="original_to_recap_workspace_hint_en">Original Video -> Recap Mode: Converts raw movie/drama footage and dialogue directly into chronological 3rd-person storytelling narration.</string>
+    <string name="action_original_to_recap">Original Video မှ Recap ပြောင်းမယ်</string>
+
+    <!-- Auto Split URL Video Streaming & Downloading -->
+    <string name="splitter_url_video_ready">URL ဗီဒီယို အဆင်သင့်ဖြစ်ပါပြီ — တိုက်ရိုက်ကြည့်ရှု &amp; အပိုင်းခွဲ Download ဆွဲနိုင်ပါပြီ</string>
+    <string name="splitter_url_no_playable_stream">ဤ Link မှ တိုက်ရိုက် Video stream ဖတ်၍မရပါ။ MP4 / YouTube video link (သို့) ဖုန်းထဲမှ ဗီဒီယိုဖိုင်ကို ထည့်သွင်းပေးပါ။</string>
+    <string name="splitter_downloading_source_video">URL မှ ဗီဒီယိုဖိုင် ဒေါင်းလုဒ်ဆွဲနေသည် (%1$d%%)…</string>
+    <string name="splitter_download_full_video_btn">ဗီဒီယိုအပြည့် Download ဆွဲမည်</string>
+    <string name="splitter_full_video_saved_btn">ဖုန်းထဲသို့ သိမ်းပြီး ✓</string>
+    <string name="splitter_full_video_saved_msg">URL ဗီဒီယိုအပြည့်ကို Gallery (Movies/MiniRecap) ထဲ သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="splitter_url_hls_no_cut">ဤ Link သည် HLS (.m3u8) Live/Playlist format ဖြစ်၍ Preview ကြည့်ရှုနိုင်သော်လည်း MP4 အဖြစ် တိုက်ရိုက်ဖြတ်တောက်မရပါ။</string>
+    <string name="precheck_studio_title">Viral Title &amp; Copyright Pre-Check</string>
+    <string name="precheck_studio_subtitle">Upload မတင်မီ ခေါင်းစဉ် CTR၊ ပထမ ၃ စက္ကန့် Hook နှင့် Copyright အန္တရာယ်ကို စစ်ဆေးပါ</string>
+    <string name="precheck_platform_label">Target Platform</string>
+    <string name="precheck_autofill_btn">လက်ရှိ Recap မှ ဖြည့်မည်</string>
+    <string name="precheck_title_label">Draft Title (ခေါင်းစဉ်)</string>
+    <string name="precheck_title_placeholder">ဥပမာ — ဘာကြောင့် သူတို့အားလုံး ဖုံးကွယ်ထားကြတာလဲ? | ဇာတ်လမ်းအကျဉ်း</string>
+    <string name="precheck_hook_label">Opening 3s Hook (အဖွင့်စကား)</string>
+    <string name="precheck_hook_placeholder">ပထမ ၃ စက္ကန့်အတွင်း ကြည့်ရှုသူ စိတ်ဝင်စားသွားမည့် အဖွင့်စာကြောင်း...</string>
+    <string name="precheck_description_label">Script / Description (အကြောင်းအရာအကျဉ်း)</string>
+    <string name="precheck_hashtags_label">Hashtags</string>
+    <string name="precheck_safeguards_title">Fair-Use &amp; Transformative Safeguards</string>
+    <string name="precheck_toggle_voiceover">မြန်မာ Voiceover ပါဝင်သည်</string>
+    <string name="precheck_toggle_shield">Visual Copyright Shield ဖွင့်ထားသည်</string>
+    <string name="precheck_toggle_subtitles">မြန်မာစာတန်းထိုး (Subtitles) ပါဝင်သည်</string>
+    <string name="precheck_toggle_disclaimer">Fair Use Disclaimer ထည့်သွင်းမည်</string>
+    <string name="precheck_run_local_btn">Instant Score စစ်မည်</string>
+    <string name="precheck_run_ai_btn">AI Deep Pre-Check (Gemini)</string>
+    <string name="precheck_analyzing_ai">Gemini AI ဖြင့် စစ်ဆေးနေသည်…</string>
+    <string name="precheck_ctr_score_title">Viral CTR ရမှတ်</string>
+    <string name="precheck_safety_score_title">Copyright ဘေးကင်းမှု</string>
+    <string name="precheck_hook_feedback_title">ပထမ ၃ စက္ကန့် Hook သုံးသပ်ချက်</string>
+    <string name="precheck_copyright_flags_title">Copyright &amp; Policy စစ်ဆေးချက်</string>
+    <string name="precheck_title_analysis_title">ခေါင်းစဉ် အားသာချက်နှင့် သတိပြုရန်</string>
+    <string name="precheck_suggested_titles_title">AI အကြံပြု High-CTR Safe Titles</string>
+    <string name="precheck_suggested_hooks_title">အားကောင်းသော အဖွင့် Hook များ</string>
+    <string name="precheck_safe_desc_title">Safe Fair-Use Description &amp; Hashtags</string>
+    <string name="precheck_apply_btn">သုံးမည်</string>
+    <string name="precheck_copy_btn">ကူးယူ</string>
+    <string name="precheck_copied_msg">Clipboard ထဲသို့ ကူးယူပြီးပါပြီ</string>
+    <string name="precheck_applied_title_msg">အကြံပြု Title ကို အသုံးပြုပြီး အမှတ်ပြန်စစ်ပေးထားပါသည်</string>
+    <string name="precheck_applied_hook_msg">အဖွင့် Hook အသစ်ကို အသုံးပြုပြီးပါပြီ</string>
+    <string name="precheck_autofilled_msg">လက်ရှိ Recap Project ဒေတာများကို ဖြည့်သွင်းပြီးပါပြီ</string>
 </resources>
 
 

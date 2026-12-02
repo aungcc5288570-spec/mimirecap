@@ -13,8 +13,6 @@ import com.example.model.RecapRequest
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
 import com.example.model.RecapTimeWindow
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -23,11 +21,22 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val GEMINI_TAG = "GeminiRecapAiRepo"
+
+internal class GeminiApiHttpException(
+    val httpCode: Int,
+    val apiStatus: String,
+    message: String,
+) : IllegalStateException(message)
 
 /**
  * Gemini API-powered implementation of [RecapAiRepository].
@@ -59,20 +68,34 @@ class GeminiRecapAiRepository(
     private val customTextGenerator: (suspend (apiKey: String, modelId: String, prompt: String) -> String)? = null,
 ) : RecapAiRepository {
 
-    private fun buildModel(apiKey: String): GenerativeModel {
+    private fun callGeminiGenerateContentRest(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+    ): String {
         val activeKey = apiKey.trim()
         require(GeminiApiKeyValidator.isValid(activeKey)) {
             ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT
         }
-        return GenerativeModel(
-            modelName = modelProvider().modelId,
-            apiKey = activeKey,
-            generationConfig = generationConfig {
-                temperature = 0.7f
-                topP = 0.95f
-                maxOutputTokens = 4096
+        val cleanModel = modelId.trim().removePrefix("models/")
+            .ifBlank { GeminiModelOption.FLASH_2_5.modelId }
+        val encodedKey = URLEncoder.encode(activeKey, "UTF-8")
+        val url = "$GEMINI_REST_BASE/$cleanModel:generateContent?key=$encodedKey"
+        val payloadJson = buildGenerateContentJsonPayload(prompt)
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw parseGeminiErrorResponseSafely(response.code, rawBody)
             }
-        )
+            return parseGeminiGenerateContentTextSafely(rawBody)
+        }
     }
 
     override suspend fun generateBurmeseRecap(
@@ -523,33 +546,61 @@ class GeminiRecapAiRepository(
             rawCandidates.drop(offset) + rawCandidates.take(offset)
         }
 
-        val modelId = modelProvider().modelId
+        val preferredModelId = modelProvider().modelId
+        val modelChain = buildModelFallbackSequence(preferredModelId)
         var lastError: Exception? = null
 
         for ((pos, candidate) in orderedCandidates.withIndex()) {
             val (slotIndex, rawApiKey) = candidate
             val apiKey = rawApiKey.trim()
-            try {
-                val text = if (customTextGenerator != null) {
-                    customTextGenerator.invoke(apiKey, modelId, prompt)
-                } else {
-                    buildModel(apiKey).generateContent(prompt).text.orEmpty()
-                }.trim()
-                if (text.isBlank()) {
-                    throw IllegalStateException("Gemini returned an empty response")
+            var failedOnlyWith404 = false
+
+            for ((mIdx, activeModelId) in modelChain.withIndex()) {
+                try {
+                    val text = if (customTextGenerator != null) {
+                        customTextGenerator.invoke(apiKey, activeModelId, prompt)
+                    } else {
+                        callGeminiGenerateContentRest(
+                            apiKey = apiKey,
+                            modelId = activeModelId,
+                            prompt = prompt,
+                        )
+                    }.trim()
+                    if (text.isBlank()) {
+                        throw IllegalStateException("Gemini returned an empty response")
+                    }
+                    return text
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (isModelNotFoundError(e) && mIdx < modelChain.lastIndex) {
+                        logWarn(
+                            "Gemini model $activeModelId returned 404/NOT_FOUND on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; trying ${modelChain[mIdx + 1]} without marking key limited",
+                            e,
+                        )
+                        continue
+                    }
+                    if (isModelNotFoundError(e)) {
+                        failedOnlyWith404 = true
+                        logWarn(
+                            "All fallback Gemini models returned 404 on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; preserving key quota",
+                            e,
+                        )
+                        break
+                    }
+                    logWarn(
+                        "Gemini request failed on Key #${if (slotIndex >= 0) slotIndex + 1 else 0} ($activeModelId): ${e.message}",
+                        e,
+                    )
+                    if (isGeminiKeyLimitOrAuthError(e) && slotIndex >= 0) {
+                        onGeminiSlotLimitReached(slotIndex)
+                    }
+                    break
                 }
-                return text
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                logWarn(
-                    "Gemini request failed on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}: ${e.message}",
-                    e,
-                )
-                if (isGeminiKeyLimitOrAuthError(e) && slotIndex >= 0) {
-                    onGeminiSlotLimitReached(slotIndex)
-                }
+            }
+
+            if (!failedOnlyWith404) {
                 val nextCandidate = orderedCandidates.getOrNull(pos + 1)
                 if (nextCandidate != null) {
                     val fromLabel = if (slotIndex >= 0) "Key #${slotIndex + 1}" else "Env Key"
@@ -616,7 +667,7 @@ class GeminiRecapAiRepository(
         generateTextWithGeminiFailover(prompt = prompt, workerIndex = 0)
     }
 
-    private fun buildChunkPrompt(
+    internal fun buildChunkPrompt(
         request: RecapRequest,
         sourceTitle: String,
         durationMs: Long,
@@ -631,6 +682,7 @@ class GeminiRecapAiRepository(
         val urlRequest = request as? RecapRequest.VideoUrl
         val rawUrl = urlRequest?.url?.trim().orEmpty()
         val urlMeta = urlRequest?.extractedMetadata
+        val localInfo = (request as? RecapRequest.LocalVideo)?.info
         val isMultiPart = window.totalChunks > 1
         val viralConfig = ViralHookScriptEngine.extractConfig(request)
         val viralDirective = ViralHookScriptEngine.buildScriptDirective(
@@ -641,12 +693,23 @@ class GeminiRecapAiRepository(
         )
 
         return buildString {
-            append("You are Mini Recap's expert translator and viral movie recap scriptwriter. ")
+            append(
+                if (toolUsed == DashboardTool.ORIGINAL_TO_RECAP) {
+                    "You are Mini Recap's expert Original-Video-to-Story-Recap narrator (converting raw original movie/drama/series footage & dialogue directly into an engaging third-person storytelling recap, NOT remixing an existing recap). "
+                } else {
+                    "You are Mini Recap's expert translator and viral movie recap scriptwriter. "
+                }
+            )
             append("Target output language: ${targetLang.promptName}. ")
             append(targetLang.spokenRule)
             append(" ")
             append(viralDirective)
             append(" Source: \"$sourceTitle\" (total duration: ${SrtFormatter.formatDurationReadable(durationMs)}). ")
+            val w = localInfo?.width ?: 0
+            val h = localInfo?.height ?: 0
+            if (w > 0 && h > 0) {
+                append("Original video spec: ${w}x${h}. ")
+            }
             if (!urlMeta?.authorOrSite.isNullOrBlank()) {
                 append("Creator/Publisher: \"${urlMeta?.authorOrSite}\". ")
             }
@@ -669,6 +732,8 @@ class GeminiRecapAiRepository(
                 when (toolUsed) {
                     DashboardTool.NEWS_VIDEO -> "Adapt into $paraTarget spoken news-style paragraphs in ${targetLang.promptName}."
                     DashboardTool.RECAP_TO_RECAP -> "Rewrite and remix into $paraTarget punchy narrative paragraphs in ${targetLang.promptName}."
+                    DashboardTool.ORIGINAL_TO_RECAP ->
+                        "Transform this raw original video into $paraTarget chronological third-person storytelling recap paragraphs in ${targetLang.promptName}: clearly introduce each character when they appear, turn raw dialogue and scenes into natural voice-over narrative (never literal line-by-line screenplay/subtitles), connect cause-and-effect plot beats smoothly, and build toward key turning points."
                     DashboardTool.DUBBING -> "Adapt into $paraTarget rhythmic voice-over dubbing lines in ${targetLang.promptName}."
                     DashboardTool.SUBTITLES, DashboardTool.SRT -> "Create $paraTarget concise subtitle-ready paragraphs in ${targetLang.promptName}."
                     else -> "Summarize and translate into $paraTarget vivid spoken recap paragraphs in ${targetLang.promptName}."
@@ -760,7 +825,160 @@ class GeminiRecapAiRepository(
     }
 
     companion object {
+        const val GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+        const val PRIMARY_FLASH_MODEL_ID = "gemini-3.8-flash"
+
+        fun buildModelFallbackSequence(preferredModelId: String): List<String> {
+            return listOf(
+                preferredModelId.trim().removePrefix("models/"),
+                PRIMARY_FLASH_MODEL_ID,
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-flash-latest",
+            ).filter { it.isNotEmpty() }.distinct()
+        }
+
+        fun buildGenerateContentJsonPayload(prompt: String): String {
+            val escaped = NeuralVoiceEngine.escapeJsonString(prompt)
+            return """{"contents":[{"parts":[{"text":"$escaped"}]}],"generationConfig":{"temperature":0.7,"topP":0.95,"maxOutputTokens":4096}}"""
+        }
+
+        internal fun parseGeminiGenerateContentTextSafely(rawBody: String): String {
+            if (rawBody.isBlank()) return ""
+            val orgJsonText = runCatching {
+                val root = JSONObject(rawBody)
+                val candidates = root.optJSONArray("candidates") ?: return@runCatching ""
+                if (candidates.length() == 0) return@runCatching ""
+                val firstCandidate = candidates.optJSONObject(0) ?: return@runCatching ""
+                val content = firstCandidate.optJSONObject("content") ?: return@runCatching ""
+                val parts = content.optJSONArray("parts") ?: return@runCatching ""
+                buildString {
+                    for (i in 0 until parts.length()) {
+                        val partText = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                        if (partText.isNotEmpty()) {
+                            if (isNotEmpty()) append('\n')
+                            append(partText)
+                        }
+                    }
+                }.trim()
+            }.getOrNull()
+            if (!orgJsonText.isNullOrEmpty()) return orgJsonText
+
+            // Pure-Kotlin fallback parser (handles escaped quotes/newlines safely without org.json dependency)
+            val textFieldRegex = Regex(""""text"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            return textFieldRegex.findAll(rawBody)
+                .map { unescapeJsonString(it.groupValues[1]) }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+                .trim()
+        }
+
+        internal fun parseGeminiErrorResponseSafely(
+            httpCode: Int,
+            rawBody: String,
+        ): GeminiApiHttpException {
+            val orgJsonParsed = runCatching {
+                val root = JSONObject(rawBody)
+                val errObj = root.optJSONObject("error") ?: root
+                val code = errObj.optInt("code", httpCode)
+                val status = errObj.optString("status", "").trim()
+                val msg = errObj.optString("message", "").trim()
+                val detailsHint = errObj.optJSONArray("details")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { idx ->
+                        arr.optJSONObject(idx)?.optString("reason")?.takeIf { it.isNotBlank() }
+                    }.joinToString(", ")
+                }.orEmpty()
+                val composed = buildString {
+                    append("HTTP ").append(code)
+                    if (status.isNotEmpty()) append(" ").append(status)
+                    if (msg.isNotEmpty()) append(": ").append(msg)
+                    if (detailsHint.isNotEmpty()) append(" [").append(detailsHint).append("]")
+                }
+                GeminiApiHttpException(
+                    httpCode = code,
+                    apiStatus = status,
+                    message = composed.ifBlank { "HTTP $httpCode Gemini API error" },
+                )
+            }.getOrNull()
+            if (orgJsonParsed != null) return orgJsonParsed
+
+            val parsedCode = Regex(""""code"\s*:\s*(\d+)""").find(rawBody)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: httpCode
+            val parsedStatus = Regex(""""status"\s*:\s*"((?:\\.|[^"\\])*)"""").find(rawBody)?.groupValues?.getOrNull(1)
+                ?.let { unescapeJsonString(it).trim() }.orEmpty()
+                .ifEmpty { if (parsedCode == 404) "NOT_FOUND" else "" }
+            val parsedMsg = Regex(""""message"\s*:\s*"((?:\\.|[^"\\])*)"""").find(rawBody)?.groupValues?.getOrNull(1)
+                ?.let { unescapeJsonString(it).trim() }.orEmpty()
+            val message = buildString {
+                append("HTTP ").append(parsedCode)
+                if (parsedStatus.isNotEmpty()) append(" ").append(parsedStatus)
+                if (parsedMsg.isNotEmpty()) append(": ").append(parsedMsg)
+            }.ifBlank {
+                "HTTP $httpCode: ${rawBody.replace('\n', ' ').trim().take(240).ifEmpty { "Gemini request failed" }}"
+            }
+            return GeminiApiHttpException(
+                httpCode = parsedCode,
+                apiStatus = parsedStatus,
+                message = message,
+            )
+        }
+
+        private fun unescapeJsonString(raw: String): String {
+            if (!raw.contains('\\')) return raw
+            val sb = StringBuilder(raw.length)
+            var i = 0
+            while (i < raw.length) {
+                val ch = raw[i]
+                if (ch == '\\' && i + 1 < raw.length) {
+                    val next = raw[i + 1]
+                    when (next) {
+                        '"' -> { sb.append('"'); i += 2 }
+                        '\\' -> { sb.append('\\'); i += 2 }
+                        '/' -> { sb.append('/'); i += 2 }
+                        'b' -> { sb.append('\b'); i += 2 }
+                        'n' -> { sb.append('\n'); i += 2 }
+                        'r' -> { sb.append('\r'); i += 2 }
+                        't' -> { sb.append('\t'); i += 2 }
+                        'u' -> {
+                            if (i + 5 < raw.length) {
+                                val hex = raw.substring(i + 2, i + 6).toIntOrNull(16)
+                                if (hex != null) {
+                                    sb.append(hex.toChar())
+                                    i += 6
+                                    continue
+                                }
+                            }
+                            sb.append(next)
+                            i += 2
+                        }
+                        else -> { sb.append(next); i += 2 }
+                    }
+                } else {
+                    sb.append(ch)
+                    i++
+                }
+            }
+            return sb.toString()
+        }
+
+        internal fun isModelNotFoundError(e: Throwable): Boolean {
+            val sequence = generateSequence(e) { it.cause }.toList()
+            if (sequence.any { it is GeminiApiHttpException && (it.httpCode == 404 || it.apiStatus.equals("NOT_FOUND", ignoreCase = true)) }) {
+                return true
+            }
+            val msg = sequence.mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+            return msg.contains("http 404") ||
+                msg.contains(" 404 ") ||
+                msg.startsWith("404 ") ||
+                msg.contains("not_found") ||
+                msg.contains("is not found") ||
+                (msg.contains("models/") && msg.contains("not found")) ||
+                (msg.contains("details") && msg.contains("googleclouderror"))
+        }
+
         internal fun isGeminiKeyLimitOrAuthError(e: Throwable): Boolean {
+            if (isModelNotFoundError(e)) return false
             val msg = generateSequence(e) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" | ")
@@ -780,8 +998,7 @@ class GeminiRecapAiRepository(
                 msg.contains("resource exhausted") ||
                 msg.contains("exceeded") ||
                 msg.contains("leaked") ||
-                msg.contains("suspended") ||
-                msg.contains("not found")
+                msg.contains("suspended")
         }
     }
 }

@@ -79,7 +79,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SrtFormatter
+import com.example.model.AppLanguage
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.DashboardTool
 import com.example.model.ExtractedUrlMetadata
 import com.example.model.GeminiTtsModelOption
 import com.example.model.ImportedSrtDocument
@@ -170,6 +172,8 @@ fun UploadSection(
     onPreviewVoiceSample: (String, NeuralVoicePreset?) -> Unit = { _, _ -> },
     onStopVoicePreview: () -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
+    activeTool: DashboardTool = DashboardTool.RECAP,
+    appLanguage: AppLanguage = AppLanguage.MM,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -188,6 +192,39 @@ fun UploadSection(
                 title = stringResource(R.string.section_upload_title),
                 subtitle = stringResource(R.string.section_upload_subtitle),
             )
+
+            if (activeTool == DashboardTool.ORIGINAL_TO_RECAP) {
+                Surface(
+                    color = PurpleTintDark,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("original_to_recap_mode_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (appLanguage == AppLanguage.MM) {
+                                stringResource(R.string.original_to_recap_workspace_hint_mm)
+                            } else {
+                                stringResource(R.string.original_to_recap_workspace_hint_en)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Gold300,
+                        )
+                    }
+                }
+            }
 
             // Segmented Input Mode Switcher
             InputModeTabs(
@@ -355,7 +392,11 @@ fun UploadSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.action_recap),
+                        text = if (activeTool == DashboardTool.ORIGINAL_TO_RECAP) {
+                            stringResource(R.string.action_original_to_recap)
+                        } else {
+                            stringResource(R.string.action_recap)
+                        },
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

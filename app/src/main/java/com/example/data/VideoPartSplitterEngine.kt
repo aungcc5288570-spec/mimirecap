@@ -169,10 +169,21 @@ object VideoPartSplitterEngine {
         context: Context,
         videoUri: Uri,
         timestampMs: Long,
+        headers: Map<String, String> = emptyMap(),
     ): Bitmap? = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(context, videoUri)
+            val scheme = videoUri.scheme?.lowercase().orEmpty()
+            if (scheme == "http" || scheme == "https") {
+                val resolvedHeaders = if (headers.isEmpty()) {
+                    mapOf("User-Agent" to UrlVideoDownloader.DEFAULT_VIDEO_UA)
+                } else {
+                    headers
+                }
+                retriever.setDataSource(videoUri.toString(), resolvedHeaders)
+            } else {
+                retriever.setDataSource(context, videoUri)
+            }
             val frame = retriever.getFrameAtTime(
                 timestampMs.coerceAtLeast(0L) * 1_000L,
                 MediaMetadataRetriever.OPTION_CLOSEST_SYNC,

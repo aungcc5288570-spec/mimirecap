@@ -15,6 +15,7 @@ data class SplitterPreviewTarget(
     val endMs: Long,
     val exportedFilePath: String? = null,
     val sourceUri: Uri? = null,
+    val sourceHeaders: Map<String, String> = emptyMap(),
 ) {
     val durationMs: Long
         get() = (endMs - startMs).coerceAtLeast(1_000L)
@@ -35,6 +36,13 @@ data class EpisodeSplitterState(
     val sourceTitle: String = "",
     val sourceVideoUri: Uri? = null,
     val sourceUrl: String = "",
+    val playableStreamUrl: String? = null,
+    val playableStreamHeaders: Map<String, String> = emptyMap(),
+    val videoThumbnailUrl: String? = null,
+    val urlSourceKind: UrlSourceKind? = null,
+    val isDownloadingSourceVideo: Boolean = false,
+    val sourceDownloadProgress: Float = 0f,
+    val isFullUrlVideoSavedToPhone: Boolean = false,
     val totalDurationMs: Long = 0L,
     val splitMode: SplitterSplitMode = SplitterSplitMode.BY_DURATION,
     val chunkMinutes: Int = 3,
@@ -67,4 +75,7 @@ data class EpisodeSplitterState(
 
     val selectedTotalDurationMs: Long
         get() = selectedParts.sumOf { it.durationMs }
+
+    val hasPlayableSource: Boolean
+        get() = sourceVideoUri != null || !playableStreamUrl.isNullOrBlank()
 }

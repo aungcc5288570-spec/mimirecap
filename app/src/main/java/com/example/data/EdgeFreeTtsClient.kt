@@ -70,7 +70,7 @@ class EdgeFreeTtsClient(
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
         val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
         val presetTimbre = resolveTimbreForVoice(resolvedVoice)
-        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.84f, 1.16f)
+        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.80f, 1.20f)
         val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.75f, 1.45f)
         val chunks = splitTextForFreeTts(spokenText, maxChars = 420)
         val combinedMp3 = ByteArrayOutputStream()
@@ -95,7 +95,8 @@ class EdgeFreeTtsClient(
             }
 
             if (edgeAudio != null && edgeAudio.isNotEmpty()) {
-                combinedMp3.write(edgeAudio)
+                val cleanEdge = if (combinedMp3.size() > 0) stripLeadingId3v2Header(edgeAudio) else edgeAudio
+                combinedMp3.write(cleanEdge)
                 continue
             }
 
@@ -111,7 +112,8 @@ class EdgeFreeTtsClient(
 
             if (googleAudio != null && googleAudio.isNotEmpty()) {
                 anyGoogleFallback = true
-                combinedMp3.write(googleAudio)
+                val cleanGoogle = if (combinedMp3.size() > 0) stripLeadingId3v2Header(googleAudio) else googleAudio
+                combinedMp3.write(cleanGoogle)
             }
         }
 
@@ -168,13 +170,13 @@ class EdgeFreeTtsClient(
             pitch = effectiveCachePitch,
             text = spokenText,
         )
-        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v2_$cacheKey.mp3") }
+        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v4_$cacheKey.mp3") }
         if (cachedEdgeWs != null && cachedEdgeWs.exists() && cachedEdgeWs.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedEdgeWs.copyTo(outMp3File, overwrite = true)
             return EdgeSynthesizedFileResult(mp3File = outMp3File, usedGoogleFallback = false)
         }
-        val cachedGoogleFallback = cacheDir?.let { File(it, "edgegf_v2_$cacheKey.mp3") }
+        val cachedGoogleFallback = cacheDir?.let { File(it, "edgegf_v4_$cacheKey.mp3") }
         if (cachedGoogleFallback != null && cachedGoogleFallback.exists() && cachedGoogleFallback.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedGoogleFallback.copyTo(outMp3File, overwrite = true)
@@ -211,7 +213,8 @@ class EdgeFreeTtsClient(
     ): ByteArray {
         val connectionId = UUID.randomUUID().toString().replace("-", "")
         val requestId = UUID.randomUUID().toString().replace("-", "")
-        val secMsGec = generateSecMsGec()
+        val correctedEpochSec = (System.currentTimeMillis() / 1000L) + clockSkewSeconds
+        val secMsGec = generateSecMsGec(correctedEpochSec)
         val wssUrl = "$EDGE_WSS_URL?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
             "&Sec-MS-GEC=$secMsGec" +
             "&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION" +
@@ -223,8 +226,8 @@ class EdgeFreeTtsClient(
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
             .header("Origin", EDGE_ORIGIN)
-            .header("Cookie", "muid=$muid")
-            .header("Accept-Language", "my,en-US;q=0.9,en;q=0.8")
+            .header("Cookie", "muid=$muid;")
+            .header("Accept-Language", "en-US,en;q=0.9")
             .header("User-Agent", EDGE_USER_AGENT)
             .build()
 
@@ -279,6 +282,7 @@ class EdgeFreeTtsClient(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    adjustClockSkewFromHttpDate(response?.header("Date"))
                     val detail = response?.let { "HTTP ${it.code} ${it.message}" } ?: (t.message ?: "WebSocket error")
                     failure = IllegalStateException("Edge TTS failed ($detail)", t)
                     latch.countDown()
@@ -303,15 +307,16 @@ class EdgeFreeTtsClient(
         voiceName: String,
     ): ByteArray {
         val langCode = mapVoiceToGoogleLang(voiceName, text)
-        val smallChunks = splitTextForFreeTts(text, maxChars = 175)
+        val maxChunkChars = if (langCode == "my" || containsMyanmarScript(text)) 90 else 160
+        val smallChunks = splitTextForFreeTts(text, maxChars = maxChunkChars)
         val combined = ByteArrayOutputStream()
         var lastError: Throwable? = null
 
-        for (sub in smallChunks) {
+        for ((idx, sub) in smallChunks.withIndex()) {
             val encodedQ = URLEncoder.encode(sub, "UTF-8")
             val candidateUrls = listOf(
-                "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$langCode&q=$encodedQ",
-                "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=$langCode&q=$encodedQ",
+                "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$langCode&total=${smallChunks.size}&idx=$idx&textlen=${sub.length}&ttsspeed=0.95&q=$encodedQ",
+                "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=$langCode&total=${smallChunks.size}&idx=$idx&textlen=${sub.length}&ttsspeed=0.95&q=$encodedQ",
             )
             var wrote = false
             for (url in candidateUrls) {
@@ -335,7 +340,8 @@ class EdgeFreeTtsClient(
                 }.getOrNull()
 
                 if (bytes != null && bytes.isNotEmpty()) {
-                    combined.write(bytes)
+                    val cleanSub = if (combined.size() > 0) stripLeadingId3v2Header(bytes) else bytes
+                    combined.write(cleanSub)
                     wrote = true
                     break
                 }
@@ -365,6 +371,34 @@ class EdgeFreeTtsClient(
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
 
         private const val WIN_EPOCH_OFFSET_SECONDS = 11_644_473_600L
+
+        @Volatile
+        private var clockSkewSeconds: Long = 0L
+
+        private fun adjustClockSkewFromHttpDate(dateHeader: String?) {
+            if (dateHeader.isNullOrBlank()) return
+            runCatching {
+                val rfc1123 = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+                val serverMs = rfc1123.parse(dateHeader.trim())?.time ?: return
+                clockSkewSeconds = (serverMs - System.currentTimeMillis()) / 1000L
+            }
+        }
+
+        private fun stripLeadingId3v2Header(bytes: ByteArray): ByteArray {
+            if (bytes.size > 10 &&
+                bytes[0] == 'I'.code.toByte() &&
+                bytes[1] == 'D'.code.toByte() &&
+                bytes[2] == '3'.code.toByte()
+            ) {
+                val tagSize = ((bytes[6].toInt() and 0x7F) shl 21) or
+                    ((bytes[7].toInt() and 0x7F) shl 14) or
+                    ((bytes[8].toInt() and 0x7F) shl 7) or
+                    (bytes[9].toInt() and 0x7F)
+                val offset = (10 + tagSize).coerceAtMost(bytes.size)
+                return bytes.copyOfRange(offset, bytes.size)
+            }
+            return bytes
+        }
 
         private fun safeLogW(msg: String) {
             try {
@@ -410,10 +444,12 @@ class EdgeFreeTtsClient(
             return if (pct >= 0) "+$pct%" else "$pct%"
         }
 
-        fun formatEdgePitchHz(pitch: Float): String {
-            val hz = ((pitch.coerceIn(0.50f, 1.50f) - 1.0f) * 40f).roundToInt()
-            return if (hz >= 0) "+${hz}Hz" else "${hz}Hz"
+        fun formatEdgePitchPercent(pitch: Float): String {
+            val pct = ((pitch.coerceIn(0.50f, 1.50f) - 1.0f) * 100f).roundToInt()
+            return if (pct >= 0) "+$pct%" else "$pct%"
         }
+
+        fun formatEdgePitchHz(pitch: Float): String = formatEdgePitchPercent(pitch)
 
         fun buildEdgeSpeechConfigMessage(timestamp: String = formatEdgeTimestamp()): String {
             return "X-Timestamp:$timestamp\r\n" +
@@ -439,8 +475,8 @@ class EdgeFreeTtsClient(
             val rawVoice = baseVoiceId(voiceName)
             val localeTag = extractLocaleTag(rawVoice)
             val rateStr = formatEdgeRatePercent(speechRate)
-            val pitchStr = formatEdgePitchHz(pitch)
-            val escaped = injectNaturalBurmeseSsmlBreaks(escapeXml(text.trim()))
+            val pitchStr = formatEdgePitchPercent(pitch)
+            val escaped = escapeXml(text.trim())
             return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$localeTag'>" +
                 "<voice name='$rawVoice'>" +
                 "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escaped</prosody>" +
@@ -720,7 +756,7 @@ class EdgeFreeTtsClient(
             pitch: Float,
             text: String,
         ): String {
-            val raw = "EDGE2|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchHz(pitch)}|$text"
+            val raw = "EDGE4|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchPercent(pitch)}|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }

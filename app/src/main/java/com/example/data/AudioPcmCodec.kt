@@ -294,7 +294,11 @@ object AndroidAudioCodecHelper {
     ): ShortArray? {
         val extractor = MediaExtractor()
         return try {
-            extractor.setDataSource(context, sourceUri, null)
+            if (sourceUri.scheme == "file" && !sourceUri.path.isNullOrBlank()) {
+                extractor.setDataSource(sourceUri.path!!)
+            } else {
+                extractor.setDataSource(context, sourceUri, null)
+            }
             val audioTrackIndex = (0 until extractor.trackCount).firstOrNull { idx ->
                 extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: return null
@@ -322,9 +326,11 @@ object AndroidAudioCodecHelper {
             var inputDone = false
             var outputDone = false
             var outputSampleRate = inputSampleRate
+            var loopCount = 0
+            val maxLoops = 25_000
 
             try {
-                while (!outputDone) {
+                while (!outputDone && loopCount++ < maxLoops) {
                     if (!inputDone) {
                         val inIdx = codec.dequeueInputBuffer(10_000L)
                         if (inIdx >= 0) {
@@ -372,10 +378,10 @@ object AndroidAudioCodecHelper {
             }
 
             val bytes = pcmOut.toByteArray()
-            if (bytes.isEmpty()) return null
+            if (bytes.size < 2) return null
 
             val totalShorts = bytes.size / 2
-            val shortBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val shortBuf = ByteBuffer.wrap(bytes, 0, totalShorts * 2).order(ByteOrder.LITTLE_ENDIAN)
             val mono = if (decodedChannels == 1) {
                 ShortArray(totalShorts) { shortBuf.short }
             } else {

@@ -295,5 +295,25 @@ class NeuralVoiceEngineTest {
         )
         assertEquals(wave.size, shapedMale.size)
         assertTrue(shapedMale.any { it.toInt() != 0 })
+
+        val azureWithBreaks = NeuralVoiceEngine.buildAzureSsml(
+            text = "မင်္ဂလာပါ။ နီလာပါ၊ ဇာတ်လမ်းစမယ်",
+            voiceName = "my-MM-NilarNeural",
+        )
+        assertTrue(azureWithBreaks.contains("။<break time='230ms'/>"))
+        assertTrue(azureWithBreaks.contains("၊<break time='120ms'/>"))
+
+        val edgeMalePresets = NeuralVoicePresets.presetsForGender(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            gender = com.example.model.VoiceGender.MALE,
+            burmeseOnly = true,
+        )
+        val edgeFemalePresets = NeuralVoicePresets.presetsForGender(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            gender = com.example.model.VoiceGender.FEMALE,
+            burmeseOnly = true,
+        )
+        assertTrue(edgeMalePresets.all { it.timbre.googleFallbackPitch in 0.64f..0.76f })
+        assertTrue(edgeFemalePresets.all { it.timbre.googleFallbackPitch >= 0.95f })
     }
 }

@@ -1,6 +1,13 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.view.Surface as AndroidSurface
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +53,7 @@ import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -63,6 +72,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -70,7 +81,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,9 +101,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.SrtFormatter
+import com.example.data.UrlVideoDownloader
 import com.example.data.VideoPartSplitterEngine
+import kotlinx.coroutines.delay
 import com.example.model.BatchExportedPartItem
 import com.example.model.DeviceSaveState
 import com.example.model.EpisodeSplitterState
@@ -148,6 +170,7 @@ fun EpisodeSplitterScreen(
     onTogglePartBadgeOverlay: (Boolean) -> Unit = {},
     onExportSeparatePartsMp4: () -> Unit = {},
     onSaveAllBatchPartsToGallery: () -> Unit = {},
+    onDownloadFullUrlVideo: () -> Unit = {},
     onCancelBackgroundExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -250,7 +273,7 @@ fun EpisodeSplitterScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (state.sourceVideoUri != null) {
+                        text = if (state.hasPlayableSource) {
                             stringResource(R.string.splitter_change_video_btn)
                         } else {
                             "Pick Video"
@@ -276,9 +299,12 @@ fun EpisodeSplitterScreen(
             item {
                 SplitterSourceCard(
                     state = state,
+                    isPreviewDialogOpen = activePreview != null,
+                    isAnyExportRunning = isAnyExportRunning,
                     onPickVideo = onPickVideo,
                     onSourceUrlChange = onSourceUrlChange,
                     onInspectUrl = onInspectUrl,
+                    onDownloadFullUrlVideo = onDownloadFullUrlVideo,
                 )
             }
 
@@ -411,9 +437,9 @@ fun EpisodeSplitterScreen(
                 ) { part ->
                     val thumbnail = state.partThumbnails[part.partNumber]
                     val exportedItem = state.batchSeparateParts.firstOrNull { it.partNumber == part.partNumber }
-                    val canPreviewOrDownload = state.sourceVideoUri != null || exportedItem != null
-                    LaunchedEffect(part.partNumber, state.sourceVideoUri) {
-                        if (state.sourceVideoUri != null && thumbnail == null) {
+                    val canPreviewOrDownload = state.hasPlayableSource || exportedItem != null
+                    LaunchedEffect(part.partNumber, state.sourceVideoUri, state.playableStreamUrl) {
+                        if (state.hasPlayableSource && thumbnail == null) {
                             onRequestPartThumbnail(part.partNumber)
                         }
                     }
@@ -477,7 +503,7 @@ fun EpisodeSplitterScreen(
                     )
                 }
 
-                if (state.sourceVideoUri != null) {
+                if (state.hasPlayableSource) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -635,9 +661,12 @@ fun EpisodeSplitterScreen(
 @Composable
 private fun SplitterSourceCard(
     state: EpisodeSplitterState,
+    isPreviewDialogOpen: Boolean,
+    isAnyExportRunning: Boolean,
     onPickVideo: () -> Unit,
     onSourceUrlChange: (String) -> Unit,
     onInspectUrl: () -> Unit,
+    onDownloadFullUrlVideo: () -> Unit,
 ) {
     Surface(
         color = PurpleCardSurface,
@@ -666,47 +695,81 @@ private fun SplitterSourceCard(
                     )
                 }
             } else if (state.totalDurationMs > 0L) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val coverThumb = state.partThumbnails[1]
-                    Box(
-                        modifier = Modifier
-                            .size(width = 88.dp, height = 56.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Obsidian950)
-                            .border(1.dp, Gold400.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center,
+                val playerUri = state.sourceVideoUri
+                    ?: state.playableStreamUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                if (playerUri != null) {
+                    SplitterInlineSourcePlayer(
+                        sourceUri = playerUri,
+                        sourceHeaders = state.playableStreamHeaders,
+                        fallbackThumbnail = state.partThumbnails[1],
+                        totalDurationMs = state.totalDurationMs,
+                        pauseSignal = isPreviewDialogOpen,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (coverThumb != null) {
-                            Image(
-                                bitmap = coverThumb.asImageBitmap(),
-                                contentDescription = state.sourceTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                        val coverThumb = state.partThumbnails[1]
+                        Box(
+                            modifier = Modifier
+                                .size(width = 88.dp, height = 56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Obsidian950)
+                                .border(1.dp, Gold400.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (coverThumb != null) {
+                                Image(
+                                    bitmap = coverThumb.asImageBitmap(),
+                                    contentDescription = state.sourceTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Movie,
+                                    contentDescription = null,
+                                    tint = Gold400,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = state.sourceTitle.ifBlank { "Selected Video" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Movie,
-                                contentDescription = null,
-                                tint = Gold400,
-                                modifier = Modifier.size(26.dp),
+                            Text(
+                                text = SrtFormatter.formatDurationReadable(state.totalDurationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
                             )
                         }
                     }
+                }
 
+                if (playerUri != null) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = state.sourceTitle.ifBlank { "Selected Video" },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = PureWhite,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Row(
@@ -726,18 +789,101 @@ private fun SplitterSourceCard(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
+                            val isLocalCached = state.sourceVideoUri?.scheme == "file" && !state.playableStreamUrl.isNullOrBlank()
+                            val sourceBadge = when {
+                                isLocalCached -> "URL Video (Cached)"
+                                !state.playableStreamUrl.isNullOrBlank() && UrlVideoDownloader.isHlsManifestUrl(state.playableStreamUrl) -> "HLS Stream"
+                                !state.playableStreamUrl.isNullOrBlank() -> "URL Video"
+                                else -> "Local Video"
+                            }
                             Surface(
                                 color = PurpleTintDark,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.5f)),
                             ) {
                                 Text(
-                                    text = if (state.sourceVideoUri != null) "Local Video" else "URL Timeline",
+                                    text = sourceBadge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PurpleAccent300,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (!state.playableStreamUrl.isNullOrBlank()) {
+                    if (state.isDownloadingSourceVideo) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { state.sourceDownloadProgress.coerceIn(0f, 1f) },
+                                color = Gold400,
+                                trackColor = Obsidian950,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.splitter_downloading_source_video,
+                                    (state.sourceDownloadProgress * 100).toInt().coerceIn(0, 100),
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold300,
+                            )
+                        }
+                    }
+
+                    if (UrlVideoDownloader.isHlsManifestUrl(state.playableStreamUrl)) {
+                        Text(
+                            text = stringResource(R.string.splitter_url_hls_no_cut),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onDownloadFullUrlVideo,
+                            enabled = !state.isDownloadingSourceVideo && !isAnyExportRunning,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.isFullUrlVideoSavedToPhone) EmeraldSuccessDark else Gold400.copy(alpha = 0.75f),
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (state.isFullUrlVideoSavedToPhone) EmeraldSuccessDark else Gold300,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("splitter_download_full_video_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (state.isFullUrlVideoSavedToPhone) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.Download
+                                },
+                                contentDescription = null,
+                                tint = if (state.isFullUrlVideoSavedToPhone) EmeraldSuccessDark else Gold400,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (state.isFullUrlVideoSavedToPhone) {
+                                        R.string.splitter_full_video_saved_btn
+                                    } else {
+                                        R.string.splitter_download_full_video_btn
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -1599,3 +1745,298 @@ private fun SplitterCutExportStatusCard(
         }
     }
 }
+
+@Composable
+private fun SplitterInlineSourcePlayer(
+    sourceUri: Uri,
+    sourceHeaders: Map<String, String>,
+    fallbackThumbnail: Bitmap?,
+    totalDurationMs: Long,
+    pauseSignal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var mediaPlayer by remember(sourceUri, sourceHeaders) { mutableStateOf<MediaPlayer?>(null) }
+    var mediaSurface by remember(sourceUri, sourceHeaders) { mutableStateOf<AndroidSurface?>(null) }
+    var isPrepared by remember(sourceUri, sourceHeaders) { mutableStateOf(false) }
+    var isPlaying by remember(sourceUri, sourceHeaders) { mutableStateOf(false) }
+    var loadError by remember(sourceUri, sourceHeaders) { mutableStateOf<String?>(null) }
+    var currentPosMs by remember(sourceUri, sourceHeaders) { mutableLongStateOf(0L) }
+    var playerDurationMs by remember(sourceUri, sourceHeaders, totalDurationMs) {
+        mutableLongStateOf(totalDurationMs.coerceAtLeast(1_000L))
+    }
+    var videoRatio by remember(sourceUri, sourceHeaders) { mutableFloatStateOf(16f / 9f) }
+
+    fun seekToMs(mp: MediaPlayer, targetMs: Long) {
+        val clamped = targetMs.coerceIn(0L, playerDurationMs.coerceAtLeast(1_000L))
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(clamped, MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(clamped.toInt())
+            }
+        }
+        currentPosMs = clamped
+    }
+
+    fun togglePlayback() {
+        val mp = mediaPlayer ?: return
+        if (!isPrepared) return
+        if (isPlaying) {
+            runCatching { mp.pause() }
+            isPlaying = false
+        } else {
+            if (currentPosMs >= playerDurationMs - 250L) {
+                seekToMs(mp, 0L)
+            }
+            runCatching {
+                mp.start()
+                isPlaying = true
+            }
+        }
+    }
+
+    LaunchedEffect(pauseSignal) {
+        if (pauseSignal && isPlaying) {
+            runCatching { mediaPlayer?.pause() }
+            isPlaying = false
+        }
+    }
+
+    DisposableEffect(sourceUri, sourceHeaders) {
+        onDispose {
+            runCatching {
+                if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
+                mediaPlayer?.release()
+            }
+            runCatching { mediaSurface?.release() }
+            mediaPlayer = null
+            mediaSurface = null
+            isPrepared = false
+            isPlaying = false
+        }
+    }
+
+    LaunchedEffect(isPlaying, isPrepared, mediaPlayer) {
+        val mp = mediaPlayer
+        if (!isPlaying || !isPrepared || mp == null) return@LaunchedEffect
+        while (isPlaying) {
+            val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(currentPosMs)
+            currentPosMs = pos.coerceIn(0L, playerDurationMs.coerceAtLeast(1_000L))
+            delay(150L)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("splitter_inline_video_player"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(videoRatio.coerceIn(0.65f, 2.2f))
+                .clip(RoundedCornerShape(12.dp))
+                .background(Obsidian950)
+                .border(1.dp, Gold400.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                .clickable(enabled = isPrepared && loadError == null) { togglePlayback() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loadError == null) {
+                key(sourceUri, sourceHeaders) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(
+                                        surfaceTexture: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        val surface = AndroidSurface(surfaceTexture)
+                                        mediaSurface = surface
+                                        val mp = MediaPlayer()
+                                        val ok = runCatching {
+                                            mp.setAudioAttributes(
+                                                AudioAttributes.Builder()
+                                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                    .build()
+                                            )
+                                            val isHttp = sourceUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                            if (isHttp && sourceHeaders.isNotEmpty()) {
+                                                mp.setDataSource(ctx, sourceUri, sourceHeaders)
+                                            } else {
+                                                mp.setDataSource(ctx, sourceUri)
+                                            }
+                                            mp.setSurface(surface)
+                                            mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                                if (vw > 0 && vh > 0) {
+                                                    videoRatio = vw.toFloat() / vh.toFloat()
+                                                }
+                                            }
+                                            mp.setOnPreparedListener { preparedMp ->
+                                                isPrepared = true
+                                                val realDur = runCatching { preparedMp.duration.toLong() }.getOrDefault(0L)
+                                                if (realDur > 0L) {
+                                                    playerDurationMs = realDur
+                                                }
+                                                seekToMs(preparedMp, 1L)
+                                            }
+                                            mp.setOnCompletionListener {
+                                                isPlaying = false
+                                                seekToMs(it, 0L)
+                                            }
+                                            mp.setOnErrorListener { _, _, _ ->
+                                                loadError = "တိုက်ရိုက်ဖွင့်၍မရပါ — Download ဆွဲပြီး ကြည့်ရှုကြည့်ပါ။"
+                                                isPlaying = false
+                                                true
+                                            }
+                                            mp.prepareAsync()
+                                        }.isSuccess
+                                        if (ok) {
+                                            mediaPlayer = mp
+                                        } else {
+                                            runCatching { mp.release() }
+                                            runCatching { surface.release() }
+                                            loadError = "ဗီဒီယို stream ဖွင့်၍မရပါ — Download ဆွဲပြီး ကြည့်ရှုပါ။"
+                                        }
+                                    }
+
+                                    override fun onSurfaceTextureSizeChanged(
+                                        surfaceTexture: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) = Unit
+
+                                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                                        runCatching {
+                                            if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
+                                            mediaPlayer?.release()
+                                        }
+                                        runCatching { mediaSurface?.release() }
+                                        mediaPlayer = null
+                                        mediaSurface = null
+                                        isPrepared = false
+                                        isPlaying = false
+                                        return true
+                                    }
+
+                                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                if (!isPrepared) {
+                    if (fallbackThumbnail != null) {
+                        Image(
+                            bitmap = fallbackThumbnail.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Surface(
+                        color = Obsidian950.copy(alpha = 0.72f),
+                        shape = CircleShape,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Gold400,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(24.dp),
+                        )
+                    }
+                } else if (!isPlaying) {
+                    Surface(
+                        color = Obsidian950.copy(alpha = 0.78f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, Gold400),
+                        modifier = Modifier.size(56.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play Video",
+                                tint = Gold400,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (fallbackThumbnail != null) {
+                    Image(
+                        bitmap = fallbackThumbnail.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Obsidian950.copy(alpha = 0.76f))
+                        .padding(14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PureWhite,
+                    )
+                }
+            }
+        }
+
+        // Scrubber & Play/Pause Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = { togglePlayback() },
+                enabled = isPrepared && loadError == null,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("splitter_inline_play_pause_btn"),
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = Gold400,
+                )
+            }
+
+            val safeDuration = playerDurationMs.coerceAtLeast(1_000L)
+            Slider(
+                value = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
+                onValueChange = { fraction ->
+                    val mp = mediaPlayer
+                    if (mp != null && isPrepared) {
+                        seekToMs(mp, (fraction * safeDuration).toLong())
+                    }
+                },
+                enabled = isPrepared && loadError == null,
+                colors = SliderDefaults.colors(
+                    thumbColor = Gold400,
+                    activeTrackColor = Gold400,
+                    inactiveTrackColor = Obsidian950,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+
+            Text(
+                text = "${SrtFormatter.formatDurationMmSs(currentPosMs)} / ${SrtFormatter.formatDurationMmSs(safeDuration)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate200,
+            )
+        }
+    }
+}
+

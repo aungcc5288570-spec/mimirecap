@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -210,7 +211,7 @@ fun SplitterPartVideoPreviewDialog(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playUri != null && loadError == null) {
-                        key(playUri, target.partNumber) {
+                        key(playUri, target.sourceHeaders, target.partNumber) {
                             AndroidView(
                                 factory = { ctx ->
                                     TextureView(ctx).apply {
@@ -224,7 +225,18 @@ fun SplitterPartVideoPreviewDialog(
                                                 mediaSurface = surface
                                                 val mp = MediaPlayer()
                                                 val ok = runCatching {
-                                                    mp.setDataSource(ctx, playUri)
+                                                    mp.setAudioAttributes(
+                                                        AudioAttributes.Builder()
+                                                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                            .build()
+                                                    )
+                                                    val isHttp = playUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                    if (isHttp && target.sourceHeaders.isNotEmpty()) {
+                                                        mp.setDataSource(ctx, playUri, target.sourceHeaders)
+                                                    } else {
+                                                        mp.setDataSource(ctx, playUri)
+                                                    }
                                                     mp.setSurface(surface)
                                                     mp.setOnVideoSizeChangedListener { _, vw, vh ->
                                                         if (vw > 0 && vh > 0) {
@@ -244,7 +256,7 @@ fun SplitterPartVideoPreviewDialog(
                                                         seekPlayerToOffset(it, 0L)
                                                     }
                                                     mp.setOnErrorListener { _, _, _ ->
-                                                        loadError = "Unable to play this video part."
+                                                        loadError = "ဗီဒီယို Play လုပ်၍မရပါ — Download ခလုတ်ဖြင့် သိမ်းဆည်းကြည့်ရှုပါ။"
                                                         isPlaying = false
                                                         true
                                                     }
@@ -255,7 +267,7 @@ fun SplitterPartVideoPreviewDialog(
                                                 } else {
                                                     runCatching { mp.release() }
                                                     runCatching { surface.release() }
-                                                    loadError = "Unable to open selected video."
+                                                    loadError = "ဗီဒီယို ဖွင့်၍မရပါ — Download ခလုတ်ဖြင့် စမ်းကြည့်ပါ။"
                                                 }
                                             }
 
@@ -341,8 +353,13 @@ fun SplitterPartVideoPreviewDialog(
                             shape = CircleShape,
                             border = BorderStroke(1.dp, PurpleBorder),
                         ) {
+                            val badgeText = when {
+                                target.exportedFilePath != null -> "Exported Part MP4"
+                                playUri?.scheme?.startsWith("http", ignoreCase = true) == true -> "URL Stream Preview"
+                                else -> "Source Segment Preview"
+                            }
                             Text(
-                                text = if (target.exportedFilePath != null) "Exported Part MP4" else "Source Segment Preview",
+                                text = badgeText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Gold300,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

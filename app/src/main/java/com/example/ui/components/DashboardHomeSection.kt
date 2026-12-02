@@ -23,8 +23,10 @@ import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Subtitles
@@ -77,6 +79,7 @@ fun DashboardHomeSection(
     onOpenTimelineEditor: () -> Unit = {},
     onOpenThumbnailMaker: () -> Unit = {},
     onOpenEpisodeSplitter: () -> Unit = {},
+    onOpenViralPreCheck: () -> Unit = {},
     savedDrafts: List<ProjectDraft> = emptyList(),
     onResumeDraft: (ProjectDraft) -> Unit = {},
     onOpenProjectsTab: () -> Unit = {},
@@ -196,6 +199,12 @@ fun DashboardHomeSection(
                 }
             }
         }
+
+        // Full-Width Featured Card: Original Video -> Recap (separate from standard Recap & Recap to Recap)
+        OriginalToRecapFeaturedCard(
+            appLanguage = appLanguage,
+            onClick = { onToolSelected(DashboardTool.ORIGINAL_TO_RECAP) },
+        )
 
         // Full-Width Featured Card: သတင်း ဗီဒီယို
         NewsVideoFeaturedCard(
@@ -402,6 +411,90 @@ fun DashboardHomeSection(
                 }
             }
         }
+
+        // Dedicated Studio Launcher: Viral Title & Copyright Pre-Check
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.2.dp, EmeraldSuccessDark.copy(alpha = 0.58f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenViralPreCheck)
+                .testTag("open_viral_precheck_home_button"),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EmeraldTintDark),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FactCheck,
+                            contentDescription = stringResource(R.string.precheck_studio_title),
+                            tint = EmeraldSuccessDark,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.precheck_studio_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.precheck_studio_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = EmeraldSuccessDark,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("CTR Score", "Copyright Check", "3s Hook", "Fair-Use Bio").forEach { tag ->
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccessDark,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -593,9 +686,117 @@ private fun NewsVideoFeaturedCard(
     }
 }
 
+@Composable
+private fun OriginalToRecapFeaturedCard(
+    appLanguage: AppLanguage,
+    onClick: () -> Unit,
+) {
+    val tool = DashboardTool.ORIGINAL_TO_RECAP
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.horizontalGradient(
+                colors = listOf(PurpleAccent300.copy(alpha = 0.85f), Gold400.copy(alpha = 0.85f))
+            ),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        PurpleCardElevated,
+                        PurpleTintDark,
+                        GoldTintDark.copy(alpha = 0.65f),
+                    )
+                )
+            )
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag("tool_card_${tool.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(colors = listOf(PurpleAccent400, Gold400))
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = tool.title,
+                    tint = Obsidian950,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = tool.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Surface(
+                        color = Gold400.copy(alpha = 0.20f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.original_to_recap_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold300,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = if (appLanguage == AppLanguage.MM) tool.subtitleMm else tool.subtitleEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Gold300.copy(alpha = 0.92f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Obsidian950.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
 fun toolIcon(tool: DashboardTool): ImageVector = when (tool) {
     DashboardTool.RECAP -> Icons.Rounded.AutoAwesome
     DashboardTool.RECAP_TO_RECAP -> Icons.Rounded.Autorenew
+    DashboardTool.ORIGINAL_TO_RECAP -> Icons.Rounded.Movie
     DashboardTool.DUBBING -> Icons.Rounded.RecordVoiceOver
     DashboardTool.SUBTITLES -> Icons.Rounded.Subtitles
     DashboardTool.SRT -> Icons.Rounded.Description

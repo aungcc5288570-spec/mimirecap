@@ -201,6 +201,7 @@ fun MiniRecapScreen(
                                     appLanguage = appLanguage,
                                     onSelectTool = viewModel::openTool,
                                     onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
+                                    onOpenViralPreCheck = viewModel::openViralPreCheck,
                                 )
                             }
 

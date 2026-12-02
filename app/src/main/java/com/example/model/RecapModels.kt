@@ -48,6 +48,13 @@ enum class DashboardTool(
         subtitleEn = "Remix Existing Recap",
         defaultInputMode = InputMode.TEXT,
     ),
+    ORIGINAL_TO_RECAP(
+        id = "original_to_recap",
+        title = "Original to Recap",
+        subtitleMm = "မူရင်းဗီဒီယိုမှ Storytelling Recap ပြောင်းမယ်",
+        subtitleEn = "Original Video -> Story Recap",
+        defaultInputMode = InputMode.FILE,
+    ),
     DUBBING(
         id = "dubbing",
         title = "Dubbing",
@@ -262,6 +269,9 @@ data class ExtractedUrlMetadata(
     val captionCues: List<SrtCue> = emptyList(),
     val activeCaptionLanguage: String? = null,
     val availableCaptions: List<ExtractedCaptionTrackInfo> = emptyList(),
+    val playableVideoUrl: String? = null,
+    val playableVideoHeaders: Map<String, String> = emptyMap(),
+    val thumbnailUrl: String? = null,
     val fetchedAtMs: Long = System.currentTimeMillis(),
 )
 

@@ -109,7 +109,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             extraVariant = extraVariant,
         )
 
-        val cachedWav = cacheDir?.let { File(it, "nv_$cacheKey.wav") }
+        val cachedWav = cacheDir?.let { File(it, "nv3_$cacheKey.wav") }
         if (outWavFile != null && cachedWav != null && cachedWav.exists() && cachedWav.length() > 44L) {
             outWavFile.parentFile?.mkdirs()
             cachedWav.copyTo(outWavFile, overwrite = true)
@@ -235,8 +235,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 if (decodedMono != null && decodedMono.isNotEmpty()) {
                     val pitchProcessedMono = when {
                         needsMaleFallbackPitchShift -> {
-                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.88f } ?: 0.80f
-                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.75f, 0.86f)
+                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.82f } ?: 0.69f
+                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.64f, 0.76f)
                             PcmWavUtils.pitchShiftPreserveDurationMono(
                                 samples = decodedMono,
                                 sampleRate = NEURAL_PCM_SAMPLE_RATE,
@@ -257,7 +257,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                         PcmWavUtils.shapeVoiceTimbreMono(
                             samples = pitchProcessedMono,
                             sampleRate = NEURAL_PCM_SAMPLE_RATE,
-                            warmthDb = if (needsMaleFallbackPitchShift) timbre.warmthDb.coerceAtLeast(3.5f) else timbre.warmthDb,
+                            warmthDb = if (needsMaleFallbackPitchShift) timbre.warmthDb.coerceAtLeast(3.2f) else timbre.warmthDb,
                             clarityDb = timbre.clarityDb,
                             isMaleTarget = !targetIsFemale,
                         )
@@ -750,6 +750,12 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         }
 
         fun extractErrorMessage(bodyText: String): String {
+            val jsonMessage = runCatching {
+                val root = org.json.JSONObject(bodyText)
+                val errObj = root.optJSONObject("error") ?: root
+                errObj.optString("message", "").trim().takeIf { it.isNotEmpty() }
+            }.getOrNull()
+            if (jsonMessage != null) return jsonMessage
             val msgRegex = Regex(""""message"\s*:\s*"([^"]+)"""")
             return msgRegex.find(bodyText)?.groupValues?.getOrNull(1)
                 ?: bodyText.replace('\n', ' ').trim().take(160).ifEmpty { "Unknown network error" }

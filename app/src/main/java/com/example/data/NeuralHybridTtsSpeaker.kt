@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
 import com.example.R
@@ -136,17 +137,18 @@ class NeuralHybridTtsSpeaker(
                     runCatching { tempWav.delete() }
                     val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
                     Log.w(HYBRID_TTS_TAG, "Cloud neural playback failed: $errMsg")
+                    val canDeviceFallback = config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice
                     _cloudState.value = TtsPlaybackState(
                         isReady = true,
                         isSpeaking = false,
                         activeParagraphIndex = null,
-                        statusNotice = if (config.autoFallbackToDevice) {
+                        statusNotice = if (canDeviceFallback) {
                             appContext.getString(R.string.nv_fallback_notice, errMsg)
                         } else {
                             errMsg
                         },
                     )
-                    if (config.autoFallbackToDevice) {
+                    if (canDeviceFallback) {
                         fallbackTts.speakParagraphsTuned(
                             paragraphs = cleaned.drop(idx),
                             profile = profile,
@@ -157,12 +159,21 @@ class NeuralHybridTtsSpeaker(
                     return@launch
                 }
 
-                try {
+                val playedOk = try {
                     playWavFileSuspending(audioFile)
                 } finally {
                     runCatching { audioFile.delete() }
                     runCatching { tempMp3.delete() }
                     runCatching { tempWav.delete() }
+                }
+                if (!playedOk) {
+                    _cloudState.value = TtsPlaybackState(
+                        isReady = true,
+                        isSpeaking = false,
+                        activeParagraphIndex = null,
+                        statusNotice = appContext.getString(R.string.tts_playback_failed),
+                    )
+                    return@launch
                 }
             }
 
@@ -214,7 +225,12 @@ class NeuralHybridTtsSpeaker(
             val audioFile = synthResult.getOrNull()
             if (audioFile != null) {
                 try {
-                    playWavFileSuspending(audioFile)
+                    val playedOk = playWavFileSuspending(audioFile)
+                    if (!playedOk) {
+                        _cloudState.value = _cloudState.value.copy(
+                            statusNotice = appContext.getString(R.string.tts_playback_failed),
+                        )
+                    }
                 } finally {
                     runCatching { audioFile.delete() }
                     runCatching { tempMp3.delete() }
@@ -223,8 +239,11 @@ class NeuralHybridTtsSpeaker(
             } else {
                 runCatching { tempMp3.delete() }
                 runCatching { tempWav.delete() }
-                if (config.autoFallbackToDevice) {
+                val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
+                if (config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
                     fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+                } else {
+                    _cloudState.value = _cloudState.value.copy(statusNotice = errMsg)
                 }
             }
         }
@@ -288,7 +307,7 @@ class NeuralHybridTtsSpeaker(
 
         val err = cloudResult.exceptionOrNull()?.message ?: "Cloud synthesis failed"
         Log.w(HYBRID_TTS_TAG, "synthesizeCueToWavTuned failed ($err)")
-        if (config.autoFallbackToDevice) {
+        if (config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
             _cloudState.value = _cloudState.value.copy(
                 statusNotice = appContext.getString(R.string.nv_fallback_notice, err)
             )
@@ -351,7 +370,7 @@ class NeuralHybridTtsSpeaker(
 
         val err = cloudResult.exceptionOrNull()?.message ?: "Cloud synthesis failed"
         Log.w(HYBRID_TTS_TAG, "synthesizeCueToMp3AndWav failed ($err)")
-        if (config.autoFallbackToDevice) {
+        if (config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
             _cloudState.value = _cloudState.value.copy(
                 statusNotice = appContext.getString(R.string.nv_fallback_notice, err)
             )
@@ -369,10 +388,16 @@ class NeuralHybridTtsSpeaker(
     }
 
     private fun shouldUseCloud(config: NeuralVoiceConfig): Boolean {
-        return config.engine != NeuralVoiceEngineType.DEVICE_TTS
+        if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) return true
+        return !fallbackTts.state.value.hasBurmeseVoice
     }
 
-    private suspend fun playWavFileSuspending(wavFile: File) = suspendCancellableCoroutine<Unit> { cont ->
+    private suspend fun playWavFileSuspending(wavFile: File): Boolean = suspendCancellableCoroutine { cont ->
+        if (!wavFile.exists() || wavFile.length() <= 32L) {
+            Log.w(HYBRID_TTS_TAG, "Audio file missing or empty: ${wavFile.absolutePath}")
+            if (cont.isActive) cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
         val player = MediaPlayer()
         activeMediaPlayer = player
         cont.invokeOnCancellation {
@@ -387,25 +412,40 @@ class NeuralHybridTtsSpeaker(
         }
 
         runCatching {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
             player.setDataSource(wavFile.absolutePath)
+            player.setOnPreparedListener { mp ->
+                runCatching { mp.start() }.onFailure { err ->
+                    Log.w(HYBRID_TTS_TAG, "MediaPlayer start failed: ${err.message}")
+                    runCatching { mp.release() }
+                    if (activeMediaPlayer === mp) activeMediaPlayer = null
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
             player.setOnCompletionListener {
                 runCatching { it.release() }
                 if (activeMediaPlayer === it) activeMediaPlayer = null
-                if (cont.isActive) cont.resume(Unit)
+                if (cont.isActive) cont.resume(true)
             }
-            player.setOnErrorListener { mp, _, _ ->
+            player.setOnErrorListener { mp, what, extra ->
+                Log.w(HYBRID_TTS_TAG, "MediaPlayer error what=$what extra=$extra file=${wavFile.name}")
                 runCatching { mp.release() }
                 if (activeMediaPlayer === mp) activeMediaPlayer = null
-                if (cont.isActive) cont.resume(Unit)
+                if (cont.isActive) cont.resume(false)
                 true
             }
-            player.prepare()
-            player.start()
+            player.prepareAsync()
         }.onFailure { e ->
             if (e is CancellationException) throw e
+            Log.w(HYBRID_TTS_TAG, "MediaPlayer setup failed: ${e.message}")
             runCatching { player.release() }
             if (activeMediaPlayer === player) activeMediaPlayer = null
-            if (cont.isActive) cont.resume(Unit)
+            if (cont.isActive) cont.resume(false)
         }
     }
 

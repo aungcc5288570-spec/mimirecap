@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -172,6 +173,7 @@ fun ToolsDirectoryTab(
     appLanguage: AppLanguage,
     onSelectTool: (DashboardTool) -> Unit,
     onOpenEpisodeSplitter: () -> Unit = {},
+    onOpenViralPreCheck: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -188,9 +190,9 @@ fun ToolsDirectoryTab(
         )
         Text(
             text = if (appLanguage == AppLanguage.MM) {
-                "ဗီဒီယို၊ အသံနှင့် စာတန်းထိုး Tool ၇ မျိုးလုံးကို တစ်နေရာတည်းမှ အသုံးပြုနိုင်ပါသည်"
+                "ဗီဒီယို၊ အသံနှင့် စာတန်းထိုး Tool ၈ မျိုးလုံးကို တစ်နေရာတည်းမှ အသုံးပြုနိုင်ပါသည်"
             } else {
-                "Access all 7 video, audio, dubbing, and subtitle generation tools"
+                "Access all 8 video, audio, dubbing, and subtitle generation tools"
             },
             style = MaterialTheme.typography.bodySmall,
             color = Slate400,
@@ -246,6 +248,61 @@ fun ToolsDirectoryTab(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
                     tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenViralPreCheck)
+                .testTag("tools_tab_viral_precheck_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EmeraldTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FactCheck,
+                        contentDescription = stringResource(R.string.precheck_studio_title),
+                        tint = EmeraldSuccessDark,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.precheck_studio_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldSuccessDark,
+                    )
+                    Text(
+                        text = stringResource(R.string.precheck_studio_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = EmeraldSuccessDark,
                     modifier = Modifier.size(18.dp),
                 )
             }

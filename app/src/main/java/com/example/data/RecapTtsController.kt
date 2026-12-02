@@ -309,6 +309,20 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             )
         }
         val tuning = TtsVoiceSelector.selectTuning(descriptors, profile)
+        if (!tuning.hasBurmeseVoice) {
+            engine.stop()
+            totalParagraphsCount = 0
+            _state.update {
+                it.copy(
+                    isSpeaking = false,
+                    activeParagraphIndex = null,
+                    totalParagraphs = 0,
+                    hasBurmeseVoice = false,
+                    statusNotice = appContext.getString(R.string.tts_no_myanmar_pack),
+                )
+            }
+            return
+        }
 
         if (tuning.voiceName != null) {
             val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
@@ -328,12 +342,8 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                 isSpeaking = true,
                 activeParagraphIndex = 0,
                 totalParagraphs = cleaned.size,
-                hasBurmeseVoice = tuning.hasBurmeseVoice,
-                statusNotice = if (!tuning.hasBurmeseVoice) {
-                    appContext.getString(R.string.tts_no_myanmar_pack)
-                } else {
-                    null
-                },
+                hasBurmeseVoice = true,
+                statusNotice = null,
             )
         }
 
@@ -361,6 +371,17 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         if (!_state.value.isReady || _state.value.isUnavailable) return
 
         val tuning = applyVoiceProfile(engine, profile)
+        if (!tuning.hasBurmeseVoice) {
+            _state.update {
+                it.copy(
+                    isSpeaking = false,
+                    activeParagraphIndex = null,
+                    hasBurmeseVoice = false,
+                    statusNotice = appContext.getString(R.string.tts_no_myanmar_pack),
+                )
+            }
+            return
+        }
         val rate = (speechRateOverride ?: tuning.speechRate).coerceIn(0.65f, 1.55f)
         engine.setPitch(tuning.pitch)
         engine.setSpeechRate(rate)
@@ -401,6 +422,15 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         if (!_state.value.isReady || _state.value.isUnavailable) return null
 
         val tuning = applyVoiceProfile(engine, profile)
+        if (!tuning.hasBurmeseVoice) {
+            _state.update {
+                it.copy(
+                    hasBurmeseVoice = false,
+                    statusNotice = appContext.getString(R.string.tts_no_myanmar_pack),
+                )
+            }
+            return null
+        }
         engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
         engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
 
@@ -440,6 +470,9 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             )
         }
         val tuning = TtsVoiceSelector.selectTuning(descriptors, profile)
+        if (!tuning.hasBurmeseVoice) {
+            return tuning
+        }
         if (tuning.voiceName != null) {
             val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
             if (matchedVoice != null) {

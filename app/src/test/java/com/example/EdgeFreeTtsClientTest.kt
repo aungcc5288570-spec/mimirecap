@@ -39,15 +39,20 @@ class EdgeFreeTtsClientTest {
         assertTrue(ssml.contains("xml:lang='my-MM'"))
         assertTrue(ssml.contains("<voice name='my-MM-NilarNeural'>"))
         assertTrue(ssml.contains("rate='+20%'"))
-        assertTrue(ssml.contains("pitch='-4Hz'"))
+        assertTrue(ssml.contains("pitch='-10%'"))
         assertTrue(ssml.contains("မင်္ဂလာပါ &lt;Hero&gt; &amp; &apos;Nilar&apos;"))
 
-        val ssmlWithBreaks = EdgeFreeTtsClient.buildEdgeSsml(
+        val thihaTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural")
+        val ssmlThiha = EdgeFreeTtsClient.buildEdgeSsml(
             text = "မင်္ဂလာပါ။ နီလာပါ၊ ဇာတ်လမ်းစမယ်",
-            voiceName = "my-MM-NilarNeural",
+            voiceName = "my-MM-ThihaNeural",
+            speechRate = thihaTimbre.rateMultiplier,
+            pitch = thihaTimbre.pitchMultiplier,
         )
-        assertTrue(ssmlWithBreaks.contains("။<break time='230ms'/>"))
-        assertTrue(ssmlWithBreaks.contains("၊<break time='120ms'/>"))
+        assertFalse(ssmlThiha.contains("<break"))
+        assertTrue(ssmlThiha.contains("<voice name='my-MM-ThihaNeural'>"))
+        assertTrue(ssmlThiha.contains("pitch='-8%'"))
+        assertTrue(ssmlThiha.contains("မင်္ဂလာပါ။ နီလာပါ၊ ဇာတ်လမ်းစမယ်"))
     }
 
     @Test

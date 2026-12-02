@@ -194,4 +194,61 @@ class GeminiKeyPoolFailoverTest {
         assertTrue(turboResult.processedChunkCount > 1)
         assertTrue(usedKeysInTurboRecap.size >= 2)
     }
+
+    @Test
+    fun repository_handles404AndMissingDetailsSafelyWithoutPenalizingKeyQuota() = runTest {
+        assertEquals("gemini-3.8-flash", GeminiModelOption.FLASH_2_5.modelId)
+
+        val missingDetailsErrorJson = """
+            {
+              "error": {
+                "code": 404,
+                "message": "models/gemini-2.5-pro is not found for API version v1beta",
+                "status": "NOT_FOUND"
+              }
+            }
+        """.trimIndent()
+        val parsedErr = GeminiRecapAiRepository.parseGeminiErrorResponseSafely(404, missingDetailsErrorJson)
+        assertEquals(404, parsedErr.httpCode)
+        assertEquals("NOT_FOUND", parsedErr.apiStatus)
+        assertTrue(GeminiRecapAiRepository.isModelNotFoundError(parsedErr))
+        assertFalse(GeminiRecapAiRepository.isGeminiKeyLimitOrAuthError(parsedErr))
+
+        val emptyJsonParsed = GeminiRecapAiRepository.parseGeminiGenerateContentTextSafely("""{"candidates":[{"content":{"parts":[{"text":"မြန်မာစကားပြေ Recap"}]}}]}""")
+        assertEquals("မြန်မာစကားပြေ Recap", emptyJsonParsed)
+
+        val limitedSlots = mutableListOf<Int>()
+        val attemptedModels = mutableListOf<Pair<String, String>>()
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.PRO_2_5 },
+            geminiFailoverCandidatesProvider = { listOf(0 to "  AQ.Ab8RNTestKey12345  ") },
+            onGeminiSlotLimitReached = { slot -> limitedSlots += slot },
+            customTextGenerator = { apiKey, modelId, _ ->
+                attemptedModels += apiKey to modelId
+                if (modelId == "gemini-2.5-pro") {
+                    throw parsedErr
+                }
+                "ပထမစာပိုဒ် မြန်မာ Recap။\n\nဒုတိယစာပိုဒ် ၃ မိနစ်ဗီဒီယို အနှစ်ချုပ်။"
+            },
+        )
+
+        val result = repo.generateLongFormRecap(
+            request = RecapRequest.TextInput(
+                text = "A 3-minute thriller movie recap test.",
+                toolMode = DashboardTool.RECAP,
+            ),
+            onProgressDetail = { _, _, _ -> },
+        )
+
+        assertTrue(limitedSlots.isEmpty())
+        assertEquals(
+            listOf(
+                "AQ.Ab8RNTestKey12345" to "gemini-2.5-pro",
+                "AQ.Ab8RNTestKey12345" to "gemini-3.8-flash",
+            ),
+            attemptedModels,
+        )
+        assertEquals(2, result.paragraphs.size)
+    }
 }
