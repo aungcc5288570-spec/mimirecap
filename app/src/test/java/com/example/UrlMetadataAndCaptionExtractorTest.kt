@@ -112,10 +112,10 @@ class UrlMetadataAndCaptionExtractorTest {
         assertEquals("Latest Action Film Review & Recap", meta.title)
         assertEquals("Cinema Daily", meta.authorOrSite)
         assertEquals("A thrilling breakdown of the unexpected plot twists.", meta.description)
-        assertNotNull(meta.captionText)
-        assertTrue(meta.captionText!!.contains("Opening scene sets up the heist"))
-        assertTrue(meta.captionText!!.contains("double agent reveals"))
-        assertFalse(meta.captionText!!.contains("do not extract"))
+        val captionText = requireNotNull(meta.captionText)
+        assertTrue(captionText.contains("Opening scene sets up the heist"))
+        assertTrue(captionText.contains("double agent reveals"))
+        assertFalse(captionText.contains("do not extract"))
         assertTrue(meta.captionCues.isNotEmpty())
     }
 

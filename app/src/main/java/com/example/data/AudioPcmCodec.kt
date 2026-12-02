@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.model.BgmMixerConfig
@@ -558,7 +559,9 @@ object AndroidAudioCodecHelper {
         if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
             flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
         }
-        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
+        ) {
             flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
         }
         return flags
