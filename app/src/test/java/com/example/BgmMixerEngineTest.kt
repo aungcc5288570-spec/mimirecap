@@ -20,17 +20,16 @@ class BgmMixerEngineTest {
         val durationMs = 4_000L
         val expectedSamples = 64_000
 
-        listOf(
-            BgmMoodPreset.SUSPENSE_PULSE,
-            BgmMoodPreset.LOFI_CHILL,
-            BgmMoodPreset.EPIC_DRAMA,
-            BgmMoodPreset.ACTION_DRIVE,
-        ).forEach { preset ->
+        val presetsToTest = BgmMoodPreset.entries.filter { it != BgmMoodPreset.CUSTOM_FILE }
+        val waveforms = mutableMapOf<BgmMoodPreset, ShortArray>()
+
+        presetsToTest.forEach { preset ->
             val pcm = BgmMixerEngine.synthesizeMoodBgmPcm(
                 preset = preset,
                 durationMs = durationMs,
                 sampleRate = sampleRate,
             )
+            waveforms[preset] = pcm
             assertEquals("Sample count mismatch for $preset", expectedSamples, pcm.size)
             val maxPeak = pcm.maxOf { abs(it.toInt()) }
             assertTrue("Expected audible signal for $preset, peak=$maxPeak", maxPeak > 1_000)
@@ -38,6 +37,12 @@ class BgmMixerEngineTest {
             assertTrue("Expected soft loop start edge", abs(pcm.first().toInt()) < 400)
             assertTrue("Expected soft loop end edge", abs(pcm.last().toInt()) < 400)
         }
+
+        // Verify distinct mood signatures between new presets
+        val romance = waveforms[BgmMoodPreset.ROMANCE_PIANO]!!
+        val horror = waveforms[BgmMoodPreset.HORROR_DARK]!!
+        val avgDiff = romance.indices.sumOf { abs(romance[it] - horror[it]).toLong() } / romance.size.toDouble()
+        assertTrue("Expected ROMANCE_PIANO and HORROR_DARK waveforms to differ, avgDiff=$avgDiff", avgDiff > 300.0)
     }
 
     @Test
@@ -248,5 +253,61 @@ class BgmMixerEngineTest {
         assertTrue("Expected smooth post-speech ramp sample between 2_500 and 8_000, got $midRamp", midRamp in 2_500..8_000)
         // t = 3.5s (video end tail after speech) -> boosted back to 8_500
         assertEquals(8_500, mixed[(sampleRate * 3.5).roundToInt()].toInt())
+    }
+
+    @Test
+    fun applyCopyrightSafeAudioShift_preservesExactDurationAndAltersWaveformForShield() {
+        val sampleRate = 16_000
+        val totalSamples = sampleRate * 2 // 2 seconds
+        val sineWave = ShortArray(totalSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            (sin(2.0 * PI * 440.0 * t) * 12_000.0).roundToInt().toShort()
+        }
+
+        val untouched = BgmMixerEngine.applyCopyrightSafeAudioShift(
+            pcm = sineWave,
+            sampleRate = sampleRate,
+            pitchFactor = 1.0f,
+            antiFingerprintEq = false,
+        )!!
+        assertEquals(totalSamples, untouched.size)
+        assertEquals(0L, sineWave.indices.sumOf { abs(sineWave[it] - untouched[it]).toLong() })
+
+        val shiftedDown = BgmMixerEngine.applyCopyrightSafeAudioShift(
+            pcm = sineWave,
+            sampleRate = sampleRate,
+            pitchFactor = 0.96f,
+            antiFingerprintEq = true,
+        )!!
+        assertEquals("Duration/sample count must remain locked to preserve A/V sync", totalSamples, shiftedDown.size)
+        val deltaDown = sineWave.indices.sumOf { abs(sineWave[it] - shiftedDown[it]).toLong() } / totalSamples.toDouble()
+        assertTrue("Pitch shift + EQ should meaningfully alter acoustic fingerprint (delta=$deltaDown)", deltaDown > 500.0)
+
+        val eqOnly = BgmMixerEngine.applyCopyrightSafeAudioShift(
+            pcm = sineWave,
+            sampleRate = sampleRate,
+            pitchFactor = 1.0f,
+            antiFingerprintEq = true,
+        )!!
+        assertEquals(totalSamples, eqOnly.size)
+        val deltaEq = sineWave.indices.sumOf { abs(sineWave[it] - eqOnly[it]).toLong() } / totalSamples.toDouble()
+        assertTrue("Anti-fingerprint EQ alone should alter waveform spectrum (delta=$deltaEq)", deltaEq > 50.0)
+
+        assertTrue(
+            OriginalAudioEnvelopeConfig(
+                duckOriginalAudio = false,
+                backgroundBoostEnabled = false,
+                backgroundBoostGain = 1.0f,
+                originalPitchShift = 0.97f,
+            ).needsAudioProcessing()
+        )
+        assertTrue(
+            OriginalAudioEnvelopeConfig(
+                duckOriginalAudio = false,
+                backgroundBoostEnabled = false,
+                backgroundBoostGain = 1.0f,
+                antiFingerprintEqEnabled = true,
+            ).needsAudioProcessing()
+        )
     }
 }

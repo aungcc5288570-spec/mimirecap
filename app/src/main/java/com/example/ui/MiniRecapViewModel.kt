@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Log
@@ -168,6 +169,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 private const val TAG = "MiniRecapViewModel"
+private const val PREF_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
 
 class MiniRecapViewModel @JvmOverloads constructor(
     application: Application,
@@ -212,6 +214,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     private val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager() }
+    private val updatePrefs by lazy {
+        getApplication<Application>().getSharedPreferences("mini_recap_app_update_prefs", Context.MODE_PRIVATE)
+    }
 
     private val geminiRepository: GeminiRecapAiRepository by lazy {
         GeminiRecapAiRepository(
@@ -341,7 +346,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _rewritingCueIndex = MutableStateFlow<Int?>(null)
     val rewritingCueIndex: StateFlow<Int?> = _rewritingCueIndex.asStateFlow()
 
-    private val _syncConfig = MutableStateFlow(AudioVideoSyncConfig(bgmConfig = bgmStore.state.value))
+    private val savedOriginalAudioShield = bgmStore.loadOriginalAudioShield()
+    private val _syncConfig = MutableStateFlow(
+        AudioVideoSyncConfig(
+            bgmConfig = bgmStore.state.value,
+            originalPitchShift = savedOriginalAudioShield.first,
+            antiFingerprintEqEnabled = savedOriginalAudioShield.second,
+        )
+    )
     val syncConfig: StateFlow<AudioVideoSyncConfig> = _syncConfig.asStateFlow()
 
     private val _measuredCueDurations = MutableStateFlow<Map<Int, Long>>(emptyMap())
@@ -1071,12 +1083,17 @@ class MiniRecapViewModel @JvmOverloads constructor(
         disclaimerStore.updateText(plan.disclaimerConfig.text)
         copyrightShieldStore.update { plan.shieldConfig }
         _syncConfig.value = plan.syncConfig
+        bgmStore.saveOriginalAudioShield(
+            pitchShift = plan.syncConfig.originalPitchShift,
+            antiFingerprintEq = plan.syncConfig.antiFingerprintEqEnabled,
+        )
         _timelineEditorState.update { state ->
             state.copy(
                 clips = plan.slicedClips,
                 selectedClipId = plan.slicedClips.firstOrNull()?.id ?: state.selectedClipId,
                 copyrightShield = plan.shieldConfig,
                 disclaimerConfig = plan.disclaimerConfig,
+                originalAudioEnvelope = plan.syncConfig.toOriginalAudioEnvelopeConfig(),
                 exportedFilePath = null,
                 exportError = null,
             )
@@ -1536,24 +1553,35 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    private fun invalidateVoiceOutputs() {
+        stopGeneratedAudioPlayback()
+        if (_audioOutputState.value is AudioOutputUiState.Ready) {
+            _audioOutputState.value = AudioOutputUiState.Idle
+        }
+        _syncedVoiceWavPath.value = null
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    private fun restartActiveSpeechIfPlaying() {
+        if (!ttsState.value.isSpeaking) return
+        val paragraphs = resolvePlayableParagraphs()
+        if (paragraphs.isNotEmpty()) {
+            activeTtsSpeaker.speakParagraphsTuned(
+                paragraphs = paragraphs,
+                profile = _selectedVoice.value,
+                speechRateMultiplier = _ttsSpeechRate.value,
+                pitchMultiplier = _ttsPitch.value,
+            )
+        }
+    }
+
     fun selectVoice(profile: BurmeseVoiceProfile) {
         if (_selectedVoice.value == profile) return
         _selectedVoice.value = profile
         neuralVoiceStore.syncFromProfile(profile)
         _syncConfig.update { it.copy(voiceProfile = profile) }
-        _syncedVoiceWavPath.value = null
-        _muxExportState.value = MuxExportState.Idle
-        if (ttsState.value.isSpeaking) {
-            val paragraphs = resolvePlayableParagraphs()
-            if (paragraphs.isNotEmpty()) {
-                activeTtsSpeaker.speakParagraphsTuned(
-                    paragraphs = paragraphs,
-                    profile = profile,
-                    speechRateMultiplier = _ttsSpeechRate.value,
-                    pitchMultiplier = _ttsPitch.value,
-                )
-            }
-        }
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun syncNeuralGeminiKeyFromStore() {
@@ -1561,34 +1589,48 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun selectNeuralVoiceEngine(engine: NeuralVoiceEngineType) {
+        val wasSpeaking = ttsState.value.isSpeaking
         activeTtsSpeaker.stop()
         syncNeuralGeminiKeyFromStore()
         neuralVoiceStore.selectEngine(engine)
         neuralVoiceStore.syncFromProfile(_selectedVoice.value)
-        _syncedVoiceWavPath.value = null
-        _muxExportState.value = MuxExportState.Idle
+        invalidateVoiceOutputs()
+        if (wasSpeaking) {
+            val paragraphs = resolvePlayableParagraphs()
+            if (paragraphs.isNotEmpty()) {
+                activeTtsSpeaker.speakParagraphsTuned(
+                    paragraphs = paragraphs,
+                    profile = _selectedVoice.value,
+                    speechRateMultiplier = _ttsSpeechRate.value,
+                    pitchMultiplier = _ttsPitch.value,
+                )
+            }
+        }
     }
 
     fun selectGeminiTtsModel(model: GeminiTtsModelOption) {
         neuralVoiceStore.selectGeminiTtsModel(model)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun selectGeminiNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectGeminiVoice(voiceName)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.GEMINI_TTS, voiceName)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun selectEdgeNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectEdgeVoice(voiceName)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.EDGE_TTS, voiceName)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun updateGeminiVoiceActingStyle(style: String) {
         neuralVoiceStore.updateGeminiActingStyle(style)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
     }
 
     fun previewVoiceSample(
@@ -1650,7 +1692,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun selectAzureNeuralVoice(voiceName: String) {
         neuralVoiceStore.selectAzureVoice(voiceName)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.AZURE_NEURAL_MM, voiceName)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun saveElevenLabsApiKey(apiKey: String) {
@@ -1671,7 +1714,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun selectElevenLabsVoice(voiceId: String) {
         neuralVoiceStore.selectElevenLabsVoice(voiceId)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.ELEVENLABS, voiceId)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun saveFishAudioCredentials(apiKey: String, referenceId: String) {
@@ -1688,7 +1732,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun selectFishReferenceId(referenceId: String) {
         neuralVoiceStore.selectFishReferenceId(referenceId)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.FISH_AUDIO, referenceId)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun saveOpenAiTtsKey(apiKey: String) {
@@ -1705,7 +1750,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun selectOpenAiTtsVoice(voice: String) {
         neuralVoiceStore.selectOpenAiVoice(voice)
         syncProfileFromPresetOrName(NeuralVoiceEngineType.OPENAI_TTS, voice)
-        _syncedVoiceWavPath.value = null
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     private fun syncProfileFromPresetOrName(engine: NeuralVoiceEngineType, voiceIdOrName: String) {
@@ -1725,6 +1771,30 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun toggleNeuralAutoFallback(enabled: Boolean) {
         neuralVoiceStore.setAutoFallbackToDevice(enabled)
+    }
+
+    fun toggleAutoLoudnessCompressor(enabled: Boolean) {
+        neuralVoiceStore.setAutoLoudnessCompressorEnabled(enabled)
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
+    }
+
+    fun updateCompressorStrength(strength: Float) {
+        neuralVoiceStore.setCompressorStrength(strength)
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
+    }
+
+    fun toggleSoftDeEsser(enabled: Boolean) {
+        neuralVoiceStore.setSoftDeEsserEnabled(enabled)
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
+    }
+
+    fun updateDeEsserStrength(strength: Float) {
+        neuralVoiceStore.setDeEsserStrength(strength)
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
     }
 
     fun removeClonedVoice(voiceId: String) {
@@ -1900,10 +1970,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun updateTtsSpeechRate(rate: Float) {
         _ttsSpeechRate.value = rate.coerceIn(0.6f, 1.6f)
+        invalidateVoiceOutputs()
     }
 
     fun updateTtsPitch(pitch: Float) {
         _ttsPitch.value = pitch.coerceIn(0.7f, 1.4f)
+        invalidateVoiceOutputs()
     }
 
     fun speakCustomText(rawText: String) {
@@ -2646,13 +2718,46 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _muxExportState.value = MuxExportState.Idle
     }
 
+    fun updateOriginalPitchShift(pitchShift: Float) {
+        val clamped = pitchShift.coerceIn(0.92f, 1.08f)
+        val normalized = if (kotlin.math.abs(clamped - 1.0f) < 0.015f) 1.0f else clamped
+        _syncConfig.update { it.copy(originalPitchShift = normalized) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        bgmStore.saveOriginalAudioShield(env.originalPitchShift, env.antiFingerprintEqEnabled)
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    fun toggleOriginalAntiFingerprintEq(enabled: Boolean) {
+        _syncConfig.update { it.copy(antiFingerprintEqEnabled = enabled) }
+        val env = _syncConfig.value.toOriginalAudioEnvelopeConfig()
+        bgmStore.saveOriginalAudioShield(env.originalPitchShift, env.antiFingerprintEqEnabled)
+        _timelineEditorState.update {
+            it.copy(
+                originalAudioEnvelope = env,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
     fun updateOriginalAudioEnvelope(transform: (com.example.model.OriginalAudioEnvelopeConfig) -> com.example.model.OriginalAudioEnvelopeConfig) {
         val currentEnv = _timelineEditorState.value.originalAudioEnvelope
         val nextEnv = transform(currentEnv).let {
+            val clampedPitch = it.originalPitchShift.coerceIn(0.92f, 1.08f)
+            val normalizedPitch = if (kotlin.math.abs(clampedPitch - 1.0f) < 0.015f) 1.0f else clampedPitch
             it.copy(
                 duckedOriginalGain = it.duckedOriginalGain.coerceIn(0f, 1f),
                 backgroundBoostGain = it.backgroundBoostGain.coerceIn(0f, 1f),
                 fadeTransitionMs = it.fadeTransitionMs.coerceIn(80L, 1_500L),
+                originalPitchShift = normalizedPitch,
             )
         }
         _syncConfig.update {
@@ -2663,8 +2768,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 backgroundBoostGain = nextEnv.backgroundBoostGain,
                 originalAudioGain = if (nextEnv.backgroundBoostEnabled) nextEnv.backgroundBoostGain else it.originalAudioGain,
                 envelopeFadeMs = nextEnv.fadeTransitionMs,
+                originalPitchShift = nextEnv.originalPitchShift,
+                antiFingerprintEqEnabled = nextEnv.antiFingerprintEqEnabled,
             )
         }
+        bgmStore.saveOriginalAudioShield(nextEnv.originalPitchShift, nextEnv.antiFingerprintEqEnabled)
         _muxExportState.value = MuxExportState.Idle
         _timelineEditorState.update {
             it.copy(
@@ -5716,7 +5824,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         TAG,
                         "App update available: remote=${result.release.tagName}, local=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     )
-                    _appUpdateState.value = AppUpdateUiState.Available(result.release)
+                    if (manual) {
+                        clearDismissedUpdateTag()
+                        _appUpdateState.value = AppUpdateUiState.Available(result.release)
+                    } else if (isUpdateTagDismissed(result.release.tagName)) {
+                        _appUpdateState.value = AppUpdateUiState.Dismissed(result.release)
+                    } else {
+                        _appUpdateState.value = AppUpdateUiState.Available(result.release)
+                    }
                 }
 
                 is AppUpdateCheckResult.UpToDate -> {
@@ -5724,6 +5839,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         TAG,
                         "App is up to date: remote=${result.latestTagName}, noReleases=${result.noReleasesPublished}, local=${result.currentVersionName} (${result.currentVersionCode})",
                     )
+                    clearDismissedUpdateTag()
                     _appUpdateState.value = AppUpdateUiState.UpToDate(
                         latestTagName = result.latestTagName,
                         noReleasesPublished = result.noReleasesPublished,
@@ -5748,9 +5864,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         "Newer GitHub release ${result.releaseTag} has no .apk asset (${result.releaseUrl})",
                     )
                     val msg = app.getString(R.string.update_missing_apk_toast, result.releaseTag)
-                    _appUpdateState.value = AppUpdateUiState.CheckFailed(message = msg)
-                    _toastEvents.trySend(msg)
-                    _snackbarEvents.tryEmit(msg)
+                    if (manual) {
+                        _appUpdateState.value = AppUpdateUiState.CheckFailed(message = msg)
+                        _toastEvents.trySend(msg)
+                        _snackbarEvents.tryEmit(msg)
+                    } else {
+                        _appUpdateState.value = AppUpdateUiState.Idle
+                    }
                 }
 
                 is AppUpdateCheckResult.Error -> {
@@ -5759,13 +5879,15 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         "App update check failed (http=${result.httpCode}): ${result.message}",
                     )
                     val errorToast = app.getString(R.string.update_check_error_toast, result.message)
-                    _appUpdateState.value = AppUpdateUiState.CheckFailed(
-                        message = result.message,
-                        httpCode = result.httpCode,
-                    )
-                    _toastEvents.trySend(errorToast)
                     if (manual) {
+                        _appUpdateState.value = AppUpdateUiState.CheckFailed(
+                            message = result.message,
+                            httpCode = result.httpCode,
+                        )
+                        _toastEvents.trySend(errorToast)
                         _snackbarEvents.tryEmit(errorToast)
+                    } else {
+                        _appUpdateState.value = AppUpdateUiState.Idle
                     }
                 }
             }
@@ -5774,6 +5896,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun startAppUpdateDownload(release: AppUpdateReleaseInfo) {
         if (_appUpdateState.value is AppUpdateUiState.Downloading) return
+        clearDismissedUpdateTag()
         val app = getApplication<Application>()
         updateDownloadJob?.cancel()
         _appUpdateState.value = AppUpdateUiState.Downloading(
@@ -5824,9 +5947,28 @@ class MiniRecapViewModel @JvmOverloads constructor(
             else -> null
         }
         _appUpdateState.value = if (release != null) {
+            saveDismissedUpdateTag(release.tagName)
             AppUpdateUiState.Dismissed(release)
         } else {
             AppUpdateUiState.Idle
+        }
+    }
+
+    private fun isUpdateTagDismissed(remoteTag: String): Boolean {
+        val dismissed = updatePrefs.getString(PREF_DISMISSED_UPDATE_TAG, null)?.trim().orEmpty()
+        return dismissed.isNotEmpty() && dismissed.equals(remoteTag.trim(), ignoreCase = true)
+    }
+
+    private fun saveDismissedUpdateTag(tagName: String) {
+        val cleaned = tagName.trim()
+        if (cleaned.isNotEmpty()) {
+            updatePrefs.edit().putString(PREF_DISMISSED_UPDATE_TAG, cleaned).apply()
+        }
+    }
+
+    private fun clearDismissedUpdateTag() {
+        if (updatePrefs.contains(PREF_DISMISSED_UPDATE_TAG)) {
+            updatePrefs.edit().remove(PREF_DISMISSED_UPDATE_TAG).apply()
         }
     }
 

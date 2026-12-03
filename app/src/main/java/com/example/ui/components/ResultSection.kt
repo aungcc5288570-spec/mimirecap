@@ -246,6 +246,10 @@ fun ResultSection(
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
     onPreviewVoiceSample: () -> Unit = {},
+    onToggleVoiceCompressor: (Boolean) -> Unit = {},
+    onVoiceCompressorStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceDeEsser: (Boolean) -> Unit = {},
+    onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
     smartFairUseConfig: SmartFairUseConfig = SmartFairUseConfig(),
     smartFairUseReport: SmartFairUseReport = SmartFairUseReport(),
     onSelectFairUsePlatform: (FairUsePlatformTarget) -> Unit = {},
@@ -263,6 +267,8 @@ fun ResultSection(
     onToggleBackgroundBoost: (Boolean) -> Unit = {},
     onBackgroundBoostGainChange: (Float) -> Unit = {},
     onEnvelopeFadeMsChange: (Long) -> Unit = {},
+    onOriginalPitchShiftChange: (Float) -> Unit = {},
+    onToggleOriginalAntiFingerprintEq: (Boolean) -> Unit = {},
     onCancelMuxExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -387,6 +393,10 @@ fun ResultSection(
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
                     onPreviewVoiceSample = onPreviewVoiceSample,
+                    onToggleVoiceCompressor = onToggleVoiceCompressor,
+                    onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
+                    onToggleVoiceDeEsser = onToggleVoiceDeEsser,
+                    onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
             } else {
@@ -505,6 +515,10 @@ fun ResultSection(
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
                     onPreviewVoiceSample = onPreviewVoiceSample,
+                    onToggleVoiceCompressor = onToggleVoiceCompressor,
+                    onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
+                    onToggleVoiceDeEsser = onToggleVoiceDeEsser,
+                    onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
 
@@ -543,6 +557,8 @@ fun ResultSection(
                     onToggleBackgroundBoost = onToggleBackgroundBoost,
                     onBackgroundBoostGainChange = onBackgroundBoostGainChange,
                     onEnvelopeFadeMsChange = onEnvelopeFadeMsChange,
+                    onOriginalPitchShiftChange = onOriginalPitchShiftChange,
+                    onToggleOriginalAntiFingerprintEq = onToggleOriginalAntiFingerprintEq,
                     onCancelMuxExport = onCancelMuxExport,
                 )
 
@@ -1028,6 +1044,10 @@ private fun TtsListenPanel(
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
     onPreviewVoiceSample: () -> Unit = {},
+    onToggleVoiceCompressor: (Boolean) -> Unit = {},
+    onVoiceCompressorStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceDeEsser: (Boolean) -> Unit = {},
+    onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
 ) {
     Surface(
@@ -1198,6 +1218,15 @@ private fun TtsListenPanel(
                     )
                 }
             }
+
+            // Studio Voice Mastering Modes: Auto Loudness & Compressor + Soft De-Esser
+            VoiceMasteringModeCard(
+                config = neuralVoiceConfig,
+                onToggleCompressor = onToggleVoiceCompressor,
+                onCompressorStrengthChange = onVoiceCompressorStrengthChange,
+                onToggleDeEsser = onToggleVoiceDeEsser,
+                onDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+            )
 
             // Listen / Stop + Generate Audio (.wav) buttons
             FlowRow(

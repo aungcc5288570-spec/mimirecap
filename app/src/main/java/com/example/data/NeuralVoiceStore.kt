@@ -37,6 +37,10 @@ interface NeuralVoiceStore {
     fun addClonedVoice(entry: ClonedVoiceEntry, setActive: Boolean = true)
     fun removeClonedVoice(voiceId: String)
     fun setAutoFallbackToDevice(enabled: Boolean)
+    fun setAutoLoudnessCompressorEnabled(enabled: Boolean)
+    fun setCompressorStrength(strength: Float)
+    fun setSoftDeEsserEnabled(enabled: Boolean)
+    fun setDeEsserStrength(strength: Float)
 }
 
 object ClonedVoiceSerializer {
@@ -334,6 +338,26 @@ class SharedPreferencesNeuralVoiceStore(
         _state.value = loadConfig()
     }
 
+    override fun setAutoLoudnessCompressorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_LOUDNESS_COMPRESSOR, enabled).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setCompressorStrength(strength: Float) {
+        prefs.edit().putFloat(KEY_COMPRESSOR_STRENGTH, strength.coerceIn(0.15f, 1.0f)).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setSoftDeEsserEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOFT_DEESSER, enabled).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setDeEsserStrength(strength: Float) {
+        prefs.edit().putFloat(KEY_DEESSER_STRENGTH, strength.coerceIn(0.15f, 1.0f)).apply()
+        _state.value = loadConfig()
+    }
+
     private fun loadConfig(): NeuralVoiceConfig {
         val engine = prefs.getString(KEY_ENGINE, null)
             ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
@@ -405,6 +429,10 @@ class SharedPreferencesNeuralVoiceStore(
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_STYLE },
             clonedVoices = ClonedVoiceSerializer.deserialize(prefs.getString(KEY_CLONED_VOICES, "").orEmpty()),
             autoFallbackToDevice = prefs.getBoolean(KEY_AUTO_FALLBACK, true),
+            autoLoudnessCompressorEnabled = prefs.getBoolean(KEY_AUTO_LOUDNESS_COMPRESSOR, true),
+            compressorStrength = prefs.getFloat(KEY_COMPRESSOR_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
+            softDeEsserEnabled = prefs.getBoolean(KEY_SOFT_DEESSER, true),
+            deEsserStrength = prefs.getFloat(KEY_DEESSER_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
         )
     }
 
@@ -428,5 +456,9 @@ class SharedPreferencesNeuralVoiceStore(
         private const val KEY_OPENAI_STYLE = "nv_openai_style"
         private const val KEY_CLONED_VOICES = "nv_cloned_voices"
         private const val KEY_AUTO_FALLBACK = "nv_auto_fallback"
+        private const val KEY_AUTO_LOUDNESS_COMPRESSOR = "nv_auto_loudness_compressor"
+        private const val KEY_COMPRESSOR_STRENGTH = "nv_compressor_strength"
+        private const val KEY_SOFT_DEESSER = "nv_soft_deesser"
+        private const val KEY_DEESSER_STRENGTH = "nv_deesser_strength"
     }
 }

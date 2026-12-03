@@ -40,13 +40,13 @@ object BgmMixerEngine {
         val bpm = preset.bpm.coerceAtLeast(60).toDouble()
         val beatSec = 60.0 / bpm
 
-        // Musical chord progressions (Hz) designed cleanly for Burmese recap storytelling
+        // Musical chord progressions (Hz) tailored per recap genre
         val chords: List<DoubleArray> = when (preset) {
             BgmMoodPreset.SUSPENSE_PULSE -> listOf(
                 doubleArrayOf(73.42, 110.00, 174.61, 261.63), // Dm7 low
                 doubleArrayOf(65.41, 98.00, 155.56, 233.08),  // Cm7 low
                 doubleArrayOf(58.27, 87.31, 138.59, 220.00),  // Bbmaj7
-                doubleArrayOf(55.00, 82.41, 138.59, 207.65),  // A7sus/alt
+                doubleArrayOf(55.00, 82.41, 138.59, 207.65),  // A7alt
             )
             BgmMoodPreset.LOFI_CHILL -> listOf(
                 doubleArrayOf(130.81, 164.81, 196.00, 246.94), // Cmaj7
@@ -55,7 +55,7 @@ object BgmMixerEngine {
                 doubleArrayOf(98.00, 123.47, 146.83, 196.00),  // G6
             )
             BgmMoodPreset.EPIC_DRAMA -> listOf(
-                doubleArrayOf(73.42, 146.83, 220.00, 293.66),  // Dm power/octave
+                doubleArrayOf(73.42, 146.83, 220.00, 293.66),  // Dm power
                 doubleArrayOf(58.27, 116.54, 174.61, 233.08),  // Bb
                 doubleArrayOf(87.31, 174.61, 220.00, 261.63),  // F
                 doubleArrayOf(65.41, 130.81, 196.00, 261.63),  // C
@@ -66,11 +66,36 @@ object BgmMixerEngine {
                 doubleArrayOf(73.42, 146.83, 220.00, 293.66),  // D
                 doubleArrayOf(61.74, 123.47, 185.00, 246.94),  // Bm
             )
+            BgmMoodPreset.ROMANCE_PIANO -> listOf(
+                doubleArrayOf(130.81, 196.00, 261.63, 329.63), // C add9 warm
+                doubleArrayOf(98.00, 146.83, 246.94, 293.66),  // G/B gentle
+                doubleArrayOf(110.00, 164.81, 261.63, 329.63), // Am7
+                doubleArrayOf(87.31, 130.81, 220.00, 261.63),  // Fmaj7
+            )
+            BgmMoodPreset.HORROR_DARK -> listOf(
+                doubleArrayOf(55.00, 110.00, 116.54, 164.81),  // Am b9 eerie tension
+                doubleArrayOf(51.91, 103.83, 110.00, 155.56),  // G# dim pulse
+                doubleArrayOf(49.00, 98.00, 103.83, 146.83),   // Gm dark drone
+                doubleArrayOf(46.25, 92.50, 98.00, 138.59),    // F# haunting
+            )
+            BgmMoodPreset.MYSTERY_DOC -> listOf(
+                doubleArrayOf(98.00, 146.83, 233.08, 293.66),  // Gm9 investigative
+                doubleArrayOf(77.78, 155.56, 233.08, 311.13),  // Ebmaj7
+                doubleArrayOf(65.41, 130.81, 196.00, 293.66),  // Cm9
+                doubleArrayOf(73.42, 146.83, 220.00, 277.18),  // D7sus4 -> 3rd
+            )
+            BgmMoodPreset.COMEDY_QUIRKY -> listOf(
+                doubleArrayOf(130.81, 261.63, 329.63, 392.00), // C bouncy triad
+                doubleArrayOf(110.00, 220.00, 261.63, 329.63), // Am bouncy
+                doubleArrayOf(87.31, 174.61, 220.00, 349.23),  // F bright
+                doubleArrayOf(98.00, 196.00, 246.94, 392.00),  // G7 upbeat
+            )
             BgmMoodPreset.CUSTOM_FILE -> emptyList()
         }
 
         val totalSec = totalSamples.toDouble() / safeRate
         val chordDurationSec = totalSec / chords.size.coerceAtLeast(1)
+        val arpStepSec = beatSec / 2.0
 
         for (i in 0 until totalSamples) {
             val t = i.toDouble() / safeRate
@@ -85,25 +110,53 @@ object BgmMixerEngine {
                 BgmMoodPreset.ACTION_DRIVE -> 0.35 + 0.65 * kotlin.math.exp(-beatPhase * 6.5)
                 BgmMoodPreset.LOFI_CHILL -> 0.65 + 0.35 * sin(PI * beatPhase)
                 BgmMoodPreset.EPIC_DRAMA -> 0.55 + 0.45 * sin(2.0 * PI * t / chordDurationSec)
+                BgmMoodPreset.ROMANCE_PIANO -> 0.50 + 0.50 * kotlin.math.exp(-beatPhase * 2.4)
+                BgmMoodPreset.HORROR_DARK -> 0.38 + 0.62 * kotlin.math.exp(-beatPhase * 3.0) * (0.85 + 0.15 * sin(2.0 * PI * 4.2 * t))
+                BgmMoodPreset.MYSTERY_DOC -> 0.42 + 0.58 * kotlin.math.exp(-beatPhase * 5.2)
+                BgmMoodPreset.COMEDY_QUIRKY -> 0.25 + 0.75 * kotlin.math.exp(-beatPhase * 8.0)
                 BgmMoodPreset.CUSTOM_FILE -> 0.0
             }
 
             var sum = 0.0
             notes.forEachIndexed { idx, freq ->
                 val harmonicWeight = when (idx) {
-                    0 -> 0.44 * pulseEnv
-                    1 -> 0.26 * chordSwell
+                    0 -> 0.40 * pulseEnv
+                    1 -> 0.24 * chordSwell
                     2 -> 0.18 * chordSwell
                     else -> 0.12 * chordSwell
                 }
                 val tone = sin(2.0 * PI * freq * t)
-                val warmHarmonic = if (preset == BgmMoodPreset.EPIC_DRAMA || preset == BgmMoodPreset.ACTION_DRIVE) {
-                    0.22 * sin(2.0 * PI * (freq * 2.0) * t)
-                } else {
-                    0.10 * sin(2.0 * PI * (freq * 1.5) * t)
+                val warmHarmonic = when (preset) {
+                    BgmMoodPreset.EPIC_DRAMA, BgmMoodPreset.ACTION_DRIVE ->
+                        0.22 * sin(2.0 * PI * (freq * 2.0) * t)
+                    BgmMoodPreset.ROMANCE_PIANO ->
+                        0.16 * sin(2.0 * PI * (freq * 2.0) * t) * kotlin.math.exp(-beatPhase * 3.0)
+                    BgmMoodPreset.HORROR_DARK ->
+                        0.20 * sin(2.0 * PI * (freq * 1.414) * t) // tritone overtone tension
+                    BgmMoodPreset.COMEDY_QUIRKY ->
+                        0.18 * sin(2.0 * PI * (freq * 2.0) * t) * kotlin.math.exp(-beatPhase * 7.5)
+                    else ->
+                        0.10 * sin(2.0 * PI * (freq * 1.5) * t)
                 }
                 sum += harmonicWeight * (tone + warmHarmonic)
             }
+
+            // Expressive plucked arpeggio layer per beat subdivision
+            val arpIndex = ((t / arpStepSec).toInt()) % notes.size
+            val arpPhase = (t % arpStepSec) / arpStepSec
+            val arpNoteHz = notes[(arpIndex + if (preset == BgmMoodPreset.COMEDY_QUIRKY) 1 else 0) % notes.size] *
+                if (preset == BgmMoodPreset.HORROR_DARK) 1.0 else 2.0
+            val arpEnv = when (preset) {
+                BgmMoodPreset.ROMANCE_PIANO -> 0.22 * kotlin.math.exp(-arpPhase * 4.2) * sin(PI * arpPhase).coerceAtLeast(0.05)
+                BgmMoodPreset.COMEDY_QUIRKY -> 0.24 * kotlin.math.exp(-arpPhase * 8.5)
+                BgmMoodPreset.MYSTERY_DOC, BgmMoodPreset.SUSPENSE_PULSE -> 0.17 * kotlin.math.exp(-arpPhase * 5.8)
+                BgmMoodPreset.ACTION_DRIVE -> 0.20 * kotlin.math.exp(-arpPhase * 6.5)
+                BgmMoodPreset.LOFI_CHILL -> 0.12 * sin(PI * arpPhase)
+                BgmMoodPreset.EPIC_DRAMA -> 0.14 * kotlin.math.exp(-arpPhase * 3.0)
+                BgmMoodPreset.HORROR_DARK -> 0.12 * kotlin.math.exp(-arpPhase * 3.6) * sin(2.0 * PI * 3.0 * t)
+                BgmMoodPreset.CUSTOM_FILE -> 0.0
+            }
+            sum += arpEnv * sin(2.0 * PI * arpNoteHz * t)
 
             // Soft boundary loop smoothing
             val edgeGain = when {
@@ -119,6 +172,43 @@ object BgmMixerEngine {
         }
 
         return out
+    }
+
+    /**
+     * Applies copyright-safe pitch shifting (preserving exact audio duration so A/V sync stays locked)
+     * and optional subtle spectral anti-fingerprint EQ contour tilt.
+     */
+    fun applyCopyrightSafeAudioShift(
+        pcm: ShortArray?,
+        sampleRate: Int,
+        pitchFactor: Float,
+        antiFingerprintEq: Boolean,
+    ): ShortArray? {
+        if (pcm == null || pcm.isEmpty()) return pcm
+        val safePitch = pitchFactor.coerceIn(0.88f, 1.12f)
+        val needsPitch = kotlin.math.abs(safePitch - 1.0f) >= 0.015f
+        if (!needsPitch && !antiFingerprintEq) return pcm
+
+        var processed = if (needsPitch) {
+            PcmWavUtils.pitchShiftPreserveDurationMono(
+                samples = pcm,
+                sampleRate = sampleRate,
+                pitchFactor = safePitch,
+            )
+        } else {
+            pcm
+        }
+
+        if (antiFingerprintEq) {
+            processed = PcmWavUtils.shapeVoiceTimbreMono(
+                samples = processed,
+                sampleRate = sampleRate,
+                warmthDb = 1.6f,
+                clarityDb = -1.4f,
+                isMaleTarget = false,
+            )
+        }
+        return processed
     }
 
     /**
@@ -311,23 +401,6 @@ object BgmMixerEngine {
         voiceGain: Float = 1.0f,
         originalEnvelopeConfig: OriginalAudioEnvelopeConfig? = null,
     ): ShortArray {
-        val outLen = maxOf(
-            primaryAudioPcm?.size ?: 0,
-            voiceOverPcm?.size ?: 0,
-            if (bgmConfig.enabled) bgmMonoPcm?.size ?: 0 else 0,
-        ).coerceAtLeast(1)
-
-        val tiledBgm = if (bgmConfig.enabled && bgmMonoPcm != null && bgmMonoPcm.isNotEmpty()) {
-            tileOrTrimBgmPcm(
-                bgmMono = bgmMonoPcm,
-                targetSamples = outLen,
-                sampleRate = sampleRate,
-                loop = bgmConfig.loopToFitVideo,
-            )
-        } else {
-            null
-        }
-
         val envCfg = originalEnvelopeConfig ?: OriginalAudioEnvelopeConfig(
             duckOriginalAudio = duckPrimaryOnVoice,
             duckedOriginalGain = primaryDuckedGain.coerceIn(0f, primaryGain.coerceAtLeast(0f)),
@@ -335,6 +408,41 @@ object BgmMixerEngine {
             backgroundBoostGain = primaryGain.coerceIn(0f, 1.5f),
             fadeTransitionMs = 320L,
         )
+
+        val shiftedPrimaryPcm = applyCopyrightSafeAudioShift(
+            pcm = primaryAudioPcm,
+            sampleRate = sampleRate,
+            pitchFactor = envCfg.originalPitchShift,
+            antiFingerprintEq = envCfg.antiFingerprintEqEnabled,
+        )
+
+        val shiftedBgmPcm = if (bgmConfig.enabled && bgmMonoPcm != null && bgmMonoPcm.isNotEmpty()) {
+            applyCopyrightSafeAudioShift(
+                pcm = bgmMonoPcm,
+                sampleRate = sampleRate,
+                pitchFactor = bgmConfig.bgmPitchMultiplier,
+                antiFingerprintEq = bgmConfig.bgmAntiFingerprintEq,
+            )
+        } else {
+            bgmMonoPcm
+        }
+
+        val outLen = maxOf(
+            shiftedPrimaryPcm?.size ?: 0,
+            voiceOverPcm?.size ?: 0,
+            if (bgmConfig.enabled) shiftedBgmPcm?.size ?: 0 else 0,
+        ).coerceAtLeast(1)
+
+        val tiledBgm = if (bgmConfig.enabled && shiftedBgmPcm != null && shiftedBgmPcm.isNotEmpty()) {
+            tileOrTrimBgmPcm(
+                bgmMono = shiftedBgmPcm,
+                targetSamples = outLen,
+                sampleRate = sampleRate,
+                loop = bgmConfig.loopToFitVideo,
+            )
+        } else {
+            null
+        }
 
         val paddedWindows = mergeAndPadWindows(activeSpeechWindowsMs, padMs = 60L)
         val windowSamples = paddedWindows.map { range ->
@@ -359,8 +467,8 @@ object BgmMixerEngine {
         }
 
         return ShortArray(outLen) { idx ->
-            val origSample = if (primaryAudioPcm != null && idx < primaryAudioPcm.size) {
-                primaryAudioPcm[idx].toFloat()
+            val origSample = if (shiftedPrimaryPcm != null && idx < shiftedPrimaryPcm.size) {
+                shiftedPrimaryPcm[idx].toFloat()
             } else {
                 0f
             }

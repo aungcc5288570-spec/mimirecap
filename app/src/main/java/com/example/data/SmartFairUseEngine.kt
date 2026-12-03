@@ -121,23 +121,32 @@ object SmartFairUseEngine {
             add(clipsCriterion)
 
             // 3. Audio Transformation & Voice Dominance (20 pts)
+            val hasPitchShield = syncConfig.hasAudioFingerprintShield()
             val audioCriterion = when {
                 syncConfig.duckOriginalAudio &&
                     syncConfig.duckedOriginalGain <= 0.25f &&
                     syncConfig.voiceOverGain >= 0.9f -> FairUseAuditCriterion(
                     id = "audio_mix",
-                    titleMm = "Voice-Over Dominance (Raw Audio Ducked)",
-                    detail = "နောက်ခံမူရင်းအသံ လျှော့ချပြီး Narrator အသံကို ဦးစားပေးထားသည်",
+                    titleMm = if (hasPitchShield) {
+                        "Voice Dominance + Audio Pitch Shield Active"
+                    } else {
+                        "Voice-Over Dominance (Raw Audio Ducked)"
+                    },
+                    detail = if (hasPitchShield) {
+                        "မူရင်းအသံ Pitch/EQ ပြောင်းလဲကာကွယ်ထားပြီး Narrator အသံကို ဦးစားပေးထားသည်"
+                    } else {
+                        "နောက်ခံမူရင်းအသံ လျှော့ချပြီး Narrator အသံကို ဦးစားပေးထားသည်"
+                    },
                     status = FairUseCheckStatus.PASS,
                     pointsEarned = 20,
                     maxPoints = 20,
                 )
-                syncConfig.duckOriginalAudio -> FairUseAuditCriterion(
+                syncConfig.duckOriginalAudio || hasPitchShield -> FairUseAuditCriterion(
                     id = "audio_mix",
-                    titleMm = "Audio Ducking Moderate",
+                    titleMm = if (hasPitchShield) "Audio Pitch Shield On (Ducking Moderate)" else "Audio Ducking Moderate",
                     detail = "မူရင်း Background အသံကို 15% အောက်ထပ်လျှော့ပါက ပိုလုံခြုံမည်",
                     status = FairUseCheckStatus.WARNING,
-                    pointsEarned = 12,
+                    pointsEarned = if (syncConfig.duckOriginalAudio && hasPitchShield) 16 else 12,
                     maxPoints = 20,
                 )
                 else -> FairUseAuditCriterion(
@@ -342,6 +351,12 @@ object SmartFairUseEngine {
                 currentSyncConfig.backgroundBoostGain
             },
             voiceOverGain = currentSyncConfig.voiceOverGain.coerceAtLeast(1.05f),
+            originalPitchShift = if (kotlin.math.abs(currentSyncConfig.originalPitchShift - 1.0f) >= 0.015f) {
+                currentSyncConfig.originalPitchShift
+            } else {
+                0.97f
+            },
+            antiFingerprintEqEnabled = true,
         )
 
         val slicedClips = if (currentClips.isNotEmpty() && config.autoSliceShortClips) {

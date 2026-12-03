@@ -29,7 +29,7 @@ import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
@@ -822,6 +822,10 @@ fun AccountTab(
     onApplyCreatorStoryPreset: () -> Unit = {},
     onCloneCreatorSampleVoice: (String) -> Unit = {},
     onUseCreatorSampleAsBgm: () -> Unit = {},
+    onToggleVoiceCompressor: (Boolean) -> Unit = {},
+    onVoiceCompressorStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceDeEsser: (Boolean) -> Unit = {},
+    onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
@@ -1180,6 +1184,10 @@ fun AccountTab(
             onApplyCreatorStoryPreset = onApplyCreatorStoryPreset,
             onCloneCreatorSampleVoice = onCloneCreatorSampleVoice,
             onUseCreatorSampleAsBgm = onUseCreatorSampleAsBgm,
+            onToggleVoiceCompressor = onToggleVoiceCompressor,
+            onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
+            onToggleVoiceDeEsser = onToggleVoiceDeEsser,
+            onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
         )
 
         // Persistent Auto Disclaimer settings
@@ -1203,7 +1211,7 @@ fun AccountTab(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lock,
+                    imageVector = Icons.Rounded.VerifiedUser,
                     contentDescription = null,
                     tint = EmeraldSuccessDark,
                     modifier = Modifier.padding(top = 2.dp),

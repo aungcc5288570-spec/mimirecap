@@ -168,8 +168,8 @@ object NeuralVoicePresets {
                 pitchMultiplier = 0.90f,
                 rateMultiplier = 0.94f,
                 googleFallbackPitch = 0.68f,
-                warmthDb = 3.2f,
-                clarityDb = 1.0f,
+                warmthDb = 3.8f,
+                clarityDb = 0.8f,
             ),
         ),
         NeuralVoicePreset(
@@ -181,11 +181,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-ThihaNeural#minkhant",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.88f,
-                rateMultiplier = 0.95f,
-                googleFallbackPitch = 0.66f,
-                warmthDb = 3.4f,
-                clarityDb = 0.8f,
+                pitchMultiplier = 0.82f,
+                rateMultiplier = 0.91f,
+                googleFallbackPitch = 0.64f,
+                warmthDb = 5.0f,
+                clarityDb = -0.8f,
             ),
         ),
         NeuralVoicePreset(
@@ -197,11 +197,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-ThihaNeural#kyawzin",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.95f,
-                rateMultiplier = 1.05f,
-                googleFallbackPitch = 0.72f,
-                warmthDb = 1.8f,
-                clarityDb = 2.4f,
+                pitchMultiplier = 1.02f,
+                rateMultiplier = 1.10f,
+                googleFallbackPitch = 0.76f,
+                warmthDb = 0.6f,
+                clarityDb = 3.8f,
             ),
         ),
         NeuralVoicePreset(
@@ -213,11 +213,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-ThihaNeural#kohtet",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.90f,
-                rateMultiplier = 0.94f,
-                googleFallbackPitch = 0.68f,
-                warmthDb = 3.0f,
-                clarityDb = 0.6f,
+                pitchMultiplier = 0.86f,
+                rateMultiplier = 0.92f,
+                googleFallbackPitch = 0.66f,
+                warmthDb = 4.2f,
+                clarityDb = -0.4f,
             ),
         ),
         NeuralVoicePreset(
@@ -229,11 +229,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-ThihaNeural#aungmyo",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.93f,
-                rateMultiplier = 1.01f,
-                googleFallbackPitch = 0.71f,
-                warmthDb = 1.6f,
-                clarityDb = 2.6f,
+                pitchMultiplier = 0.96f,
+                rateMultiplier = 1.04f,
+                googleFallbackPitch = 0.73f,
+                warmthDb = 1.0f,
+                clarityDb = 4.2f,
             ),
         ),
 
@@ -265,11 +265,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#maythu",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.04f,
-                rateMultiplier = 1.01f,
-                googleFallbackPitch = 1.03f,
-                warmthDb = 0.8f,
-                clarityDb = 2.2f,
+                pitchMultiplier = 1.09f,
+                rateMultiplier = 1.03f,
+                googleFallbackPitch = 1.09f,
+                warmthDb = 0.2f,
+                clarityDb = 3.4f,
             ),
         ),
         NeuralVoicePreset(
@@ -281,11 +281,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#sumyat",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.97f,
-                rateMultiplier = 0.94f,
-                googleFallbackPitch = 0.97f,
-                warmthDb = 2.2f,
-                clarityDb = 1.0f,
+                pitchMultiplier = 0.92f,
+                rateMultiplier = 0.91f,
+                googleFallbackPitch = 0.95f,
+                warmthDb = 3.8f,
+                clarityDb = 0.0f,
             ),
         ),
         NeuralVoicePreset(
@@ -297,11 +297,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#hninwai",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.02f,
-                rateMultiplier = 1.00f,
-                googleFallbackPitch = 1.01f,
-                warmthDb = 0.6f,
-                clarityDb = 2.8f,
+                pitchMultiplier = 1.03f,
+                rateMultiplier = 1.05f,
+                googleFallbackPitch = 1.04f,
+                warmthDb = -0.5f,
+                clarityDb = 4.5f,
             ),
         ),
         NeuralVoicePreset(
@@ -313,11 +313,11 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#zarchi",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.06f,
-                rateMultiplier = 1.06f,
-                googleFallbackPitch = 1.05f,
-                warmthDb = 0.5f,
-                clarityDb = 2.4f,
+                pitchMultiplier = 1.13f,
+                rateMultiplier = 1.12f,
+                googleFallbackPitch = 1.14f,
+                warmthDb = -0.6f,
+                clarityDb = 4.0f,
             ),
         ),
 
@@ -847,6 +847,10 @@ data class NeuralVoiceConfig(
     val openAiActingStyle: String = DEFAULT_OPENAI_STYLE,
     val clonedVoices: List<ClonedVoiceEntry> = emptyList(),
     val autoFallbackToDevice: Boolean = true,
+    val autoLoudnessCompressorEnabled: Boolean = true,
+    val compressorStrength: Float = 0.65f,
+    val softDeEsserEnabled: Boolean = true,
+    val deEsserStrength: Float = 0.65f,
 ) {
     val hasGeminiKey: Boolean
         get() = geminiApiKey.isNotBlank()
@@ -862,6 +866,24 @@ data class NeuralVoiceConfig(
 
     val hasOpenAiKey: Boolean
         get() = openAiKey.isNotBlank()
+
+    val isVoiceMasteringEnabled: Boolean
+        get() = autoLoudnessCompressorEnabled || softDeEsserEnabled
+
+    val masteringCacheKeySuffix: String
+        get() {
+            val compCode = if (autoLoudnessCompressorEnabled) {
+                "c${(compressorStrength.coerceIn(0f, 1f) * 100f).toInt()}"
+            } else {
+                "c0"
+            }
+            val deEssCode = if (softDeEsserEnabled) {
+                "d${(deEsserStrength.coerceIn(0f, 1f) * 100f).toInt()}"
+            } else {
+                "d0"
+            }
+            return "$compCode|$deEssCode"
+        }
 
     fun isEngineReady(target: NeuralVoiceEngineType): Boolean = when (target) {
         NeuralVoiceEngineType.EDGE_TTS -> true

@@ -451,6 +451,14 @@
     <string name="bgm_reset_btn">Reset BGM</string>
     <string name="msg_bgm_file_imported">BGM အသံဖိုင် %1$s ကို ထည့်သွင်းပြီးပါပြီ</string>
     <string name="err_bgm_file_failed">BGM အသံဖိုင် ဖတ်ယူရာတွင် အဆင်မပြေပါ။</string>
+    <string name="audio_pitch_shield_title">Copyright-Safe Audio Shield (Pitch Shift)</string>
+    <string name="audio_pitch_shield_subtitle">ဗီဒီယို Sync မပျက်ဘဲ မူရင်းအသံ Key ပြောင်းပြီး Copyright Match ရှောင်ရှားရန်</string>
+    <string name="audio_pitch_shift_label">Audio Pitch Key Shift</string>
+    <string name="audio_pitch_off">Off (မူလ)</string>
+    <string name="audio_anti_eq_title">Anti-Fingerprint Spectral EQ</string>
+    <string name="audio_anti_eq_subtitle">အသံကြည်လင်မှုမပျက်စေဘဲ EQ Tone ကို အနည်းငယ် ပြောင်းလဲကာကွယ်မည်</string>
+    <string name="bgm_pitch_shield_title">BGM Copyright Key Shift</string>
+    <string name="bgm_pitch_shield_subtitle">ထည့်ထားသော BGM တေးသံ Key ပြောင်းလဲပြီး Copyright Match လျှော့ချရန်</string>
 
     <!-- Dedicated Auto Split Studio (3m / 5m or 50 / 60 Parts + Preview & Download) -->
     <string name="splitter_studio_title">အပိုင်းခွဲ / Auto Split</string>
@@ -666,10 +674,11 @@
     <string name="wallet_open_full_api_settings">AssemblyAI 6-Key &amp; Voice Settings ဖွင့်ရန်</string>
     <string name="nv_edge_box_title">Edge Free Neural TTS (API Key မလို • 100% အခမဲ့)</string>
     <string name="nv_edge_box_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ အမျိုးသား (၅) သံ + အမျိုးသမီး (၅) သံ ကို API Key မလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
-    <string name="nv_gender_lock_male">🔒 Male Lock • အမျိုးသားအသံများသာ ထွက်မည်</string>
-    <string name="nv_gender_lock_female">🔒 Female Lock • အမျိုးသမီးအသံများသာ ထွက်မည်</string>
-    <string name="nv_burmese_male_voices_header">🇲🇲 မြန်မာ အမျိုးသားအသံများသာ (Male Only)</string>
-    <string name="nv_burmese_female_voices_header">🇲🇲 မြန်မာ အမျိုးသမီးအသံများသာ (Female Only)</string>
+    <string name="nv_gender_lock_male">♂ အမျိုးသားအသံ ရွေးထားသည် • အမျိုးသမီးအသံသို့ တစ်ချက်နှိပ်ပြောင်းနိုင်သည်</string>
+    <string name="nv_gender_lock_female">♀ အမျိုးသမီးအသံ ရွေးထားသည် • အမျိုးသားအသံသို့ တစ်ချက်နှိပ်ပြောင်းနိုင်သည်</string>
+    <string name="nv_all_voices_unlocked_hint">✨ အသံအားလုံး ဖွင့်ထားပါသည် (အမျိုးသား + အမျိုးသမီး တစ်ချက်နှိပ် ပြောင်းနိုင်သည်)</string>
+    <string name="nv_burmese_male_voices_header">♂ မြန်မာ အမျိုးသားအသံများ</string>
+    <string name="nv_burmese_female_voices_header">♀ မြန်မာ အမျိုးသမီးအသံများ</string>
     <string name="nv_free_fallback_badge">Free Edge Included ✓</string>
     <string name="nv_free_fallback_banner">API Key မထည့်ရသေးသော်လည်း အခမဲ့ Edge Free Neural TTS ဖြင့် အလိုအလျောက် အသံထွက်ပေးမည် (သို့မဟုတ် %1$s Key ထည့်နိုင်သည်)</string>
 
@@ -794,6 +803,17 @@
     <string name="precheck_applied_title_msg">အကြံပြု Title ကို အသုံးပြုပြီး အမှတ်ပြန်စစ်ပေးထားပါသည်</string>
     <string name="precheck_applied_hook_msg">အဖွင့် Hook အသစ်ကို အသုံးပြုပြီးပါပြီ</string>
     <string name="precheck_autofilled_msg">လက်ရှိ Recap Project ဒေတာများကို ဖြည့်သွင်းပြီးပါပြီ</string>
+    <string name="nv_mastering_card_title">Studio Voice Mastering Modes</string>
+    <string name="nv_mastering_badge_active">%1$d Mode ON</string>
+    <string name="nv_mastering_badge_off">Off</string>
+    <string name="nv_mode_compressor_title">Auto Loudness &amp; Voice Compressor</string>
+    <string name="nv_mode_compressor_desc">အသံအတိုးအကျယ် ညှိပေးပြီး BGM ပေါ်တွင် စကားသံ ပြတ်သားတည်ငြိမ်စေသည်</string>
+    <string name="nv_mastering_soft_label">ညင်သာ (Soft)</string>
+    <string name="nv_mastering_studio_label">Studio Balanced</string>
+    <string name="nv_mastering_punch_label">Broadcast Boost</string>
+    <string name="nv_mode_deesser_title">Soft De-Esser (အသံချွန် လျှော့ချစနစ်)</string>
+    <string name="nv_mode_deesser_desc">စ / ဆ / ရှ / s စကားသံ စူးရှမှုများကို ညင်သာစွာ ထိန်းညှိပေးသည်</string>
+    <string name="nv_deesser_light_label">Light</string>
+    <string name="nv_deesser_balanced_label">Studio Smooth</string>
+    <string name="nv_deesser_smooth_label">Deep De-Ess</string>
 </resources>
-
-

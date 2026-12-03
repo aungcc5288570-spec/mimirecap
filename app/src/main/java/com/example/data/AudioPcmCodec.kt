@@ -36,6 +36,10 @@ private const val KEY_DUCK_SCALE = "bgm_duck_scale"
 private const val KEY_FADE_IN = "bgm_fade_in_ms"
 private const val KEY_FADE_OUT = "bgm_fade_out_ms"
 private const val KEY_LOOP = "bgm_loop"
+private const val KEY_BGM_PITCH = "bgm_pitch_multiplier"
+private const val KEY_BGM_ANTI_EQ = "bgm_anti_fingerprint_eq"
+private const val KEY_ORIG_PITCH = "orig_copyright_pitch_shift"
+private const val KEY_ORIG_ANTI_EQ = "orig_anti_fingerprint_eq"
 
 interface BgmStore {
     val state: StateFlow<BgmMixerConfig>
@@ -43,6 +47,8 @@ interface BgmStore {
     fun resetDefault()
     suspend fun importCustomAudioFromUri(uri: Uri): String?
     fun clearCustomAudio()
+    fun loadOriginalAudioShield(): Pair<Float, Boolean> = 1.0f to false
+    fun saveOriginalAudioShield(pitchShift: Float, antiFingerprintEq: Boolean) {}
 }
 
 class SharedPreferencesBgmStore(context: Context) : BgmStore {
@@ -122,6 +128,19 @@ class SharedPreferencesBgmStore(context: Context) : BgmStore {
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
     }
 
+    override fun loadOriginalAudioShield(): Pair<Float, Boolean> {
+        val pitch = prefs.getFloat(KEY_ORIG_PITCH, 1.0f).coerceIn(0.92f, 1.08f)
+        val eq = prefs.getBoolean(KEY_ORIG_ANTI_EQ, false)
+        return pitch to eq
+    }
+
+    override fun saveOriginalAudioShield(pitchShift: Float, antiFingerprintEq: Boolean) {
+        prefs.edit()
+            .putFloat(KEY_ORIG_PITCH, pitchShift.coerceIn(0.92f, 1.08f))
+            .putBoolean(KEY_ORIG_ANTI_EQ, antiFingerprintEq)
+            .apply()
+    }
+
     private fun loadInitial(): BgmMixerConfig {
         val presetName = prefs.getString(KEY_PRESET, BgmMoodPreset.SUSPENSE_PULSE.name)
         val preset = runCatching { BgmMoodPreset.valueOf(presetName.orEmpty()) }
@@ -143,6 +162,8 @@ class SharedPreferencesBgmStore(context: Context) : BgmStore {
             fadeInMs = prefs.getLong(KEY_FADE_IN, 800L).coerceIn(0L, 4_000L),
             fadeOutMs = prefs.getLong(KEY_FADE_OUT, 1_200L).coerceIn(0L, 5_000L),
             loopToFitVideo = prefs.getBoolean(KEY_LOOP, true),
+            bgmPitchMultiplier = prefs.getFloat(KEY_BGM_PITCH, 1.0f).coerceIn(0.92f, 1.08f),
+            bgmAntiFingerprintEq = prefs.getBoolean(KEY_BGM_ANTI_EQ, false),
         )
     }
 
@@ -158,6 +179,8 @@ class SharedPreferencesBgmStore(context: Context) : BgmStore {
             .putLong(KEY_FADE_IN, config.fadeInMs)
             .putLong(KEY_FADE_OUT, config.fadeOutMs)
             .putBoolean(KEY_LOOP, config.loopToFitVideo)
+            .putFloat(KEY_BGM_PITCH, config.bgmPitchMultiplier.coerceIn(0.92f, 1.08f))
+            .putBoolean(KEY_BGM_ANTI_EQ, config.bgmAntiFingerprintEq)
             .apply()
     }
 }
@@ -178,7 +201,7 @@ object AndroidAudioCodecHelper {
         }
 
         val cacheDir = File(context.cacheDir, "bgm_mood_wav").apply { mkdirs() }
-        val wavFile = File(cacheDir, "mood_${config.moodPreset.name.lowercase()}.wav")
+        val wavFile = File(cacheDir, "mood_v2_${config.moodPreset.name.lowercase()}.wav")
         if (!wavFile.exists() || wavFile.length() < 44L) {
             val pcm = BgmMixerEngine.synthesizeMoodBgmPcm(
                 preset = config.moodPreset,

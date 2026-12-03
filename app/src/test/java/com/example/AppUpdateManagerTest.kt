@@ -117,6 +117,9 @@ class AppUpdateManagerTest {
         assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0", "1.0.0"))
         assertFalse(AppUpdateManager.isRemoteVersionNewer("v0.9.9", "1.0"))
         assertFalse(AppUpdateManager.isRemoteVersionNewer("invalid", "1.0"))
+        assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0.21", "1.0.21", currentVersionCode = 21))
+        assertFalse(AppUpdateManager.isRemoteVersionNewer("v1.0.21", "1.0.22", currentVersionCode = 22))
+        assertTrue(AppUpdateManager.isRemoteVersionNewer("v1.0.22", "1.0.21", currentVersionCode = 21))
     }
 
     @Test

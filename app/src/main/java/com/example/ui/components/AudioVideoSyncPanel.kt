@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.view.TextureView
 import android.view.Surface
@@ -153,6 +154,8 @@ fun AudioVideoSyncPanel(
     onToggleBackgroundBoost: (Boolean) -> Unit = {},
     onBackgroundBoostGainChange: (Float) -> Unit = {},
     onEnvelopeFadeMsChange: (Long) -> Unit = {},
+    onOriginalPitchShiftChange: (Float) -> Unit = {},
+    onToggleOriginalAntiFingerprintEq: (Boolean) -> Unit = {},
     onCancelMuxExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -352,6 +355,16 @@ fun AudioVideoSyncPanel(
                         onBackgroundBoostGainChange = onBackgroundBoostGainChange,
                         onFadeTransitionMsChange = onEnvelopeFadeMsChange,
                         testTagPrefix = "sync",
+                    )
+
+                    CopyrightSafeAudioPitchSection(
+                        pitchShift = syncConfig.originalPitchShift,
+                        antiFingerprintEq = syncConfig.antiFingerprintEqEnabled,
+                        onPitchChange = onOriginalPitchShiftChange,
+                        onToggleAntiEq = onToggleOriginalAntiFingerprintEq,
+                        titleText = stringResource(R.string.audio_pitch_shield_title),
+                        subtitleText = stringResource(R.string.audio_pitch_shield_subtitle),
+                        testTagPrefix = "sync_orig_shield",
                     )
 
                     // Voice-over Gain Slider
@@ -1097,7 +1110,14 @@ private fun SyncedTimelinePreviewCard(
                 )
                 runCatching {
                     if (isVideoPrepared) {
-                        videoPlayer?.setVolume(origGain, origGain)
+                        videoPlayer?.let { vp ->
+                            vp.setVolume(origGain, origGain)
+                            val targetPitch = cfg.originalPitchShift.coerceIn(0.92f, 1.08f)
+                            val curPitch = vp.playbackParams.pitch
+                            if (kotlin.math.abs(curPitch - targetPitch) > 0.01f) {
+                                vp.playbackParams = PlaybackParams().setPitch(targetPitch)
+                            }
+                        }
                     }
                 }
                 runCatching {
@@ -1112,7 +1132,14 @@ private fun SyncedTimelinePreviewCard(
                             mergedSpeechWindowsMs = latestMergedWindows,
                             config = cfg.bgmConfig,
                         )
-                        bgmPlayer?.setVolume(bgmGain, bgmGain)
+                        bgmPlayer?.let { bp ->
+                            bp.setVolume(bgmGain, bgmGain)
+                            val targetBgmPitch = cfg.bgmConfig.bgmPitchMultiplier.coerceIn(0.92f, 1.08f)
+                            val curPitch = bp.playbackParams.pitch
+                            if (kotlin.math.abs(curPitch - targetBgmPitch) > 0.01f) {
+                                bp.playbackParams = PlaybackParams().setPitch(targetBgmPitch)
+                            }
+                        }
                     }
                 }
 

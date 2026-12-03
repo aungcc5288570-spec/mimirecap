@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.applet.vxdlrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")
+      ?.trim()
+      ?.toIntOrNull()
+      ?.takeIf { it > 0 }
+    versionCode = ciRunNumber ?: 21
+    versionName = if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0.21"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

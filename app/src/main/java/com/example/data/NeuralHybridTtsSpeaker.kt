@@ -116,10 +116,9 @@ class NeuralHybridTtsSpeaker(
                 val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
                 val synthResult = withContext(Dispatchers.IO) {
                     runCatching {
-                        val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
                         val files = neuralEngine.synthesizeToAudioFilesBlocking(
                             text = text,
-                            outWavFile = if (isFreeEdge) null else tempWav,
+                            outWavFile = tempWav,
                             outMp3File = tempMp3,
                             config = config,
                             profile = profile,
@@ -208,10 +207,9 @@ class NeuralHybridTtsSpeaker(
             val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
             val synthResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    val isFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS || !config.isEngineReady(config.engine)
                     val files = neuralEngine.synthesizeToAudioFilesBlocking(
                         text = cleaned,
-                        outWavFile = if (isFreeEdge) null else tempWav,
+                        outWavFile = tempWav,
                         outMp3File = tempMp3,
                         config = config,
                         profile = profile,
@@ -276,7 +274,7 @@ class NeuralHybridTtsSpeaker(
 
         val config = voiceStore.state.value
         if (!shouldUseCloud(config)) {
-            return fallbackTts.synthesizeCueToWavTuned(
+            val deviceWav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
                 utteranceId = utteranceId,
                 outFile = outFile,
@@ -284,6 +282,7 @@ class NeuralHybridTtsSpeaker(
                 speechRateMultiplier = speechRateMultiplier,
                 pitchMultiplier = pitchMultiplier,
             )
+            return masterDeviceWavIfNeeded(deviceWav, config)
         }
 
         val cloudResult = withContext(Dispatchers.IO) {
@@ -311,7 +310,7 @@ class NeuralHybridTtsSpeaker(
             _cloudState.value = _cloudState.value.copy(
                 statusNotice = appContext.getString(R.string.nv_fallback_notice, err)
             )
-            return fallbackTts.synthesizeCueToWavTuned(
+            val fallbackWav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
                 utteranceId = utteranceId,
                 outFile = outFile,
@@ -319,6 +318,7 @@ class NeuralHybridTtsSpeaker(
                 speechRateMultiplier = speechRateMultiplier,
                 pitchMultiplier = pitchMultiplier,
             )
+            return masterDeviceWavIfNeeded(fallbackWav, config)
         }
         return null
     }
@@ -345,7 +345,7 @@ class NeuralHybridTtsSpeaker(
                 speechRateMultiplier = speechRateMultiplier,
                 pitchMultiplier = pitchMultiplier,
             )
-            return SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+            return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
         }
 
         val cloudResult = withContext(Dispatchers.IO) {
@@ -382,9 +382,35 @@ class NeuralHybridTtsSpeaker(
                 speechRateMultiplier = speechRateMultiplier,
                 pitchMultiplier = pitchMultiplier,
             )
-            return SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+            return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
         }
         return SynthesizedAudioFiles(wavFile = null, mp3File = null)
+    }
+
+    private suspend fun masterDeviceWavIfNeeded(
+        wavFile: File?,
+        config: NeuralVoiceConfig,
+    ): File? {
+        if (wavFile == null || !wavFile.exists() || wavFile.length() <= 44L || !config.isVoiceMasteringEnabled) {
+            return wavFile
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
+                if (parsed.samplesMono.isNotEmpty()) {
+                    val mastered = PcmWavUtils.masterVoicePcmMono(
+                        samples = parsed.samplesMono,
+                        sampleRate = parsed.sampleRate,
+                        enableDeEsser = config.softDeEsserEnabled,
+                        deEsserStrength = config.deEsserStrength,
+                        enableCompressor = config.autoLoudnessCompressorEnabled,
+                        compressorStrength = config.compressorStrength,
+                    )
+                    PcmWavUtils.writeWavFile(wavFile, mastered, parsed.sampleRate)
+                }
+            }
+            wavFile
+        }
     }
 
     private fun shouldUseCloud(config: NeuralVoiceConfig): Boolean {

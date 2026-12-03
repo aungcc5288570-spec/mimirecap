@@ -318,6 +318,8 @@ fun VideoTimelineEditorScreen(
         if (state.isPlaying) {
             var cursor = state.playheadMs
             var lastAppliedSpeed = Float.NaN
+            var lastAppliedOrigPitch = Float.NaN
+            var lastAppliedBgmPitch = Float.NaN
             runCatching {
                 if (isBgmPrepared && bgmPlayer?.isPlaying == false) {
                     val dur = bgmPlayer?.duration ?: 0
@@ -348,9 +350,15 @@ fun VideoTimelineEditorScreen(
                                 }
                             }
                             val targetSpeed = activeClip.speed.coerceIn(0.5f, 2.0f)
-                            if (lastAppliedSpeed.isNaN() || abs(targetSpeed - lastAppliedSpeed) > 0.01f) {
-                                vp.playbackParams = PlaybackParams().setSpeed(targetSpeed)
+                            val targetPitch = latestOriginalEnvelope.originalPitchShift.coerceIn(0.92f, 1.08f)
+                            if (lastAppliedSpeed.isNaN() ||
+                                abs(targetSpeed - lastAppliedSpeed) > 0.01f ||
+                                lastAppliedOrigPitch.isNaN() ||
+                                abs(targetPitch - lastAppliedOrigPitch) > 0.01f
+                            ) {
+                                vp.playbackParams = PlaybackParams().setSpeed(targetSpeed).setPitch(targetPitch)
                                 lastAppliedSpeed = targetSpeed
+                                lastAppliedOrigPitch = targetPitch
                             }
                         }
                     }
@@ -372,7 +380,14 @@ fun VideoTimelineEditorScreen(
                         mergedSpeechWindowsMs = latestMergedWindows,
                         config = latestBgmConfig,
                     )
-                    runCatching { bgmPlayer?.setVolume(targetVol, targetVol) }
+                    runCatching {
+                        bgmPlayer?.setVolume(targetVol, targetVol)
+                        val targetBgmPitch = latestBgmConfig.bgmPitchMultiplier.coerceIn(0.92f, 1.08f)
+                        if (lastAppliedBgmPitch.isNaN() || abs(targetBgmPitch - lastAppliedBgmPitch) > 0.01f) {
+                            bgmPlayer?.playbackParams = PlaybackParams().setPitch(targetBgmPitch)
+                            lastAppliedBgmPitch = targetBgmPitch
+                        }
+                    }
                 }
                 delay(33L)
                 cursor += 33L

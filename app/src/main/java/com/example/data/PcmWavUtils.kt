@@ -9,10 +9,14 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 data class PcmAudioData(
     val samplesMono: ShortArray,
@@ -321,8 +325,8 @@ object PcmWavUtils {
         isMaleTarget: Boolean = false,
     ): ShortArray {
         if (samples.isEmpty()) return ShortArray(0)
-        val clampedWarmth = warmthDb.coerceIn(-4.0f, 5.0f)
-        val clampedClarity = clarityDb.coerceIn(-4.0f, 5.0f)
+        val clampedWarmth = warmthDb.coerceIn(-5.0f, 6.0f)
+        val clampedClarity = clarityDb.coerceIn(-5.0f, 6.0f)
         if (!isMaleTarget && abs(clampedWarmth) < 0.25f && abs(clampedClarity) < 0.25f) {
             return samples.copyOf()
         }
@@ -442,9 +446,16 @@ object PcmWavUtils {
             s..e
         }
 
+        val processedOriginalPcm = BgmMixerEngine.applyCopyrightSafeAudioShift(
+            pcm = originalMonoPcm,
+            sampleRate = sampleRate,
+            pitchFactor = env.originalPitchShift,
+            antiFingerprintEq = env.antiFingerprintEqEnabled,
+        )
+
         return ShortArray(outLen) { idx ->
-            val origSample = if (originalMonoPcm != null && idx < originalMonoPcm.size) {
-                originalMonoPcm[idx].toFloat()
+            val origSample = if (processedOriginalPcm != null && idx < processedOriginalPcm.size) {
+                processedOriginalPcm[idx].toFloat()
             } else {
                 0f
             }
@@ -469,5 +480,273 @@ object PcmWavUtils {
             val mixed = (origSample * origGain) + (voiceSample * voiceGain)
             mixed.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
+    }
+
+    /**
+     * Mode 3: Split-band Soft De-Esser (`4.6 kHz+`).
+     * Smoothly attenuates harsh piercing sibilants ("စ / ဆ / ရှ / s / sh") dynamically while
+     * leaving fundamental vocal vowels and chest warmth completely intact.
+     */
+    fun applySoftDeEsserMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        strength: Float = 0.65f,
+    ): ShortArray {
+        val clampedStrength = strength.coerceIn(0f, 1f)
+        if (samples.size < 64 || clampedStrength <= 0.02f) {
+            return samples.copyOf()
+        }
+
+        val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
+        // Complementary 2-stage crossover around 4.6 kHz (or safely below Nyquist on narrowband clips)
+        val crossoverHz = min(4_600.0, sr * 0.36)
+        val cascadedCutoffHz = crossoverHz * 1.55377
+        val lpfAlpha = (2.0 * PI * cascadedCutoffHz) / (2.0 * PI * cascadedCutoffHz + sr)
+
+        val bodyAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.012))
+        val bodyRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.048))
+        val sibAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.002))
+        val sibRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.030))
+        val gainAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.0018))
+        val gainRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.036))
+
+        val ratioTrigger = 0.50 - (0.22 * clampedStrength) // 0.50 .. 0.28
+        val absThresh = 0.115 - (0.055 * clampedStrength)    // 0.115 .. 0.060
+        val minBandGain = 1.0 - (0.68 * clampedStrength)     // max ~-10 dB cut at full strength
+        val slope = 0.85 + (1.55 * clampedStrength)
+
+        var lp1 = 0.0
+        var lp2 = 0.0
+        var bodyEnv = 0.0
+        var sibEnv = 0.0
+        var smoothGain = 1.0
+
+        return ShortArray(samples.size) { i ->
+            val x = samples[i].toDouble() / 32768.0
+            lp1 += lpfAlpha * (x - lp1)
+            lp2 += lpfAlpha * (lp1 - lp2)
+            val lowMid = lp2
+            val sibBand = x - lowMid
+
+            val bodyMag = abs(lowMid)
+            val sibMag = abs(sibBand)
+            bodyEnv += (if (bodyMag > bodyEnv) bodyAttack else bodyRelease) * (bodyMag - bodyEnv)
+            sibEnv += (if (sibMag > sibEnv) sibAttack else sibRelease) * (sibMag - sibEnv)
+
+            val relExcess = if (sibEnv > 0.010) {
+                sibEnv / max(bodyEnv * ratioTrigger, 0.008)
+            } else {
+                0.0
+            }
+            val absExcess = sibEnv / absThresh
+            val excess = max(relExcess, absExcess)
+
+            val targetGain = if (sibEnv > 0.012 && excess > 1.0) {
+                (1.0 / (1.0 + (excess - 1.0) * slope)).coerceIn(minBandGain, 1.0)
+            } else {
+                1.0
+            }
+            val gAlpha = if (targetGain < smoothGain) gainAttack else gainRelease
+            smoothGain += gAlpha * (targetGain - smoothGain)
+
+            val outSample = (lowMid + (sibBand * smoothGain)) * 32768.0
+            outSample.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    /**
+     * Mode 2: Auto Loudness & Broadcast Voice Compressor.
+     * Cleans sub-65Hz rumble, applies soft-knee RMS dynamic compression so trailing words stay
+     * clearly audible over movie/BGM tracks, normalizes active speech RMS to broadcast volume,
+     * and applies a smooth soft-ceiling limiter to prevent digital clipping.
+     */
+    fun applyVoiceCompressorAndNormalizeMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        strength: Float = 0.65f,
+    ): ShortArray {
+        val clampedStrength = strength.coerceIn(0f, 1f)
+        if (samples.size < 64) return samples.copyOf()
+
+        val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
+        val dcCutoffHz = 65.0
+        val dcAlpha = (2.0 * PI * dcCutoffHz) / (2.0 * PI * dcCutoffHz + sr)
+
+        // Stage 1: Remove DC offset / sub-65Hz rumble & measure active speech RMS (ignoring silent pauses)
+        val clean = DoubleArray(samples.size)
+        var dcState = 0.0
+        val blockLen = max(1, (sr * 0.020).roundToInt())
+        var activeSqSum = 0.0
+        var activeSampleCount = 0
+        var overallSqSum = 0.0
+
+        var idx = 0
+        while (idx < samples.size) {
+            val end = min(samples.size, idx + blockLen)
+            var blockSq = 0.0
+            for (k in idx until end) {
+                val raw = samples[k].toDouble() / 32768.0
+                dcState += dcAlpha * (raw - dcState)
+                val x = raw - dcState
+                clean[k] = x
+                blockSq += x * x
+            }
+            val count = end - idx
+            val blockRms = sqrt(blockSq / count)
+            overallSqSum += blockSq
+            if (blockRms > 0.008) {
+                activeSqSum += blockSq
+                activeSampleCount += count
+            }
+            idx = end
+        }
+
+        val overallRms = sqrt(overallSqSum / samples.size)
+        val activeRms = if (activeSampleCount > 0) sqrt(activeSqSum / activeSampleCount) else overallRms
+        if (activeRms < 0.002) {
+            // Pure silence / noise floor — return clean high-passed audio without boosting hiss
+            return ShortArray(samples.size) { i ->
+                (clean[i] * 32768.0).roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+        }
+
+        // Stage 2: Speech-gated Slow Auto-Leveler + Fast Soft-Knee Broadcast Compressor
+        // Quiet spoken words smoothly ride up without boosting silent pauses; loud shouts compress smoothly down.
+        val slowAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.110))
+        val slowRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.160))
+        val slowTargetRms = 0.16
+        val maxAgcBoost = 2.0 + (2.0 * clampedStrength) // up to 3.5x..4.0x on quiet speech
+        val minAgcCut = 0.30
+
+        val threshDb = -20.0 + (1.0 - clampedStrength) * 5.0 // -15 dB .. -20 dB
+        val kneeDb = 6.0
+        val halfKnee = kneeDb * 0.5
+        val ratio = 2.6 + (2.8 * clampedStrength) // 2.6:1 .. 5.4:1
+        val invSlope = 1.0 - (1.0 / ratio)
+
+        val rmsAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.007))
+        val rmsRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.090))
+
+        val compressed = DoubleArray(samples.size)
+        var slowEnvSq = (activeRms * activeRms).coerceAtLeast(0.01 * 0.01)
+        var fastEnvSq = 0.0
+        for (i in clean.indices) {
+            val rawX = clean[i]
+            val rawSq = rawX * rawX
+            // Gate slow RMS tracking so silent pauses never pull gain up into background hiss
+            val rawMag = abs(rawX)
+            if (rawMag > 0.012 || slowEnvSq > 0.0004) {
+                val slowAlpha = if (rawSq > slowEnvSq) slowAttack else slowRelease
+                slowEnvSq += slowAlpha * (rawSq - slowEnvSq)
+            }
+            val slowEnv = sqrt(max(slowEnvSq, 1e-8))
+            val agcGain = if (slowEnv > 0.012) {
+                (slowTargetRms / slowEnv).coerceIn(minAgcCut, maxAgcBoost)
+            } else {
+                1.0
+            }
+
+            val leveled = rawX * agcGain
+            val leveledSq = leveled * leveled
+            val fastAlpha = if (leveledSq > fastEnvSq) rmsAttack else rmsRelease
+            fastEnvSq += fastAlpha * (leveledSq - fastEnvSq)
+            val env = sqrt(max(fastEnvSq, 1e-12))
+            val envDb = 20.0 * log10(env)
+
+            val overDb = envDb - threshDb
+            val grDb = when {
+                overDb <= -halfKnee -> 0.0
+                overDb >= halfKnee -> -overDb * invSlope
+                else -> {
+                    val delta = overDb + halfKnee
+                    -(invSlope * delta * delta) / (2.0 * kneeDb)
+                }
+            }
+            val compGain = 10.0.pow(grDb / 20.0)
+            compressed[i] = leveled * compGain
+        }
+
+        // Stage 3: Active speech auto-loudness match to broadcast vocal target (~ -14.2 dBFS RMS)
+        var compActiveSqSum = 0.0
+        var compActiveCount = 0
+        var compOverallSqSum = 0.0
+        idx = 0
+        while (idx < compressed.size) {
+            val end = min(compressed.size, idx + blockLen)
+            var blockSq = 0.0
+            for (k in idx until end) {
+                val v = compressed[k]
+                blockSq += v * v
+            }
+            val count = end - idx
+            val blockRms = sqrt(blockSq / count)
+            compOverallSqSum += blockSq
+            if (blockRms > 0.008) {
+                compActiveSqSum += blockSq
+                compActiveCount += count
+            }
+            idx = end
+        }
+        val compRms = if (compActiveCount > 0) {
+            sqrt(compActiveSqSum / compActiveCount)
+        } else {
+            sqrt(compOverallSqSum / compressed.size)
+        }
+        val targetRms = 0.175 + (0.045 * clampedStrength) // ~0.204 at 0.65 strength
+        val makeupGain = if (compRms > 1e-5) (targetRms / compRms).coerceIn(0.65, 2.8) else 1.0
+
+        // Stage 4: Soft-knee ceiling limiter above 0.84 FS so peaks never hard-clip
+        val ceilingKnee = 0.84
+        val ceilingHeadroom = 0.10 // asymptotes cleanly at 0.94 FS (~30,800)
+        return ShortArray(compressed.size) { i ->
+            val v = compressed[i] * makeupGain
+            val mag = abs(v)
+            val limited = if (mag <= ceilingKnee) {
+                v
+            } else {
+                val excess = (mag - ceilingKnee) / ceilingHeadroom
+                val shapedMag = ceilingKnee + ceilingHeadroom * tanh(excess)
+                if (v >= 0.0) shapedMag else -shapedMag
+            }
+            (limited * 32768.0).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    /**
+     * Applies enabled Studio Voice Mastering chain:
+     * Mode 3 (Soft De-Esser) first so harsh sibilants do not trigger gain pumping, followed by
+     * Mode 2 (Auto Loudness & Voice Compressor) for consistent broadcast vocal presence.
+     */
+    fun masterVoicePcmMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        enableDeEsser: Boolean,
+        deEsserStrength: Float = 0.65f,
+        enableCompressor: Boolean,
+        compressorStrength: Float = 0.65f,
+    ): ShortArray {
+        if (samples.isEmpty() || (!enableDeEsser && !enableCompressor)) {
+            return samples
+        }
+        var current = samples
+        if (enableDeEsser) {
+            current = applySoftDeEsserMono(
+                samples = current,
+                sampleRate = sampleRate,
+                strength = deEsserStrength,
+            )
+        }
+        if (enableCompressor) {
+            current = applyVoiceCompressorAndNormalizeMono(
+                samples = current,
+                sampleRate = sampleRate,
+                strength = compressorStrength,
+            )
+        }
+        return current
     }
 }

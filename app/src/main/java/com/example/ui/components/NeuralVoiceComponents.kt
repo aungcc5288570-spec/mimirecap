@@ -220,138 +220,190 @@ fun NeuralVoiceQuickBar(
             }
 
             if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) {
-                val wantFemale = selectedProfile == BurmeseVoiceProfile.NILA
                 val activeId = config.effectiveVoiceId(selectedProfile)
-                val presets = remember(config.engine, wantFemale) {
-                    NeuralVoicePresets.presetsFor(config.engine).filter { it.isFemale == wantFemale }
+                val presets = remember(config.engine) {
+                    NeuralVoicePresets.presetsFor(config.engine)
                 }
                 val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
-                val clonedForEngine = remember(config.engine, config.clonedVoices, wantFemale) {
-                    config.clonedVoices.filter { clone ->
-                        clone.provider == config.engine &&
-                            (clone.provider != NeuralVoiceEngineType.EDGE_TTS ||
-                                NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId, wantFemale) == wantFemale)
-                    }
+                val activePresets = remember(presets, burmesePresets) { burmesePresets.ifEmpty { presets } }
+                val malePresets = remember(activePresets) { activePresets.filter { !it.isFemale } }
+                val femalePresets = remember(activePresets) { activePresets.filter { it.isFemale } }
+                val clonedForEngine = remember(config.engine, config.clonedVoices) {
+                    config.clonedVoices.filter { clone -> clone.provider == config.engine }
                 }
 
-                // Strict Gender Lock Indicator Pill
+                // Unlocked All-Voices Indicator Pill (no padlock lock)
                 Surface(
-                    color = if (wantFemale) PurpleTintDark else GoldTintDark,
+                    color = EmeraldTintDark.copy(alpha = 0.7f),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (wantFemale) PurpleAccent300.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.55f),
-                    ),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("nv_gender_lock_badge"),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (wantFemale) R.string.nv_gender_lock_female else R.string.nv_gender_lock_male
-                        ),
+                        text = stringResource(R.string.nv_all_voices_unlocked_hint),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (wantFemale) PurpleAccent300 else Gold300,
+                        color = EmeraldSuccessDark,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
 
-                if (burmesePresets.isNotEmpty()) {
-                    Text(
-                        text = stringResource(
-                            if (wantFemale) R.string.nv_burmese_female_voices_header else R.string.nv_burmese_male_voices_header
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldSuccessDark,
-                    )
+                if (clonedForEngine.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        clonedForEngine.forEach { clone ->
+                            val cloneActiveId = when (config.engine) {
+                                NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
+                                NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
+                                NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
+                                else -> ""
+                            }
+                            val selected = cloneActiveId == clone.voiceId
+                            Surface(
+                                color = if (selected) PurpleTintDark else Obsidian950,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleAccent400),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        when (config.engine) {
+                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
+                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
+                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
+                                            else -> Unit
+                                        }
+                                    }
+                                    .testTag("nv_clone_chip_${clone.voiceId}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        tint = Gold400,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                            "${clone.name} (Free Clone)"
+                                        } else {
+                                            "${clone.name} (Clone)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Gold300 else PureWhite,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    clonedForEngine.forEach { clone ->
-                        val cloneActiveId = when (config.engine) {
-                            NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
-                            NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
-                            NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
-                            else -> ""
-                        }
-                        val selected = cloneActiveId == clone.voiceId
-                        Surface(
-                            color = if (selected) PurpleTintDark else Obsidian950,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, if (selected) Gold400 else PurpleAccent400),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    when (config.engine) {
-                                        NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
-                                        NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
-                                        NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
-                                        else -> Unit
+                if (malePresets.isNotEmpty()) {
+                    Text(
+                        text = if (burmesePresets.isNotEmpty()) {
+                            stringResource(R.string.nv_burmese_male_voices_header)
+                        } else {
+                            "♂ Male Voices"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        malePresets.forEach { preset ->
+                            val selected = activeId == preset.voiceIdOrName
+                            Surface(
+                                color = if (selected) PurpleTintDark else Obsidian950,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        when (config.engine) {
+                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                        }
                                     }
-                                }
-                                .testTag("nv_clone_chip_${clone.voiceId}"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    .testTag("nv_preset_chip_${preset.id}"),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = null,
-                                    tint = Gold400,
-                                    modifier = Modifier.size(13.dp),
-                                )
                                 Text(
-                                    text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
-                                        "${clone.name} (Free Clone)"
-                                    } else {
-                                        "${clone.name} (Clone)"
-                                    },
+                                    text = preset.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Gold300 else PureWhite,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) PureWhite else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
                         }
                     }
+                }
 
-                    (burmesePresets.ifEmpty { presets }).forEach { preset ->
-                        val selected = activeId == preset.voiceIdOrName
-                        Surface(
-                            color = if (selected) PurpleTintDark else Obsidian950,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    when (config.engine) {
-                                        NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                        NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                if (femalePresets.isNotEmpty()) {
+                    Text(
+                        text = if (burmesePresets.isNotEmpty()) {
+                            stringResource(R.string.nv_burmese_female_voices_header)
+                        } else {
+                            "♀ Female Voices"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PurpleAccent300,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        femalePresets.forEach { preset ->
+                            val selected = activeId == preset.voiceIdOrName
+                            Surface(
+                                color = if (selected) PurpleTintDark else Obsidian950,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        when (config.engine) {
+                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                            NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                        }
                                     }
-                                }
-                                .testTag("nv_preset_chip_${preset.id}"),
-                        ) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) PureWhite else Slate200,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                                    .testTag("nv_preset_chip_${preset.id}"),
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) PureWhite else Slate200,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -669,148 +721,218 @@ fun PreRecapVoicePreviewCard(
                         }
                     }
 
-                    // Voice Character Presets strictly filtered to selected Gender (tap selects + previews immediately!)
+                    // Voice Character Presets (All Male, Female, & Cloned Voices unlocked — tap selects + previews immediately!)
                     if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) {
-                        val wantFemale = selectedProfile == BurmeseVoiceProfile.NILA
                         val currentId = config.effectiveVoiceId(selectedProfile)
-                        val presets = remember(config.engine, wantFemale) {
-                            NeuralVoicePresets.presetsFor(config.engine).filter { it.isFemale == wantFemale }
+                        val presets = remember(config.engine) {
+                            NeuralVoicePresets.presetsFor(config.engine)
                         }
                         val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
-                        val clonedForEngine = remember(config.engine, config.clonedVoices, wantFemale) {
-                            config.clonedVoices.filter { clone ->
-                                clone.provider == config.engine &&
-                                    (clone.provider != NeuralVoiceEngineType.EDGE_TTS ||
-                                        NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId, wantFemale) == wantFemale)
-                            }
+                        val activePresets = remember(presets, burmesePresets) { burmesePresets.ifEmpty { presets } }
+                        val malePresets = remember(activePresets) { activePresets.filter { !it.isFemale } }
+                        val femalePresets = remember(activePresets) { activePresets.filter { it.isFemale } }
+                        val clonedForEngine = remember(config.engine, config.clonedVoices) {
+                            config.clonedVoices.filter { clone -> clone.provider == config.engine }
                         }
 
                         Surface(
-                            color = if (wantFemale) PurpleTintDark else GoldTintDark,
+                            color = EmeraldTintDark.copy(alpha = 0.7f),
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (wantFemale) PurpleAccent300.copy(alpha = 0.5f) else Gold400.copy(alpha = 0.5f),
-                            ),
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = stringResource(
-                                    if (wantFemale) R.string.nv_gender_lock_female else R.string.nv_gender_lock_male
-                                ),
+                                text = stringResource(R.string.nv_all_voices_unlocked_hint),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (wantFemale) PurpleAccent300 else Gold300,
+                                color = EmeraldSuccessDark,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
 
-                        if (burmesePresets.isNotEmpty()) {
-                            Text(
-                                text = stringResource(
-                                    if (wantFemale) R.string.nv_burmese_female_voices_header else R.string.nv_burmese_male_voices_header
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccessDark,
-                            )
-                        }
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            clonedForEngine.forEach { clone ->
-                                val cloneActiveId = when (config.engine) {
-                                    NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
-                                    NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
-                                    NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
-                                    else -> ""
-                                }
-                                val picked = cloneActiveId == clone.voiceId
-                                Surface(
-                                    color = if (picked) PurpleTintDark else PurpleCardElevated,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, if (picked) Gold400 else PurpleAccent400),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .minimumInteractiveComponentSize()
-                                        .clickable(enabled = enabled) {
-                                            when (config.engine) {
-                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
-                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
-                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
-                                                else -> Unit
-                                            }
-                                            onPreviewSample(sampleDraft, null)
-                                        },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Gold400,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Text(
-                                            text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
-                                                "${clone.name} (Free Clone)"
-                                            } else {
-                                                "${clone.name} (Clone)"
+                        if (clonedForEngine.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                clonedForEngine.forEach { clone ->
+                                    val cloneActiveId = when (config.engine) {
+                                        NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
+                                        NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
+                                        NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
+                                        else -> ""
+                                    }
+                                    val picked = cloneActiveId == clone.voiceId
+                                    val cloneIsFemale = NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId)
+                                    Surface(
+                                        color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, if (picked) Gold400 else PurpleAccent400),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = enabled) {
+                                                onPreviewSample(
+                                                    sampleDraft,
+                                                    NeuralVoicePreset(
+                                                        id = "clone_${clone.voiceId}",
+                                                        engine = clone.provider,
+                                                        label = clone.name,
+                                                        subtitle = "",
+                                                        isFemale = cloneIsFemale,
+                                                        voiceIdOrName = clone.voiceId,
+                                                        isBurmeseNative = true,
+                                                    ),
+                                                )
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (picked) Gold300 else PureWhite,
-                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = Gold400,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                                    "${clone.name} (Free Clone)"
+                                                } else {
+                                                    "${clone.name} (Clone)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (picked) Gold300 else PureWhite,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
 
-                            (burmesePresets.ifEmpty { presets }).forEach { preset ->
-                                val picked = currentId == preset.voiceIdOrName
-                                Surface(
-                                    color = if (picked) PurpleTintDark else PurpleCardElevated,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .minimumInteractiveComponentSize()
-                                        .clickable(enabled = enabled) {
-                                            when (preset.engine) {
-                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                                NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                        if (malePresets.isNotEmpty()) {
+                            Text(
+                                text = if (burmesePresets.isNotEmpty()) {
+                                    stringResource(R.string.nv_burmese_male_voices_header)
+                                } else {
+                                    "♂ Male Voices"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                malePresets.forEach { preset ->
+                                    val picked = currentId == preset.voiceIdOrName
+                                    Surface(
+                                        color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = enabled) {
+                                                when (preset.engine) {
+                                                    NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                                }
+                                                onPreviewSample(sampleDraft, preset)
                                             }
-                                            onPreviewSample(sampleDraft, preset)
-                                        }
-                                        .testTag("prerecap_preset_${preset.id}"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            .testTag("prerecap_preset_${preset.id}"),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            tint = if (picked) Gold400 else PurpleAccent300,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Text(
-                                            text = preset.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (picked) PureWhite else Slate200,
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (picked) Gold400 else PurpleAccent300,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (picked) PureWhite else Slate200,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (femalePresets.isNotEmpty()) {
+                            Text(
+                                text = if (burmesePresets.isNotEmpty()) {
+                                    stringResource(R.string.nv_burmese_female_voices_header)
+                                } else {
+                                    "♀ Female Voices"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PurpleAccent300,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                femalePresets.forEach { preset ->
+                                    val picked = currentId == preset.voiceIdOrName
+                                    Surface(
+                                        color = if (picked) PurpleTintDark else PurpleCardElevated,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = enabled) {
+                                                when (preset.engine) {
+                                                    NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                                    NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                                }
+                                                onPreviewSample(sampleDraft, preset)
+                                            }
+                                            .testTag("prerecap_preset_${preset.id}"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (picked) Gold400 else PurpleAccent300,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (picked) PureWhite else Slate200,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -975,6 +1097,10 @@ fun NeuralVoiceAccountCard(
     onApplyCreatorStoryPreset: () -> Unit = {},
     onCloneCreatorSampleVoice: (String) -> Unit = {},
     onUseCreatorSampleAsBgm: () -> Unit = {},
+    onToggleVoiceCompressor: (Boolean) -> Unit = {},
+    onVoiceCompressorStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceDeEsser: (Boolean) -> Unit = {},
+    onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -1179,6 +1305,14 @@ fun NeuralVoiceAccountCard(
                     )
                 }
             }
+
+            VoiceMasteringModeCard(
+                config = config,
+                onToggleCompressor = onToggleVoiceCompressor,
+                onCompressorStrengthChange = onVoiceCompressorStrengthChange,
+                onToggleDeEsser = onToggleVoiceDeEsser,
+                onDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+            )
 
             // Test Current Voice Right in Account Studio
             Button(

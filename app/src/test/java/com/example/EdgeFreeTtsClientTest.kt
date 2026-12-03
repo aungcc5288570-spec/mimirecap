@@ -122,6 +122,47 @@ class EdgeFreeTtsClientTest {
         )
         assertEquals("my-MM-NilarNeural", fallbackNilar)
 
+        // Expressive non-default presets must map to distinct Burmese voice personas in free fallback mode
+        assertEquals(
+            "my-MM-ThihaNeural#kyawzin",
+            NeuralVoiceEngine.resolveFreeFallbackEdgeVoice(
+                config = defaultConfig.copy(engine = NeuralVoiceEngineType.GEMINI_TTS, geminiVoiceName = "Fenrir"),
+                profile = BurmeseVoiceProfile.THIHA,
+                text = "ဇာတ်လမ်း",
+            ),
+        )
+        assertEquals(
+            "my-MM-ThihaNeural#minkhant",
+            NeuralVoiceEngine.resolveFreeFallbackEdgeVoice(
+                config = defaultConfig.copy(engine = NeuralVoiceEngineType.GEMINI_TTS, geminiVoiceName = "Algenib"),
+                profile = BurmeseVoiceProfile.THIHA,
+                text = "ဇာတ်လမ်း",
+            ),
+        )
+        assertEquals(
+            "my-MM-NilarNeural#zarchi",
+            NeuralVoiceEngine.resolveFreeFallbackEdgeVoice(
+                config = defaultConfig.copy(engine = NeuralVoiceEngineType.OPENAI_TTS, openAiVoice = "coral"),
+                profile = BurmeseVoiceProfile.NILA,
+                text = "ဇာတ်လမ်း",
+            ),
+        )
+        assertEquals(
+            "my-MM-NilarNeural#sumyat",
+            NeuralVoiceEngine.resolveFreeFallbackEdgeVoice(
+                config = defaultConfig.copy(engine = NeuralVoiceEngineType.GEMINI_TTS, geminiVoiceName = "Sulafat"),
+                profile = BurmeseVoiceProfile.NILA,
+                text = "ဇာတ်လမ်း",
+            ),
+        )
+
+        val minkhantTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#minkhant")
+        val kyawzinTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#kyawzin")
+        val kohtetTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#kohtet")
+        assertTrue(minkhantTimbre.pitchMultiplier < kohtetTimbre.pitchMultiplier)
+        assertTrue(kohtetTimbre.pitchMultiplier < kyawzinTimbre.pitchMultiplier)
+        assertTrue(minkhantTimbre.rateMultiplier < kyawzinTimbre.rateMultiplier)
+
         assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("my-MM-NilarNeural", "မင်္ဂလာပါ"))
         assertEquals("th", EdgeFreeTtsClient.mapVoiceToGoogleLang("th-TH-PremwadeeNeural", "สวัสดี"))
     }

@@ -94,11 +94,12 @@ class NeuralVoiceEngine @JvmOverloads constructor(
 
         val activeVoiceId = resolveActiveVoiceId(config, profile)
         val modelId = resolveActiveModelId(config)
-        val extraVariant = when (config.engine) {
+        val baseVariant = when (config.engine) {
             NeuralVoiceEngineType.GEMINI_TTS -> config.geminiActingStyle.trim()
             NeuralVoiceEngineType.OPENAI_TTS -> config.openAiActingStyle.trim()
             else -> ""
         }
+        val extraVariant = "$baseVariant|${config.masteringCacheKeySuffix}"
         val cacheKey = computeCacheKey(
             engine = config.engine,
             voiceId = activeVoiceId,
@@ -160,9 +161,35 @@ class NeuralVoiceEngine @JvmOverloads constructor(
 
         val synthBytes = paidResult.getOrNull()
         if (synthBytes != null && synthBytes.size > 44) {
+            val finalWavBytes = if (config.isVoiceMasteringEnabled) {
+                runCatching {
+                    val parsed = PcmWavUtils.parseWavPcm(synthBytes)
+                    if (parsed.samplesMono.isNotEmpty()) {
+                        val mastered = PcmWavUtils.masterVoicePcmMono(
+                            samples = parsed.samplesMono,
+                            sampleRate = parsed.sampleRate,
+                            enableDeEsser = config.softDeEsserEnabled,
+                            deEsserStrength = config.deEsserStrength,
+                            enableCompressor = config.autoLoudnessCompressorEnabled,
+                            compressorStrength = config.compressorStrength,
+                        )
+                        val pcmBytes = ByteArray(mastered.size * 2)
+                        for (i in mastered.indices) {
+                            val s = mastered[i].toInt()
+                            pcmBytes[i * 2] = (s and 0xFF).toByte()
+                            pcmBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                        }
+                        wrapRawPcmAsWavBytes(pcmBytes, parsed.sampleRate)
+                    } else {
+                        synthBytes
+                    }
+                }.getOrDefault(synthBytes)
+            } else {
+                synthBytes
+            }
             val resolvedWav = outWavFile ?: File(cacheDir ?: File("."), "paid_$cacheKey.wav")
             resolvedWav.parentFile?.mkdirs()
-            resolvedWav.writeBytes(synthBytes)
+            resolvedWav.writeBytes(finalWavBytes)
             if (cachedWav != null) {
                 runCatching {
                     cacheDir.mkdirs()
@@ -209,13 +236,28 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             cacheDir = cacheDir,
         )
         val synthesizedMp3 = edgeResult.mp3File
+        val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.75f, 1.45f)
+        val hasPersonaOrClone = edgeVoice.contains('#')
         val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && !targetIsFemale
         val needsFemaleFallbackPitchShift = edgeResult.usedGoogleFallback && targetIsFemale &&
-            kotlin.math.abs(timbre.googleFallbackPitch - 1.0f) > 0.03f
+            kotlin.math.abs((timbre.googleFallbackPitch * pitch) - 1.0f) > 0.015f
+        val needsFallbackRateScale = edgeResult.usedGoogleFallback &&
+            kotlin.math.abs(effectiveRate - 1.0f) > 0.02f
         val needsFallbackShift = needsMaleFallbackPitchShift || needsFemaleFallbackPitchShift
 
+        // Even when Edge WebSocket succeeds, apply subtle WSOLA vocal-tract nuance + EQ for virtual personas/clones
+        val baseDefaultPitch = if (targetIsFemale) 1.00f else 0.92f
+        val relativePersonaPitch = (timbre.pitchMultiplier / baseDefaultPitch).coerceIn(0.84f, 1.16f)
+        val edgePersonaDspPitch = if (!edgeResult.usedGoogleFallback && (hasPersonaOrClone || kotlin.math.abs(pitch - 1.0f) > 0.02f)) {
+            ((1.0f + (relativePersonaPitch - 1.0f) * 0.65f) * pitch).coerceIn(0.86f, 1.16f)
+        } else {
+            1.0f
+        }
+        val needsEdgeDspPitch = !edgeResult.usedGoogleFallback &&
+            kotlin.math.abs(edgePersonaDspPitch - 1.0f) > 0.015f
+
         var resolvedWav: File? = null
-        val effectiveOutWav = outWavFile ?: if (needsFallbackShift) {
+        val effectiveOutWav = outWavFile ?: if (needsFallbackShift || needsFallbackRateScale) {
             File(
                 cacheDir ?: workingMp3.parentFile ?: File("."),
                 if (targetIsFemale) "edge_female_${System.nanoTime()}.wav" else "edge_male_${System.nanoTime()}.wav",
@@ -244,29 +286,54 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                             )
                         }
                         needsFemaleFallbackPitchShift -> {
-                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.92f, 1.15f)
+                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.88f, 1.18f)
                             PcmWavUtils.pitchShiftPreserveDurationMono(
                                 samples = decodedMono,
                                 sampleRate = NEURAL_PCM_SAMPLE_RATE,
                                 pitchFactor = femalePitchFactor,
                             )
                         }
+                        needsEdgeDspPitch -> {
+                            PcmWavUtils.pitchShiftPreserveDurationMono(
+                                samples = decodedMono,
+                                sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                                pitchFactor = edgePersonaDspPitch,
+                            )
+                        }
                         else -> decodedMono
                     }
-                    val shapedMono = if (needsMaleFallbackPitchShift || timbre.hasCustomEq) {
-                        PcmWavUtils.shapeVoiceTimbreMono(
+                    val rateAdjustedMono = if (needsFallbackRateScale) {
+                        PcmWavUtils.resampleAndTimeScaleMono(
                             samples = pitchProcessedMono,
+                            srcRate = NEURAL_PCM_SAMPLE_RATE,
+                            dstRate = NEURAL_PCM_SAMPLE_RATE,
+                            speedFactor = effectiveRate,
+                        )
+                    } else {
+                        pitchProcessedMono
+                    }
+                    val shapedMono = if (needsMaleFallbackPitchShift || timbre.hasCustomEq || hasPersonaOrClone) {
+                        PcmWavUtils.shapeVoiceTimbreMono(
+                            samples = rateAdjustedMono,
                             sampleRate = NEURAL_PCM_SAMPLE_RATE,
                             warmthDb = if (needsMaleFallbackPitchShift) timbre.warmthDb.coerceAtLeast(3.2f) else timbre.warmthDb,
                             clarityDb = timbre.clarityDb,
                             isMaleTarget = !targetIsFemale,
                         )
                     } else {
-                        pitchProcessedMono
+                        rateAdjustedMono
                     }
-                    val leBytes = ByteArray(shapedMono.size * 2)
-                    for (i in shapedMono.indices) {
-                        val s = shapedMono[i].toInt()
+                    val masteredMono = PcmWavUtils.masterVoicePcmMono(
+                        samples = shapedMono,
+                        sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                        enableDeEsser = config.softDeEsserEnabled,
+                        deEsserStrength = config.deEsserStrength,
+                        enableCompressor = config.autoLoudnessCompressorEnabled,
+                        compressorStrength = config.compressorStrength,
+                    )
+                    val leBytes = ByteArray(masteredMono.size * 2)
+                    for (i in masteredMono.indices) {
+                        val s = masteredMono[i].toInt()
                         leBytes[i * 2] = (s and 0xFF).toByte()
                         leBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
                     }
@@ -276,13 +343,14 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 }
             }
             if (resolvedWav == null) {
-                if (outMp3File == null || needsMaleFallbackPitchShift) {
+                val canReturnRawMp3Fallback = outMp3File != null && !needsMaleFallbackPitchShift
+                if (!canReturnRawMp3Fallback) {
                     runCatching { synthesizedMp3.delete() }
                 }
                 if (needsMaleFallbackPitchShift) {
                     error("Cannot pitch-shift female fallback audio into male WAV")
                 }
-                if (outWavFile != null) {
+                if (outWavFile != null && !canReturnRawMp3Fallback) {
                     error("MP3 to WAV decode unavailable for Edge TTS")
                 }
             }
@@ -290,8 +358,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         if (outMp3File == null && resolvedWav != null) {
             runCatching { synthesizedMp3.delete() }
         }
-        // Strict gender protection: never return an unshifted female Google MP3 when pitch-shifting was required.
-        val allowMp3 = outMp3File != null && !needsFallbackShift
+        // Strict gender protection: never return an unshifted female Google MP3 when male pitch-shifting was required.
+        val allowMp3 = outMp3File != null && !needsMaleFallbackPitchShift
         return SynthesizedAudioFiles(
             wavFile = resolvedWav,
             mp3File = if (allowMp3) synthesizedMp3 else null,
@@ -698,18 +766,57 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             text: String,
         ): String {
             val preferFemale = (profile == BurmeseVoiceProfile.NILA)
+            val selected = config.effectiveVoiceId(profile)
             if (config.engine == NeuralVoiceEngineType.EDGE_TTS) {
-                val selected = config.effectiveVoiceId(profile)
                 return EdgeFreeTtsClient.resolveEdgeVoiceForText(selected, text, preferFemale = preferFemale)
             }
-            if (config.engine == NeuralVoiceEngineType.AZURE_NEURAL_MM && config.azureVoiceName.contains("Neural")) {
-                val selectedAzure = config.effectiveVoiceId(profile)
-                return EdgeFreeTtsClient.resolveEdgeVoiceForText(selectedAzure, text, preferFemale = preferFemale)
+            if (config.engine == NeuralVoiceEngineType.AZURE_NEURAL_MM && selected.contains("Neural")) {
+                return EdgeFreeTtsClient.resolveEdgeVoiceForText(selected, text, preferFemale = preferFemale)
             }
+            // Map non-default Gemini / OpenAI / ElevenLabs / Fish voice presets to distinct Burmese personas
+            // while keeping each engine's neutral default pinned to base Thiha / Nilar.
+            val key = selected.trim().lowercase(Locale.US)
             return if (preferFemale) {
-                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+                when (key) {
+                    "kore", "21m00tcm4tlvdq8ikwam", "54e3a85ac9594ffa83264bc8a42f0651", "nova", "" ->
+                        NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+                    "leda", "autonoe", "coral" -> "my-MM-NilarNeural#zarchi"
+                    "zephyr", "aoede", "pulcherrima", "exavitqu4vr4xnsdxmal" -> "my-MM-NilarNeural#maythu"
+                    "sulafat", "despina", "vindemiatrix", "achernar", "shimmer" -> "my-MM-NilarNeural#sumyat"
+                    "gacrux", "callirrhoe", "erinome", "sage" -> "my-MM-NilarNeural#hninwai"
+                    else -> {
+                        val variants = listOf(
+                            NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE,
+                            "my-MM-NilarNeural#maythu",
+                            "my-MM-NilarNeural#sumyat",
+                            "my-MM-NilarNeural#hninwai",
+                            "my-MM-NilarNeural#zarchi",
+                        )
+                        variants[(key.hashCode() and 0x7FFFFFFF) % variants.size]
+                    }
+                }
             } else {
-                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+                when (key) {
+                    "charon", "pninz6obpgdqgcfmajgb", "7f92f8afb8ec43bf81429cc1c9199cb1", "onyx", "" ->
+                        NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+                    "algenib", "alnilam", "orus", "sadaltager", "schedar", "2eiwwnxfnvu5jabpnv8n", "ash" ->
+                        "my-MM-ThihaNeural#minkhant"
+                    "fenrir", "puck", "sadachbia" -> "my-MM-ThihaNeural#kyawzin"
+                    "enceladus", "umbriel" -> "my-MM-ThihaNeural#chan"
+                    "algieba", "echo" -> "my-MM-ThihaNeural#kohtet"
+                    "rasalgethi", "iapetus", "achird" -> "my-MM-ThihaNeural#aungmyo"
+                    else -> {
+                        val variants = listOf(
+                            NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE,
+                            "my-MM-ThihaNeural#chan",
+                            "my-MM-ThihaNeural#minkhant",
+                            "my-MM-ThihaNeural#kyawzin",
+                            "my-MM-ThihaNeural#kohtet",
+                            "my-MM-ThihaNeural#aungmyo",
+                        )
+                        variants[(key.hashCode() and 0x7FFFFFFF) % variants.size]
+                    }
+                }
             }
         }
 

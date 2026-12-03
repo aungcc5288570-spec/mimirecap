@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -284,6 +286,12 @@ fun BgmMixerControlPanel(
                                 val vol = config.bgmVolume.coerceIn(0.05f, 1.0f)
                                 mp.setVolume(vol, vol)
                                 mp.prepare()
+                                val targetPitch = config.bgmPitchMultiplier.coerceIn(0.92f, 1.08f)
+                                if (kotlin.math.abs(targetPitch - 1.0f) >= 0.015f) {
+                                    runCatching {
+                                        mp.playbackParams = PlaybackParams().setPitch(targetPitch)
+                                    }
+                                }
                                 mp.start()
                                 auditionPlayer = mp
                                 isAuditionPlaying = true
@@ -581,6 +589,28 @@ fun BgmMixerControlPanel(
             }
         }
 
+        // Copyright-Safe BGM Pitch & Spectral Shield
+        CopyrightSafeAudioPitchSection(
+            pitchShift = config.bgmPitchMultiplier,
+            antiFingerprintEq = config.bgmAntiFingerprintEq,
+            onPitchChange = { nextPitch ->
+                auditionPlayer?.let { mp ->
+                    runCatching {
+                        if (isAuditionPlaying) {
+                            mp.playbackParams = PlaybackParams().setPitch(nextPitch.coerceIn(0.92f, 1.08f))
+                        }
+                    }
+                }
+                onUpdateBgm { it.copy(bgmPitchMultiplier = nextPitch) }
+            },
+            onToggleAntiEq = { enabled ->
+                onUpdateBgm { it.copy(bgmAntiFingerprintEq = enabled) }
+            },
+            titleText = stringResource(R.string.bgm_pitch_shield_title),
+            subtitleText = stringResource(R.string.bgm_pitch_shield_subtitle),
+            testTagPrefix = "bgm_shield",
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -644,7 +674,7 @@ fun OriginalAudioEnvelopeCard(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (envelope.duckOriginalAudio || envelope.backgroundBoostEnabled) {
+            color = if (envelope.duckOriginalAudio || envelope.backgroundBoostEnabled || envelope.hasAudioFingerprintShield()) {
                 Gold400.copy(alpha = 0.55f)
             } else {
                 PurpleBorder
@@ -777,6 +807,20 @@ fun OriginalAudioEnvelopeCard(
                     onUpdateEnvelope { it.copy(fadeTransitionMs = ms.coerceIn(100L, 1_000L)) }
                 },
                 testTagPrefix = testTagPrefix,
+            )
+
+            CopyrightSafeAudioPitchSection(
+                pitchShift = envelope.originalPitchShift,
+                antiFingerprintEq = envelope.antiFingerprintEqEnabled,
+                onPitchChange = { nextPitch ->
+                    onUpdateEnvelope { it.copy(originalPitchShift = nextPitch) }
+                },
+                onToggleAntiEq = { enabled ->
+                    onUpdateEnvelope { it.copy(antiFingerprintEqEnabled = enabled) }
+                },
+                titleText = stringResource(R.string.audio_pitch_shield_title),
+                subtitleText = stringResource(R.string.audio_pitch_shield_subtitle),
+                testTagPrefix = "${testTagPrefix}_orig_shield",
             )
         }
     }
@@ -972,6 +1016,207 @@ fun OriginalBackgroundBoostSection(
                     color = if (isEnvelopeActive) EmeraldSuccessDark else Gold300,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CopyrightSafeAudioPitchSection(
+    pitchShift: Float,
+    antiFingerprintEq: Boolean,
+    onPitchChange: (Float) -> Unit,
+    onToggleAntiEq: (Boolean) -> Unit,
+    titleText: String,
+    subtitleText: String,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "audio_shield",
+) {
+    val safePitch = pitchShift.coerceIn(0.92f, 1.08f)
+    val isPitchActive = kotlin.math.abs(safePitch - 1.0f) >= 0.015f
+    val isShieldActive = isPitchActive || antiFingerprintEq
+    val pctDelta = ((safePitch - 1.0f) * 100f).roundToInt()
+    val pitchBadgeText = when {
+        !isPitchActive && !antiFingerprintEq -> "OFF"
+        !isPitchActive && antiFingerprintEq -> "EQ Shield ✓"
+        pctDelta > 0 -> "+${pctDelta}% Key ✓"
+        else -> "${pctDelta}% Key ✓"
+    }
+
+    val presets = listOf(
+        0.96f to "-4%",
+        0.97f to "-3%",
+        1.00f to stringResource(R.string.audio_pitch_off),
+        1.03f to "+3%",
+        1.04f to "+4%",
+    )
+
+    Surface(
+        color = Obsidian900.copy(alpha = 0.90f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isShieldActive) Gold400.copy(alpha = 0.60f) else PurpleBorder,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = if (isShieldActive) Gold400 else Slate400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = titleText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isShieldActive) Gold300 else PureWhite,
+                        )
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                        )
+                    }
+                }
+                Surface(
+                    color = if (isShieldActive) EmeraldTintDark else Obsidian950,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isShieldActive) EmeraldSuccessDark.copy(alpha = 0.65f) else PurpleBorder,
+                    ),
+                ) {
+                    Text(
+                        text = pitchBadgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isShieldActive) EmeraldSuccessDark else Slate400,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("${testTagPrefix}_status_badge"),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.audio_pitch_shift_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate200,
+                )
+                Text(
+                    text = if (isPitchActive) {
+                        val sign = if (pctDelta > 0) "+" else ""
+                        "$sign$pctDelta% (${String.format(Locale.US, "%.2fx", safePitch)})"
+                    } else {
+                        "0% (1.00x)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isPitchActive) Gold300 else Slate400,
+                )
+            }
+
+            Slider(
+                value = safePitch,
+                onValueChange = { raw ->
+                    val normalized = if (kotlin.math.abs(raw - 1.0f) < 0.015f) 1.0f else raw.coerceIn(0.92f, 1.08f)
+                    onPitchChange(normalized)
+                },
+                valueRange = 0.92f..1.08f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Gold400,
+                    activeTrackColor = Gold400,
+                    inactiveTrackColor = Obsidian950,
+                ),
+                modifier = Modifier.testTag("${testTagPrefix}_pitch_slider"),
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                presets.forEach { (factor, label) ->
+                    val selected = if (factor == 1.0f) {
+                        !isPitchActive
+                    } else {
+                        kotlin.math.abs(safePitch - factor) < 0.008f
+                    }
+                    Surface(
+                        color = if (selected) GoldTintDark else PurpleCardElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (selected) Gold400 else PurpleBorder,
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .minimumInteractiveComponentSize()
+                            .clickable { onPitchChange(factor) }
+                            .testTag("${testTagPrefix}_preset_${(factor * 100).roundToInt()}"),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else Slate200,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.audio_anti_eq_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.audio_anti_eq_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Switch(
+                    checked = antiFingerprintEq,
+                    onCheckedChange = onToggleAntiEq,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Obsidian950,
+                        checkedTrackColor = Gold400,
+                        uncheckedTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("${testTagPrefix}_anti_eq_switch"),
                 )
             }
         }

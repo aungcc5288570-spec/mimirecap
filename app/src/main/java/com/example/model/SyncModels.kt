@@ -20,9 +20,16 @@ data class OriginalAudioEnvelopeConfig(
     val backgroundBoostEnabled: Boolean = true,
     val backgroundBoostGain: Float = 1.0f,
     val fadeTransitionMs: Long = 320L,
+    val originalPitchShift: Float = 1.0f,
+    val antiFingerprintEqEnabled: Boolean = false,
 ) {
+    fun hasAudioFingerprintShield(): Boolean {
+        return kotlin.math.abs(originalPitchShift - 1.0f) >= 0.015f || antiFingerprintEqEnabled
+    }
+
     fun needsAudioProcessing(): Boolean {
         if (duckOriginalAudio) return true
+        if (hasAudioFingerprintShield()) return true
         val targetGain = if (backgroundBoostEnabled) backgroundBoostGain.coerceIn(0f, 1.5f) else 1.0f
         return kotlin.math.abs(targetGain - 1.0f) > 0.01f
     }
@@ -41,7 +48,13 @@ data class AudioVideoSyncConfig(
     val backgroundBoostEnabled: Boolean = true,
     val backgroundBoostGain: Float = 1.0f,
     val envelopeFadeMs: Long = 320L,
+    val originalPitchShift: Float = 1.0f,
+    val antiFingerprintEqEnabled: Boolean = false,
 ) {
+    fun hasAudioFingerprintShield(): Boolean {
+        return kotlin.math.abs(originalPitchShift - 1.0f) >= 0.015f || antiFingerprintEqEnabled
+    }
+
     fun toOriginalAudioEnvelopeConfig(): OriginalAudioEnvelopeConfig {
         val nonSpeechTarget = if (backgroundBoostEnabled) {
             backgroundBoostGain.coerceIn(0f, 1.0f)
@@ -56,6 +69,8 @@ data class AudioVideoSyncConfig(
             backgroundBoostEnabled = backgroundBoostEnabled,
             backgroundBoostGain = nonSpeechTarget,
             fadeTransitionMs = envelopeFadeMs.coerceIn(80L, 1_500L),
+            originalPitchShift = originalPitchShift.coerceIn(0.92f, 1.08f),
+            antiFingerprintEqEnabled = antiFingerprintEqEnabled,
         )
     }
 }
