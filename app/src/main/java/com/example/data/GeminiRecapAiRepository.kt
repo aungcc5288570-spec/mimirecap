@@ -27,6 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -66,7 +67,22 @@ class GeminiRecapAiRepository(
     private val onGeminiSlotLimitReached: (Int) -> Unit = {},
     private val onGeminiKeySwitched: (fromSlot: Int, toSlot: Int) -> Unit = { _, _ -> },
     private val customTextGenerator: (suspend (apiKey: String, modelId: String, prompt: String) -> String)? = null,
+    private val quotaSaverEnabledProvider: () -> Boolean = { true },
 ) : RecapAiRepository {
+
+    internal var nowMsProvider: () -> Long = { System.currentTimeMillis() }
+    internal var allowPassRetryInTests: Boolean = false
+
+    private val responseCacheLock = Any()
+    private val responseCache = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+            return size > MAX_RESPONSE_CACHE_ENTRIES
+        }
+    }
+    private val workingModelByPreferred = ConcurrentHashMap<String, String>()
+    private val overloadedModelCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    private val transientCooldownUntilMs = ConcurrentHashMap<Int, Long>()
+    private val lastKeyRequestMs = ConcurrentHashMap<Int, Long>()
 
     private fun callGeminiGenerateContentRest(
         apiKey: String,
@@ -188,18 +204,20 @@ class GeminiRecapAiRepository(
             maxRecapDurationMs = MAX_RECAP_DURATION_MS,
         )
 
+        val maxCharsPerChunk = if (quotaSaverEnabledProvider()) 8_500 else 4_200
+
         val urlWindowTexts = if (urlMeta != null && urlMeta.captionCues.isNotEmpty() && (windows.size > 1 || customWindows.isNotEmpty())) {
             val mapped = UrlMetadataAndCaptionExtractor.partitionCuesIntoWindows(urlMeta.captionCues, windows)
             if (mapped.any { it.isNotBlank() }) mapped else emptyList()
         } else if (urlBodyText.isNotBlank()) {
-            LongFormRecapEngine.splitLongTranscriptIntoChunks(urlBodyText, maxCharsPerChunk = 4_200)
+            LongFormRecapEngine.splitLongTranscriptIntoChunks(urlBodyText, maxCharsPerChunk = maxCharsPerChunk)
                 .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
         } else {
             emptyList()
         }
 
         val textChunks = when {
-            rawTextInput.isNotEmpty() -> LongFormRecapEngine.splitLongTranscriptIntoChunks(rawTextInput, maxCharsPerChunk = 4_200)
+            rawTextInput.isNotEmpty() -> LongFormRecapEngine.splitLongTranscriptIntoChunks(rawTextInput, maxCharsPerChunk = maxCharsPerChunk)
                 .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
             urlWindowTexts.isNotEmpty() -> urlWindowTexts
             else -> emptyList()
@@ -539,77 +557,170 @@ class GeminiRecapAiRepository(
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
 
+        val quotaSaverOn = quotaSaverEnabledProvider()
+        val preferredModelId = modelProvider().modelId
+        val cacheKey = "$preferredModelId\u0000$prompt"
+        if (quotaSaverOn) {
+            synchronized(responseCacheLock) { responseCache[cacheKey] }?.let { cached ->
+                if (cached.isNotBlank()) return cached
+            }
+        }
+
         val offset = workerIndex.mod(rawCandidates.size)
-        val orderedCandidates = if (offset == 0) {
+        val rotatedCandidates = if (offset == 0) {
             rawCandidates
         } else {
             rawCandidates.drop(offset) + rawCandidates.take(offset)
         }
+        val nowMs = nowMsProvider()
+        val orderedCandidates = if (quotaSaverOn) {
+            val nonCooling = rotatedCandidates.filter { (slot, _) ->
+                (transientCooldownUntilMs[slot] ?: 0L) <= nowMs
+            }
+            nonCooling.ifEmpty { rotatedCandidates }
+        } else {
+            rotatedCandidates
+        }
 
-        val preferredModelId = modelProvider().modelId
-        val modelChain = buildModelFallbackSequence(preferredModelId)
+        val effectivePreferredModel = if (quotaSaverOn) {
+            workingModelByPreferred[preferredModelId] ?: preferredModelId
+        } else {
+            preferredModelId
+        }
+        val baseModelChain = buildModelFallbackSequence(effectivePreferredModel)
+        val nonOverloadedModels = baseModelChain.filter { modelId ->
+            (overloadedModelCooldownUntilMs[modelId] ?: 0L) <= nowMs
+        }
+        val modelChain = if (nonOverloadedModels.isNotEmpty()) {
+            // Put ready models first while keeping congested ones as a final safety net
+            nonOverloadedModels + baseModelChain.filterNot { it in nonOverloadedModels }
+        } else {
+            baseModelChain
+        }
+
+        val maxPasses = if (customTextGenerator == null || allowPassRetryInTests) 2 else 1
         var lastError: Exception? = null
 
-        for ((pos, candidate) in orderedCandidates.withIndex()) {
-            val (slotIndex, rawApiKey) = candidate
-            val apiKey = rawApiKey.trim()
-            var failedOnlyWith404 = false
-
-            for ((mIdx, activeModelId) in modelChain.withIndex()) {
-                try {
-                    val text = if (customTextGenerator != null) {
-                        customTextGenerator.invoke(apiKey, activeModelId, prompt)
-                    } else {
-                        callGeminiGenerateContentRest(
-                            apiKey = apiKey,
-                            modelId = activeModelId,
-                            prompt = prompt,
-                        )
-                    }.trim()
-                    if (text.isBlank()) {
-                        throw IllegalStateException("Gemini returned an empty response")
-                    }
-                    return text
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                    if (isModelNotFoundError(e) && mIdx < modelChain.lastIndex) {
-                        logWarn(
-                            "Gemini model $activeModelId returned 404/NOT_FOUND on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; trying ${modelChain[mIdx + 1]} without marking key limited",
-                            e,
-                        )
-                        continue
-                    }
-                    if (isModelNotFoundError(e)) {
-                        failedOnlyWith404 = true
-                        logWarn(
-                            "All fallback Gemini models returned 404 on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; preserving key quota",
-                            e,
-                        )
-                        break
-                    }
-                    logWarn(
-                        "Gemini request failed on Key #${if (slotIndex >= 0) slotIndex + 1 else 0} ($activeModelId): ${e.message}",
-                        e,
+        for (pass in 0 until maxPasses) {
+            if (pass > 0) {
+                val shouldRetryTransient = lastError != null && (
+                    isModelOverloadedOrUnavailableError(lastError) ||
+                        isTransientRateLimitError(lastError) ||
+                        lastError is java.io.IOException
                     )
-                    if (isGeminiKeyLimitOrAuthError(e) && slotIndex >= 0) {
-                        onGeminiSlotLimitReached(slotIndex)
-                    }
-                    break
+                if (!shouldRetryTransient) break
+                if (customTextGenerator == null) {
+                    kotlinx.coroutines.delay(CONGESTION_RETRY_BACKOFF_MS)
                 }
             }
 
-            if (!failedOnlyWith404) {
-                val nextCandidate = orderedCandidates.getOrNull(pos + 1)
-                if (nextCandidate != null) {
-                    val fromLabel = if (slotIndex >= 0) "Key #${slotIndex + 1}" else "Env Key"
-                    val toLabel = if (nextCandidate.first >= 0) "Key #${nextCandidate.first + 1}" else "Backup Key"
-                    onKeySwitchedMessage?.invoke(
-                        "Gemini $fromLabel failed/limited — auto-switching to $toLabel…"
-                    )
-                    if (slotIndex >= 0 && nextCandidate.first >= 0) {
-                        onGeminiKeySwitched(slotIndex, nextCandidate.first)
+            for ((pos, candidate) in orderedCandidates.withIndex()) {
+                val (slotIndex, rawApiKey) = candidate
+                val apiKey = rawApiKey.trim()
+                var failedOnlyWith404 = false
+                var failedOnlyWithModelCongestion = false
+                var saw404BeforeSuccess = false
+
+                for ((mIdx, activeModelId) in modelChain.withIndex()) {
+                    try {
+                        if (quotaSaverOn && customTextGenerator == null) {
+                            val prevRequestMs = lastKeyRequestMs[slotIndex]
+                            if (prevRequestMs != null) {
+                                val elapsed = nowMsProvider() - prevRequestMs
+                                if (elapsed in 0 until MIN_KEY_SPACING_MS) {
+                                    kotlinx.coroutines.delay(MIN_KEY_SPACING_MS - elapsed)
+                                }
+                            }
+                            lastKeyRequestMs[slotIndex] = nowMsProvider()
+                        }
+                        val text = if (customTextGenerator != null) {
+                            customTextGenerator.invoke(apiKey, activeModelId, prompt)
+                        } else {
+                            callGeminiGenerateContentRest(
+                                apiKey = apiKey,
+                                modelId = activeModelId,
+                                prompt = prompt,
+                            )
+                        }.trim()
+                        if (text.isBlank()) {
+                            throw IllegalStateException("Gemini returned an empty response")
+                        }
+                        transientCooldownUntilMs.remove(slotIndex)
+                        overloadedModelCooldownUntilMs.remove(activeModelId)
+                        if (quotaSaverOn) {
+                            if (saw404BeforeSuccess && activeModelId != preferredModelId) {
+                                workingModelByPreferred[preferredModelId] = activeModelId
+                            }
+                            synchronized(responseCacheLock) {
+                                responseCache[cacheKey] = text
+                            }
+                        }
+                        return text
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        if (isModelNotFoundError(e) && mIdx < modelChain.lastIndex) {
+                            saw404BeforeSuccess = true
+                            logWarn(
+                                "Gemini model $activeModelId returned 404/NOT_FOUND on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; trying ${modelChain[mIdx + 1]} without marking key limited",
+                                e,
+                            )
+                            continue
+                        }
+                        if (isModelNotFoundError(e)) {
+                            failedOnlyWith404 = true
+                            logWarn(
+                                "All fallback Gemini models returned 404 on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; preserving key quota",
+                                e,
+                            )
+                            break
+                        }
+                        if (isModelOverloadedOrUnavailableError(e)) {
+                            overloadedModelCooldownUntilMs[activeModelId] =
+                                nowMsProvider() + MODEL_CONGESTION_COOLDOWN_MS
+                            if (mIdx < modelChain.lastIndex) {
+                                logWarn(
+                                    "Gemini model $activeModelId returned 503/high-demand on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; falling back to ${modelChain[mIdx + 1]} without penalizing key",
+                                    e,
+                                )
+                                continue
+                            }
+                            failedOnlyWithModelCongestion = true
+                            logWarn(
+                                "All fallback Gemini models returned 503/unavailable on Key #${if (slotIndex >= 0) slotIndex + 1 else 0}; preserving key quota",
+                                e,
+                            )
+                            break
+                        }
+                        logWarn(
+                            "Gemini request failed on Key #${if (slotIndex >= 0) slotIndex + 1 else 0} ($activeModelId): ${e.message}",
+                            e,
+                        )
+                        if (quotaSaverOn && isTransientRateLimitError(e)) {
+                            transientCooldownUntilMs[slotIndex] = nowMsProvider() + TRANSIENT_COOLDOWN_MS
+                        } else if (isGeminiKeyLimitOrAuthError(e) && slotIndex >= 0) {
+                            onGeminiSlotLimitReached(slotIndex)
+                        }
+                        break
+                    }
+                }
+
+                if (!failedOnlyWith404) {
+                    val nextCandidate = orderedCandidates.getOrNull(pos + 1)
+                    if (nextCandidate != null) {
+                        val fromLabel = if (slotIndex >= 0) "Key #${slotIndex + 1}" else "Env Key"
+                        val toLabel = if (nextCandidate.first >= 0) "Key #${nextCandidate.first + 1}" else "Backup Key"
+                        onKeySwitchedMessage?.invoke(
+                            if (failedOnlyWithModelCongestion) {
+                                "Gemini $fromLabel model busy (503) — trying $toLabel…"
+                            } else {
+                                "Gemini $fromLabel failed/limited — auto-switching to $toLabel…"
+                            }
+                        )
+                        if (slotIndex >= 0 && nextCandidate.first >= 0) {
+                            onGeminiKeySwitched(slotIndex, nextCandidate.first)
+                        }
                     }
                 }
             }
@@ -720,7 +831,7 @@ class GeminiRecapAiRepository(
                 append("Continuity & Character Memory from previous part: \"$previousContext\". Continue smoothly without repeating the intro and keep character names identical. ")
             }
             if (rawInputText.isNotBlank()) {
-                append("\n\nExtracted Transcript / Source text for this part:\n\"\"\"\n${rawInputText.take(8000)}\n\"\"\"\n")
+                append("\n\nExtracted Transcript / Source text for this part:\n\"\"\"\n${rawInputText.take(9000)}\n\"\"\"\n")
             } else if (rawUrl.isNotBlank()) {
                 append("\n\nSource URL: $rawUrl\n")
                 if (!urlMeta?.description.isNullOrBlank()) {
@@ -827,12 +938,18 @@ class GeminiRecapAiRepository(
     companion object {
         const val GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
         const val PRIMARY_FLASH_MODEL_ID = "gemini-3.8-flash"
+        internal const val MAX_RESPONSE_CACHE_ENTRIES = 32
+        internal const val TRANSIENT_COOLDOWN_MS = 60_000L
+        internal const val MODEL_CONGESTION_COOLDOWN_MS = 60_000L
+        internal const val MIN_KEY_SPACING_MS = 450L
+        internal const val CONGESTION_RETRY_BACKOFF_MS = 1_200L
 
         fun buildModelFallbackSequence(preferredModelId: String): List<String> {
             return listOf(
                 preferredModelId.trim().removePrefix("models/"),
                 PRIMARY_FLASH_MODEL_ID,
                 "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
                 "gemini-2.0-flash",
                 "gemini-flash-latest",
             ).filter { it.isNotEmpty() }.distinct()
@@ -975,6 +1092,75 @@ class GeminiRecapAiRepository(
                 msg.contains("is not found") ||
                 (msg.contains("models/") && msg.contains("not found")) ||
                 (msg.contains("details") && msg.contains("googleclouderror"))
+        }
+
+        internal fun isModelOverloadedOrUnavailableError(e: Throwable): Boolean {
+            if (isModelNotFoundError(e)) return false
+            val sequence = generateSequence(e) { it.cause }.toList()
+            val msg = sequence.mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+            val isHardQuotaOrAuth = msg.contains("quota") ||
+                msg.contains("daily") ||
+                msg.contains("limit: 0") ||
+                msg.contains("billing") ||
+                msg.contains("api key") ||
+                msg.contains("api_key") ||
+                msg.contains("permission") ||
+                msg.contains("unauthorized") ||
+                msg.contains("unauthenticated") ||
+                msg.contains("401") ||
+                msg.contains("403") ||
+                msg.contains("leaked") ||
+                msg.contains("suspended")
+            if (isHardQuotaOrAuth) return false
+            if (sequence.any {
+                    it is GeminiApiHttpException && (
+                        it.httpCode in setOf(500, 502, 503, 504) ||
+                            it.apiStatus.equals("UNAVAILABLE", ignoreCase = true) ||
+                            it.apiStatus.equals("INTERNAL", ignoreCase = true)
+                        )
+                }
+            ) {
+                return true
+            }
+            return msg.contains("503") ||
+                msg.contains("502") ||
+                msg.contains("504") ||
+                msg.contains("unavailable") ||
+                msg.contains("high demand") ||
+                msg.contains("spikes in demand") ||
+                msg.contains("overloaded") ||
+                msg.contains("try again later")
+        }
+
+        internal fun isTransientRateLimitError(e: Throwable): Boolean {
+            if (isModelNotFoundError(e) || isModelOverloadedOrUnavailableError(e)) return false
+            val msg = generateSequence(e) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+            val isHardQuotaOrAuth = msg.contains("quota") ||
+                msg.contains("daily") ||
+                msg.contains("limit: 0") ||
+                msg.contains("billing") ||
+                msg.contains("api key") ||
+                msg.contains("api_key") ||
+                msg.contains("permission") ||
+                msg.contains("unauthorized") ||
+                msg.contains("unauthenticated") ||
+                msg.contains("401") ||
+                msg.contains("403") ||
+                msg.contains("leaked") ||
+                msg.contains("suspended")
+            if (isHardQuotaOrAuth) return false
+            return msg.contains("429") ||
+                msg.contains("rate limit") ||
+                msg.contains("rate_limit") ||
+                msg.contains("too many requests") ||
+                msg.contains("resource_exhausted") ||
+                msg.contains("resource exhausted") ||
+                msg.contains("retry in")
         }
 
         internal fun isGeminiKeyLimitOrAuthError(e: Throwable): Boolean {

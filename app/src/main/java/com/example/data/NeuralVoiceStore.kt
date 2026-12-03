@@ -289,6 +289,10 @@ class SharedPreferencesNeuralVoiceStore(
         val editor = prefs.edit().putString(KEY_CLONED_VOICES, ClonedVoiceSerializer.serialize(updated))
         if (setActive) {
             when (entry.provider) {
+                NeuralVoiceEngineType.EDGE_TTS -> {
+                    editor.putString(KEY_EDGE_VOICE, entry.voiceId)
+                    editor.putString(KEY_ENGINE, NeuralVoiceEngineType.EDGE_TTS.name)
+                }
                 NeuralVoiceEngineType.ELEVENLABS -> {
                     editor.putString(KEY_ELEVENLABS_VOICE, entry.voiceId)
                     editor.putString(KEY_ENGINE, NeuralVoiceEngineType.ELEVENLABS.name)
@@ -306,7 +310,22 @@ class SharedPreferencesNeuralVoiceStore(
 
     override fun removeClonedVoice(voiceId: String) {
         val updated = _state.value.clonedVoices.filterNot { it.voiceId == voiceId }
-        prefs.edit().putString(KEY_CLONED_VOICES, ClonedVoiceSerializer.serialize(updated)).apply()
+        val editor = prefs.edit().putString(KEY_CLONED_VOICES, ClonedVoiceSerializer.serialize(updated))
+        if (_state.value.edgeVoiceName == voiceId) {
+            val fallbackEdge = if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceId)) {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
+            }
+            editor.putString(KEY_EDGE_VOICE, fallbackEdge)
+        }
+        if (_state.value.elevenLabsVoiceId == voiceId) {
+            editor.putString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)
+        }
+        if (_state.value.fishReferenceId == voiceId) {
+            editor.putString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID)
+        }
+        editor.apply()
         _state.value = loadConfig()
     }
 

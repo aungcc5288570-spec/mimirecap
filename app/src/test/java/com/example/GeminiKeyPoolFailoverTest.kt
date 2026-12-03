@@ -251,4 +251,161 @@ class GeminiKeyPoolFailoverTest {
         )
         assertEquals(2, result.paragraphs.size)
     }
+
+    @Test
+    fun quotaSaver_cachesIdenticalPromptsAndSkips404ModelAfterFallback() = runTest {
+        val networkCalls = mutableListOf<Pair<String, String>>()
+        val err404 = GeminiRecapAiRepository.parseGeminiErrorResponseSafely(
+            404,
+            """{"error":{"code":404,"message":"models/gemini-2.5-pro is not found","status":"NOT_FOUND"}}""",
+        )
+
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.PRO_2_5 },
+            geminiFailoverCandidatesProvider = { listOf(0 to "AIzaSyQuotaSaverKey01") },
+            quotaSaverEnabledProvider = { true },
+            customTextGenerator = { _, modelId, prompt ->
+                networkCalls += modelId to prompt
+                if (modelId == "gemini-2.5-pro") throw err404
+                "Recap: $prompt"
+            },
+        )
+
+        val first = repo.generateRawText("Same prompt alpha")
+        val secondCached = repo.generateRawText("Same prompt alpha")
+        val thirdDistinct = repo.generateRawText("Different prompt beta")
+
+        assertEquals("Recap: Same prompt alpha", first)
+        assertEquals("Recap: Same prompt alpha", secondCached)
+        assertEquals("Recap: Different prompt beta", thirdDistinct)
+        // Call 1 tried pro (404) -> flash (hit). Call 2 hit cache (0 calls). Call 3 skipped pro and used flash directly.
+        assertEquals(
+            listOf(
+                "gemini-2.5-pro" to "Same prompt alpha",
+                "gemini-3.8-flash" to "Same prompt alpha",
+                "gemini-3.8-flash" to "Different prompt beta",
+            ),
+            networkCalls,
+        )
+    }
+
+    @Test
+    fun quotaSaver_transientRpmRotatesKeysWithCooldownWithoutMarkingLimitReached() = runTest {
+        val limitedSlots = mutableListOf<Int>()
+        val attemptedKeys = mutableListOf<Pair<String, String>>()
+        var fakeNowMs = 10_000L
+
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.FLASH_2_5 },
+            geminiFailoverCandidatesProvider = {
+                listOf(
+                    0 to "AIzaSyBurstKeySlot01",
+                    1 to "AIzaSyReadyKeySlot02",
+                )
+            },
+            onGeminiSlotLimitReached = { slot -> limitedSlots += slot },
+            quotaSaverEnabledProvider = { true },
+            customTextGenerator = { apiKey, _, prompt ->
+                attemptedKeys += apiKey to prompt
+                if (apiKey == "AIzaSyBurstKeySlot01" && fakeNowMs < 65_000L) {
+                    throw IllegalStateException("HTTP 429 RESOURCE_EXHAUSTED: Rate limit exceeded, retry in 15s")
+                }
+                "OK from $apiKey"
+            },
+        ).apply {
+            nowMsProvider = { fakeNowMs }
+        }
+
+        // First prompt: Slot 0 hits transient RPM -> switches to Slot 1 WITHOUT marking Slot 0 limited
+        val r1 = repo.generateRawText("Prompt one")
+        assertEquals("OK from AIzaSyReadyKeySlot02", r1)
+        assertTrue(limitedSlots.isEmpty())
+
+        // Second distinct prompt 5s later: Slot 0 is in cooldown, so goes straight to Slot 1 (saves failed call)
+        fakeNowMs = 15_000L
+        val r2 = repo.generateRawText("Prompt two")
+        assertEquals("OK from AIzaSyReadyKeySlot02", r2)
+        assertEquals(
+            listOf(
+                "AIzaSyBurstKeySlot01" to "Prompt one",
+                "AIzaSyReadyKeySlot02" to "Prompt one",
+                "AIzaSyReadyKeySlot02" to "Prompt two",
+            ),
+            attemptedKeys,
+        )
+
+        // After cooldown expires (>60s), Slot 0 becomes eligible again
+        fakeNowMs = 80_000L
+        val r3 = repo.generateRawText("Prompt three")
+        assertEquals("OK from AIzaSyBurstKeySlot01", r3)
+    }
+
+    @Test
+    fun repository_503HighDemandFallsBackToHealthyGeminiModelAndRetriesPass() = runTest {
+        val limitedSlots = mutableListOf<Int>()
+        val attemptedCalls = mutableListOf<Pair<String, String>>()
+        var fakeNowMs = 1_000L
+
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.FLASH_2_5 },
+            geminiFailoverCandidatesProvider = { listOf(0 to "AIzaSySingleUserKey01") },
+            onGeminiSlotLimitReached = { slot -> limitedSlots += slot },
+            quotaSaverEnabledProvider = { true },
+            customTextGenerator = { _, modelId, prompt ->
+                attemptedCalls += modelId to prompt
+                if (modelId == "gemini-3.8-flash") {
+                    throw GeminiRecapAiRepository.parseGeminiErrorResponseSafely(
+                        503,
+                        """{"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}""",
+                    )
+                }
+                "မြန်မာ Recap အောင်မြင်စွာ ထွက်ရှိပါပြီ ($modelId)"
+            },
+        ).apply {
+            nowMsProvider = { fakeNowMs }
+        }
+
+        // First call: gemini-3.8-flash returns 503 UNAVAILABLE -> automatically falls back to gemini-2.5-flash on the same single key!
+        val first = repo.generateRawText("Movie recap prompt 1")
+        assertEquals("မြန်မာ Recap အောင်မြင်စွာ ထွက်ရှိပါပြီ (gemini-2.5-flash)", first)
+        assertTrue(limitedSlots.isEmpty())
+
+        // Second call within 60s skips congested gemini-3.8-flash and goes straight to gemini-2.5-flash!
+        fakeNowMs = 10_000L
+        val second = repo.generateRawText("Movie recap prompt 2")
+        assertEquals("မြန်မာ Recap အောင်မြင်စွာ ထွက်ရှိပါပြီ (gemini-2.5-flash)", second)
+
+        assertEquals(
+            listOf(
+                "gemini-3.8-flash" to "Movie recap prompt 1",
+                "gemini-2.5-flash" to "Movie recap prompt 1",
+                "gemini-2.5-flash" to "Movie recap prompt 2",
+            ),
+            attemptedCalls,
+        )
+
+        // When all models return 503 on pass 1 and recover on pass 2, automatic pass retry succeeds
+        var callsForSpikeTest = 0
+        val spikeRepo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.FLASH_2_5 },
+            geminiFailoverCandidatesProvider = { listOf(0 to "AIzaSySingleUserKey02") },
+            onGeminiSlotLimitReached = { slot -> limitedSlots += slot },
+            customTextGenerator = { _, modelId, _ ->
+                callsForSpikeTest++
+                if (callsForSpikeTest <= 5) {
+                    throw IllegalStateException("HTTP 503 UNAVAILABLE: This model is currently experiencing high demand.")
+                }
+                "Recovered on pass 2 ($modelId)"
+            },
+        ).apply {
+            allowPassRetryInTests = true
+        }
+        val recovered = spikeRepo.generateRawText("Spike prompt")
+        assertTrue(recovered.startsWith("Recovered on pass 2"))
+        assertTrue(limitedSlots.isEmpty())
+    }
 }

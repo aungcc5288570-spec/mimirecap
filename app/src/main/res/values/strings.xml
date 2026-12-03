@@ -59,6 +59,7 @@
     <string name="err_video_too_long">ဗီဒီယိုသည် ၃ နာရီ 180:00 (%1$s) ထက် ကျော်လွန်နေပါသည်။ ၃ နာရီအောက် ဗီဒီယိုကိုသာ ရွေးချယ်ပေးပါ။</string>
     <string name="err_video_unreadable">ဗီဒီယိုဖိုင်ကို ဖတ်ရှု၍ မရပါ။ အခြား ဗီဒီယိုဖိုင်တစ်ခု ရွေးချယ်ကြည့်ပါ။</string>
     <string name="err_processing_failed">စာသားဖော်ခြင်း မအောင်မြင်ပါ။ ခေတ္တစောင့်ပြီး ထပ်မံကြိုးစားပေးပါ။</string>
+    <string name="err_gemini_server_busy">Google Gemini Server ယာယီ လူများနေပါသည် (503) — Fallback Model များဖြင့်ပါ ကြိုးစားပြီးသော်လည်း ခေတ္တပြည့်နေပါသဖြင့် စက္ကန့်အနည်းငယ်အကြာ ထပ်မံနှိပ်ပေးပါ။</string>
 
     <string name="tts_section_title">အသံဖြင့် နားထောင်မယ် (Listen)</string>
     <string name="tts_voice_selector_label">အသံရွေးချယ်ရန်</string>
@@ -545,12 +546,12 @@
     <string name="nv_azure_key_hint">Azure Speech Subscription Key</string>
     <string name="nv_elevenlabs_key_hint">ElevenLabs API Key (sk_…)</string>
     <string name="nv_elevenlabs_model_label">ElevenLabs Speed / Quality</string>
-    <string name="nv_clone_studio_title">1-Tap Instant Voice Clone (ElevenLabs)</string>
-    <string name="nv_clone_studio_desc">၁၀–၃၀ စက္ကန့် အသံဖိုင် (.mp3/.wav/.m4a) တစ်ဖိုင်တည်းဖြင့် ကိုယ်ပိုင်အသံ Clone ဖန်တီးပါ</string>
+    <string name="nv_clone_studio_title">1-Tap Free Voice Clone (ElevenLabs Key မလို)</string>
+    <string name="nv_clone_studio_desc">ElevenLabs API Key မလိုဘဲ ၁၀–၃၀ စက္ကန့် အသံဖိုင် (.mp3/.wav/.m4a) တစ်ဖိုင်တည်းဖြင့် 100% အခမဲ့ Voice Clone ဖန်တီးနိုင်ပါသည် (ElevenLabs Key ထည့်ထားပါက Cloud Clone ကို သုံးပေးမည်)</string>
     <string name="nv_clone_name_label">Clone Voice နာမည်</string>
     <string name="nv_clone_name_hint">ဥပမာ - My Recap Voice</string>
     <string name="nv_clone_pick_btn">Pick Audio &amp; Clone</string>
-    <string name="nv_clone_in_progress">ElevenLabs ဖြင့် အသံ Clone ပြုလုပ်နေသည်…</string>
+    <string name="nv_clone_in_progress">အသံ Sample ကို စစ်ဆေးပြီး Free Voice Clone ဖန်တီးနေသည်…</string>
     <string name="nv_cloned_list_label">Saved Cloned Voices (%1$d)</string>
     <string name="nv_fish_key_hint">Fish Audio API Key</string>
     <string name="nv_fish_ref_label">Fish Audio Reference Voice ID (Optional Custom Clone ID)</string>
@@ -562,8 +563,19 @@
     <string name="nv_fallback_notice">Cloud Voice error — Device TTS သို့ ပြောင်းဖတ်ပေးပါသည် (%1$s)</string>
     <string name="nv_msg_key_saved">%1$s Voice Key သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="nv_msg_clone_success">Voice Clone "%1$s" အောင်မြင်စွာ ဖန်တီးပြီး အသုံးပြုရန် ရွေးချယ်ပြီးပါပြီ</string>
+    <string name="nv_msg_free_clone_success">Free Voice Clone "%1$s" ဖန်တီးပြီးပါပြီ (ElevenLabs Key မလို)</string>
     <string name="nv_err_clone_need_key">Voice Clone လုပ်ရန် ElevenLabs API Key ဦးစွာ သိမ်းဆည်းပါ။</string>
     <string name="nv_err_clone_file_too_large">အသံဖိုင် 12 MB ထက် မကျော်ရပါ (၁၀–၃၀ စက္ကန့် ဖိုင်သာ ရွေးပါ)။</string>
+    <string name="nv_creator_sample_badge">ချမ်း (Chan) ✓</string>
+    <string name="nv_creator_sample_title">ချမ်း (Chan) — မြန်မာ Recap &amp; Story အသံ Sample</string>
+    <string name="nv_creator_sample_desc">ပို့ထားသော ချမ်း အသံဖိုင် (.mp3) ကို အက်ပ်ထဲတွင် အပြီးသတ် ထည့်သွင်းထားပါသည် — အစမ်းနားထောင်နိုင်သလို Free ချမ်း Story အသံ၊ Voice Clone နှင့် Timeline BGM အဖြစ် တစ်ချက်နှိပ် သုံးနိုင်ပါသည်။</string>
+    <string name="nv_creator_sample_play_btn">ချမ်း Sample ဖွင့်မည်</string>
+    <string name="nv_creator_sample_stop_btn">ရပ်မည်</string>
+    <string name="nv_creator_sample_apply_preset_btn">ချမ်း (Free) သုံးမည်</string>
+    <string name="nv_creator_sample_clone_btn">ချမ်း အသံ 1-Tap Clone</string>
+    <string name="nv_creator_sample_bgm_btn">ချမ်း အသံ Timeline ထည့်မည်</string>
+    <string name="nv_msg_creator_preset_applied">ချမ်း (Chan) Storyteller အသံ Preset ကို ရွေးချယ်ပြီးပါပြီ</string>
+    <string name="nv_msg_creator_bgm_loaded">ချမ်း (Chan) အသံဖိုင် (.mp3) ကို Timeline Audio Track အဖြစ် ထည့်သွင်းပြီးပါပြီ</string>
 
     <!-- Ultra-Fast Video Recap Speed Pipeline -->
     <string name="turbo_speed_title">Turbo Video Recap Speed Engine</string>
@@ -647,6 +659,8 @@
     <!-- Wallet Gemini 7-Key Pool + Edge Free Neural TTS -->
     <string name="wallet_gemini_title">Gemini Key Pool (7 Keys • Round-Robin)</string>
     <string name="wallet_gemini_subtitle">Recap / Translate / Parallel (Balanced, Turbo 3x, Ultra 4x) တွင် AIza... / AQ.... Key ၇ ခုအထိ အလှည့်ကျ သုံးစွဲရန်</string>
+    <string name="gemini_quota_saver_title">Gemini Key ချွေတာစနစ် (Quota Saver Mode)</string>
+    <string name="gemini_quota_saver_desc">Auto Background AI ခေါ်မှုများပိတ်ခြင်း၊ Prompt/Script Cache သိမ်းခြင်း၊ Chunk ပေါင်းစည်းခြင်းနှင့် 429 RPM ခေတ္တစောင့်ပြောင်းခြင်းဖြင့် API Key မြန်မြန်မကုန်အောင် ကာကွယ်ပေးမည်</string>
     <string name="wallet_assembly_summary_title">AssemblyAI Speech-to-Text Pool (6 Keys)</string>
     <string name="wallet_assembly_summary_subtitle">Audio Transcription အတွက် AssemblyAI Key (%1$d/6 Ready) ကို အလှည့်ကျ ထည့်သွင်းထားပါသည်</string>
     <string name="wallet_open_full_api_settings">AssemblyAI 6-Key &amp; Voice Settings ဖွင့်ရန်</string>

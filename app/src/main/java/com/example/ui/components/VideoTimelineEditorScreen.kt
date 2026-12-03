@@ -217,6 +217,7 @@ fun VideoTimelineEditorScreen(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    onUseCreatorSampleBgm: (() -> Unit)? = null,
     onUpdateOriginalAudioEnvelope: ((OriginalAudioEnvelopeConfig) -> OriginalAudioEnvelopeConfig) -> Unit = {},
     onUpdateCopyrightShield: ((CopyrightShieldConfig) -> CopyrightShieldConfig) -> Unit = {},
     onApplyCopyrightShieldPreset: (CopyrightShieldPreset) -> Unit = {},
@@ -793,6 +794,7 @@ fun VideoTimelineEditorScreen(
                                 onPickCustomBgmFile = onPickBgmFile,
                                 onClearCustomBgmFile = onClearBgmFile,
                                 onResetBgm = onResetBgm,
+                                onUseCreatorSampleBgm = onUseCreatorSampleBgm,
                             )
                         }
                         TimelineToolPanel.SHIELD -> TimelineCopyrightShieldPanel(

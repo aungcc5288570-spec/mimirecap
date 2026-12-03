@@ -430,12 +430,38 @@ class EdgeFreeTtsClient(
             return voiceName.trim().substringBefore('#').trim()
         }
 
+        private val FREE_CLONE_TIMBRE_REGEX = Regex(
+            """#freeclone_p(\d+)_r(\d+)_w(-?\d+)_c(-?\d+)""",
+            RegexOption.IGNORE_CASE,
+        )
+
         fun resolveTimbreForVoice(voiceId: String): com.example.model.BurmeseVoiceTimbreProfile {
             val cleaned = voiceId.trim()
             if (cleaned.isEmpty()) return com.example.model.BurmeseVoiceTimbreProfile.NEUTRAL
             com.example.model.NeuralVoicePresets.all.firstOrNull {
                 it.voiceIdOrName.equals(cleaned, ignoreCase = true)
             }?.let { return it.timbre }
+
+            val match = FREE_CLONE_TIMBRE_REGEX.find(cleaned)
+            if (match != null) {
+                val pitch = ((match.groupValues[1].toIntOrNull() ?: 92) / 100f).coerceIn(0.80f, 1.18f)
+                val rate = ((match.groupValues[2].toIntOrNull() ?: 98) / 100f).coerceIn(0.82f, 1.25f)
+                val warmth = ((match.groupValues[3].toIntOrNull() ?: 20) / 10f).coerceIn(-2.0f, 6.0f)
+                val clarity = ((match.groupValues[4].toIntOrNull() ?: 12) / 10f).coerceIn(-2.0f, 6.0f)
+                val isFemale = isLikelyFemaleVoiceName(cleaned)
+                val googlePitch = if (isFemale) {
+                    pitch.coerceIn(0.92f, 1.12f)
+                } else {
+                    (pitch * 0.75f).coerceIn(0.64f, 0.76f)
+                }
+                return com.example.model.BurmeseVoiceTimbreProfile(
+                    pitchMultiplier = pitch,
+                    rateMultiplier = rate,
+                    googleFallbackPitch = googlePitch,
+                    warmthDb = warmth,
+                    clarityDb = clarity,
+                )
+            }
             return com.example.model.BurmeseVoiceTimbreProfile.NEUTRAL
         }
 
@@ -656,6 +682,9 @@ class EdgeFreeTtsClient(
         }
 
         fun isLikelyFemaleVoiceName(voiceName: String): Boolean {
+            val baseLower = baseVoiceId(voiceName).lowercase(Locale.US)
+            if (baseLower == "my-mm-thihaneural") return false
+            if (baseLower == "my-mm-nilarneural") return true
             val lower = voiceName.lowercase(Locale.US)
             return lower.contains("nilar") ||
                 lower.contains("nila") ||

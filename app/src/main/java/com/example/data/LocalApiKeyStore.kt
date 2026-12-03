@@ -76,6 +76,7 @@ data class ApiKeyConfigState(
     val assemblySource: ApiKeySource = ApiKeySource.NONE,
     val assemblySlots: List<AssemblyKeySlot> = List(TOTAL_ASSEMBLY_SLOTS) { AssemblyKeySlot(slotIndex = it) },
     val activeAssemblySlotIndex: Int = 0,
+    val geminiQuotaSaverEnabled: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = activeSource != ApiKeySource.NONE
@@ -166,6 +167,7 @@ interface LocalApiKeyStore {
     fun resetAssemblyKeyLimits() {}
 
     fun selectGeminiModel(model: GeminiModelOption)
+    fun setGeminiQuotaSaverEnabled(enabled: Boolean) {}
 }
 
 class SharedPreferencesApiKeyStore @JvmOverloads constructor(
@@ -478,6 +480,11 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         _state.value = computeState()
     }
 
+    override fun setGeminiQuotaSaverEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GEMINI_QUOTA_SAVER, enabled).apply()
+        _state.value = computeState()
+    }
+
     private fun readValidGeminiSlotKey(slotIndex: Int): String {
         val raw = prefs.getString(geminiPrefKeyForSlot(slotIndex), "").orEmpty().trim()
         return if (GeminiApiKeyValidator.isValid(raw)) raw else ""
@@ -636,6 +643,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
             assemblySource = assemblySource,
             assemblySlots = assemblySlotList,
             activeAssemblySlotIndex = activeAssemblySlot,
+            geminiQuotaSaverEnabled = prefs.getBoolean(KEY_GEMINI_QUOTA_SAVER, true),
         )
     }
 
@@ -665,6 +673,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         private const val KEY_ASSEMBLY_ACTIVE_SLOT = "assembly_active_slot_index"
         private const val KEY_ASSEMBLY_LIMITED_SLOTS = "assembly_limited_slots"
         private const val KEY_GEMINI_MODEL = "gemini_model_option"
+        private const val KEY_GEMINI_QUOTA_SAVER = "gemini_quota_saver_enabled"
         private const val PLACEHOLDER_GEMINI_KEY = "MY_GEMINI_API_KEY"
         private const val PLACEHOLDER_ASSEMBLY_KEY = "MY_ASSEMBLY_API_KEY"
     }

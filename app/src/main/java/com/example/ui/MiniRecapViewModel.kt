@@ -260,6 +260,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     )
                 }
             },
+            quotaSaverEnabledProvider = { apiKeyState.value.geminiQuotaSaverEnabled },
         )
     }
     private val placeholderRepository: PlaceholderRecapAiRepository by lazy {
@@ -714,8 +715,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
             totalDurationMs = finalResult.durationMs,
             existingCues = finalResult.srtCues,
         )
-        generateSocialKit()
-        analyzeViralHooksAndScript()
+        generateSocialKit(skipRemoteInQuotaSaver = true)
+        analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
         scheduleDraftAutoSave(immediate = true)
         _snackbarEvents.tryEmit(app.getString(R.string.msg_srt_loaded_studio, doc.cues.size))
     }
@@ -805,7 +806,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
         _socialKitState.value = draft.socialKit?.let { SocialKitUiState.Ready(it) } ?: SocialKitUiState.Idle
         if (restoredResult != null) {
-            analyzeViralHooksAndScript()
+            analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
         } else {
             _viralScriptState.value = ViralScriptUiState.Idle
         }
@@ -1503,8 +1504,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     totalDurationMs = finalResult.durationMs,
                     existingCues = finalResult.srtCues,
                 )
-                generateSocialKit()
-                analyzeViralHooksAndScript()
+                generateSocialKit(skipRemoteInQuotaSaver = true)
+                analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
                 scheduleDraftAutoSave(immediate = true)
             } catch (e: CancellationException) {
                 throw e
@@ -1514,7 +1515,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 _initialRawSuccessResult = null
                 _editableCues.value = emptyList()
                 val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-                val baseMsg = app.getString(R.string.err_processing_failed)
+                val baseMsg = if (GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(e)) {
+                    app.getString(R.string.err_gemini_server_busy)
+                } else {
+                    app.getString(R.string.err_processing_failed)
+                }
                 _uiState.value = RecapUiState.Error(
                     if (detail != null) "$baseMsg\n($detail)" else baseMsg
                 )
@@ -1730,12 +1735,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (_voiceCloneState.value is VoiceCloneUiState.Cloning) return
         val app = getApplication<Application>()
         val apiKey = neuralVoiceStore.state.value.elevenLabsKey.trim()
-        if (apiKey.isEmpty()) {
-            val msg = app.getString(R.string.nv_err_clone_need_key)
-            _voiceCloneState.value = VoiceCloneUiState.Error(msg)
-            _snackbarEvents.tryEmit(msg)
-            return
-        }
+        val cleanVoiceName = voiceName.trim().ifBlank { "My Recap Voice" }
 
         viewModelScope.launch {
             _voiceCloneState.value = VoiceCloneUiState.Cloning(app.getString(R.string.nv_clone_in_progress))
@@ -1763,20 +1763,119 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
 
                 withContext(Dispatchers.IO) {
-                    neuralVoiceEngine.cloneVoiceWithElevenLabsBlocking(
-                        apiKey = apiKey,
-                        voiceName = voiceName,
-                        audioBytes = bytes,
-                        fileName = fileName,
-                        mimeType = mimeType,
-                    )
+                    if (apiKey.isNotEmpty()) {
+                        runCatching {
+                            neuralVoiceEngine.cloneVoiceWithElevenLabsBlocking(
+                                apiKey = apiKey,
+                                voiceName = cleanVoiceName,
+                                audioBytes = bytes,
+                                fileName = fileName,
+                                mimeType = mimeType,
+                            )
+                        }.getOrElse {
+                            neuralVoiceEngine.cloneVoiceLocallyFreeBlocking(
+                                voiceName = cleanVoiceName,
+                                audioBytes = bytes,
+                                preferMaleHint = null,
+                            )
+                        }
+                    } else {
+                        neuralVoiceEngine.cloneVoiceLocallyFreeBlocking(
+                            voiceName = cleanVoiceName,
+                            audioBytes = bytes,
+                            preferMaleHint = null,
+                        )
+                    }
                 }
             }.onSuccess { clonedEntry: ClonedVoiceEntry ->
+                activeTtsSpeaker.stop()
                 neuralVoiceStore.addClonedVoice(clonedEntry, setActive = true)
+                syncProfileFromPresetOrName(clonedEntry.provider, clonedEntry.voiceId)
+                _syncedVoiceWavPath.value = null
+                _muxExportState.value = MuxExportState.Idle
                 _voiceCloneState.value = VoiceCloneUiState.Success(clonedEntry)
-                _snackbarEvents.tryEmit(app.getString(R.string.nv_msg_clone_success, clonedEntry.name))
+                val msgRes = if (clonedEntry.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                    R.string.nv_msg_free_clone_success
+                } else {
+                    R.string.nv_msg_clone_success
+                }
+                _snackbarEvents.tryEmit(app.getString(msgRes, clonedEntry.name))
             }.onFailure { e ->
-                Log.e(TAG, "ElevenLabs voice clone failed", e)
+                Log.e(TAG, "Voice clone failed", e)
+                val msg = e.message ?: "Voice clone failed"
+                _voiceCloneState.value = VoiceCloneUiState.Error(msg)
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun applyCreatorStoryVoicePreset() {
+        val app = getApplication<Application>()
+        activeTtsSpeaker.stop()
+        syncNeuralGeminiKeyFromStore()
+        neuralVoiceStore.selectEngine(NeuralVoiceEngineType.EDGE_TTS)
+        neuralVoiceStore.selectEdgeVoice("my-MM-ThihaNeural#chan")
+        _selectedVoice.value = BurmeseVoiceProfile.THIHA
+        _syncConfig.update { it.copy(voiceProfile = BurmeseVoiceProfile.THIHA) }
+        _syncedVoiceWavPath.value = null
+        _muxExportState.value = MuxExportState.Idle
+        _snackbarEvents.tryEmit(app.getString(R.string.nv_msg_creator_preset_applied))
+    }
+
+    fun cloneCreatorSampleVoice(voiceName: String = "ချမ်း (Chan)") {
+        if (_voiceCloneState.value is VoiceCloneUiState.Cloning) return
+        val app = getApplication<Application>()
+        val apiKey = neuralVoiceStore.state.value.elevenLabsKey.trim()
+        val cleanVoiceName = voiceName.trim().ifBlank { "ချမ်း (Chan)" }
+
+        viewModelScope.launch {
+            _voiceCloneState.value = VoiceCloneUiState.Cloning(app.getString(R.string.nv_clone_in_progress))
+            runCatching {
+                val sampleBytes = withContext(Dispatchers.IO) {
+                    app.resources.openRawResource(R.raw.creator_burmese_story_voice).use { input ->
+                        input.readBytes()
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    if (apiKey.isNotEmpty()) {
+                        runCatching {
+                            neuralVoiceEngine.cloneVoiceWithElevenLabsBlocking(
+                                apiKey = apiKey,
+                                voiceName = cleanVoiceName,
+                                audioBytes = sampleBytes,
+                                fileName = "creator_burmese_story_voice.mp3",
+                                mimeType = "audio/mpeg",
+                            )
+                        }.getOrElse {
+                            neuralVoiceEngine.cloneVoiceLocallyFreeBlocking(
+                                voiceName = cleanVoiceName,
+                                audioBytes = sampleBytes,
+                                preferMaleHint = true,
+                            )
+                        }
+                    } else {
+                        neuralVoiceEngine.cloneVoiceLocallyFreeBlocking(
+                            voiceName = cleanVoiceName,
+                            audioBytes = sampleBytes,
+                            preferMaleHint = true,
+                        )
+                    }
+                }
+            }.onSuccess { clonedEntry: ClonedVoiceEntry ->
+                activeTtsSpeaker.stop()
+                neuralVoiceStore.addClonedVoice(clonedEntry, setActive = true)
+                syncProfileFromPresetOrName(clonedEntry.provider, clonedEntry.voiceId)
+                _syncedVoiceWavPath.value = null
+                _muxExportState.value = MuxExportState.Idle
+                _voiceCloneState.value = VoiceCloneUiState.Success(clonedEntry)
+                val msgRes = if (clonedEntry.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                    R.string.nv_msg_free_clone_success
+                } else {
+                    R.string.nv_msg_clone_success
+                }
+                _snackbarEvents.tryEmit(app.getString(msgRes, clonedEntry.name))
+            }.onFailure { e ->
+                Log.e(TAG, "Creator sample voice clone failed", e)
                 val msg = e.message ?: "Voice clone failed"
                 _voiceCloneState.value = VoiceCloneUiState.Error(msg)
                 _snackbarEvents.tryEmit(msg)
@@ -2253,14 +2352,22 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
-    fun generateSocialKit(platformOverride: SocialPlatformPreset? = null) {
+    fun toggleGeminiQuotaSaver(enabled: Boolean) {
+        apiKeyStore.setGeminiQuotaSaverEnabled(enabled)
+    }
+
+    fun generateSocialKit(
+        platformOverride: SocialPlatformPreset? = null,
+        skipRemoteInQuotaSaver: Boolean = false,
+    ) {
         if (_socialKitState.value is SocialKitUiState.Generating) return
         val result = (_uiState.value as? RecapUiState.Success)?.result ?: return
         val platform = platformOverride ?: _selectedSocialPlatform.value
         val app = getApplication<Application>()
 
         val hasGeminiKey = apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isNotEmpty()
-        if (!hasGeminiKey) {
+        val bypassRemote = skipRemoteInQuotaSaver && apiKeyState.value.geminiQuotaSaverEnabled
+        if (!hasGeminiKey || bypassRemote) {
             _socialKitState.value = SocialKitUiState.Ready(
                 AutoSocialKitGenerator.buildDemoKit(result, platform)
             )
@@ -2342,12 +2449,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _turboConfig.update { it.copy(enableParallelNeuralTts = enabled) }
     }
 
-    fun analyzeViralHooksAndScript() {
+    fun analyzeViralHooksAndScript(skipRemoteInQuotaSaver: Boolean = false) {
         if (_viralScriptState.value is ViralScriptUiState.Analyzing) return
         val base = _rawSuccessResult ?: (_uiState.value as? RecapUiState.Success)?.result ?: return
         val config = _viralScriptConfig.value
 
         val hasGeminiKey = apiKeyStore.getOrderedActiveGeminiKeys(advanceRoundRobin = false).isNotEmpty()
+        val bypassRemote = skipRemoteInQuotaSaver && apiKeyState.value.geminiQuotaSaverEnabled
 
         val offlineAnalysis = ViralHookScriptEngine.buildOfflineHookAnalysis(
             sourceTitle = base.sourceTitle,
@@ -2356,7 +2464,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             targetLanguage = base.targetLanguage,
         )
 
-        if (!hasGeminiKey) {
+        if (!hasGeminiKey || bypassRemote) {
             _viralScriptState.value = ViralScriptUiState.Ready(offlineAnalysis)
             return
         }
@@ -2448,7 +2556,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val updated = ViralHookScriptEngine.applyRewrittenParagraphs(base, paragraphs)
                 applyInlineResultEdit(updated, stopActiveTts = true)
                 _isRewritingFullScript.value = false
-                analyzeViralHooksAndScript()
+                analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
                 _snackbarEvents.tryEmit(
                     app.getString(R.string.msg_script_rewritten, config.narrativeTone.shortLabel)
                 )
@@ -3250,6 +3358,48 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     )
                 }
                 _snackbarEvents.tryEmit(app.getString(R.string.msg_bgm_file_imported, importedName))
+            } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.err_bgm_file_failed))
+            }
+        }
+    }
+
+    fun useCreatorSampleAsBgmAudio() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val destFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(app.filesDir, "bgm_custom").apply { mkdirs() }
+                    val out = File(dir, "creator_burmese_story_voice.mp3")
+                    app.resources.openRawResource(R.raw.creator_burmese_story_voice).use { input ->
+                        out.outputStream().use { output ->
+                            input.copyTo(output)
+                            output.flush()
+                        }
+                    }
+                    out.takeIf { it.exists() && it.length() > 0L }
+                }.getOrNull()
+            }
+            if (destFile != null) {
+                bgmStore.update {
+                    it.copy(
+                        enabled = true,
+                        moodPreset = com.example.model.BgmMoodPreset.CUSTOM_FILE,
+                        customAudioPath = destFile.absolutePath,
+                        customAudioDisplayName = "ချမ်း (Chan) အသံဖိုင် (.mp3)",
+                    )
+                }
+                val updated = bgmStore.state.value
+                _syncConfig.update { it.copy(bgmConfig = updated) }
+                _muxExportState.value = MuxExportState.Idle
+                _timelineEditorState.update {
+                    it.copy(
+                        bgmConfig = updated,
+                        exportedFilePath = null,
+                        exportError = null,
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.nv_msg_creator_bgm_loaded))
             } else {
                 _snackbarEvents.tryEmit(app.getString(R.string.err_bgm_file_failed))
             }

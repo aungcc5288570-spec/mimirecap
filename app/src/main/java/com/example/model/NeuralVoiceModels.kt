@@ -157,6 +157,22 @@ object NeuralVoicePresets {
             ),
         ),
         NeuralVoicePreset(
+            id = "edge_mm_chan",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ချမ်း Story (မြန်မာ ♂)",
+            subtitle = "ချမ်း (Chan) ပုံပြော/Recap အသံစတိုင် — တည်ငြိမ်ချောမွေ့ Narrative (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#chan",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.90f,
+                rateMultiplier = 0.94f,
+                googleFallbackPitch = 0.68f,
+                warmthDb = 3.2f,
+                clarityDb = 1.0f,
+            ),
+        ),
+        NeuralVoicePreset(
             id = "edge_mm_minkhant",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "မင်းခန့် Deep (မြန်မာ ♂)",
@@ -765,12 +781,16 @@ object NeuralVoicePresets {
         if (cleaned.isEmpty()) return fallbackIsFemale
         val matched = findPreset(engine, cleaned)
         if (matched != null) return matched.isFemale
+        val baseLower = com.example.data.EdgeFreeTtsClient.baseVoiceId(cleaned).lowercase(java.util.Locale.US)
+        if (baseLower == "my-mm-thihaneural") return false
+        if (baseLower == "my-mm-nilarneural") return true
         val lower = cleaned.lowercase(java.util.Locale.US)
         return when {
             lower.contains("nilar") || lower.contains("maythu") || lower.contains("sumyat") ||
                 lower.contains("hninwai") || lower.contains("zarchi") -> true
             lower.contains("thiha") || lower.contains("minkhant") || lower.contains("kyawzin") ||
-                lower.contains("kohtet") || lower.contains("aungmyo") -> false
+                lower.contains("kohtet") || lower.contains("aungmyo") ||
+                lower.contains("chan") || lower.contains("creator_story") -> false
             else -> com.example.data.EdgeFreeTtsClient.isLikelyFemaleVoiceName(cleaned)
         }
     }
@@ -919,7 +939,10 @@ data class NeuralVoiceConfig(
         val effectiveId = effectiveVoiceId(profile)
         return when (engine) {
             NeuralVoiceEngineType.EDGE_TTS -> {
-                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.EDGE_TTS, effectiveId)?.label ?: effectiveId
+                clonedVoices.firstOrNull { it.voiceId == effectiveId && it.provider == NeuralVoiceEngineType.EDGE_TTS }
+                    ?.name?.let { "$it (Free Clone)" }
+                    ?: NeuralVoicePresets.findPreset(NeuralVoiceEngineType.EDGE_TTS, effectiveId)?.label
+                    ?: effectiveId
             }
             NeuralVoiceEngineType.DEVICE_TTS -> "${profile.shortBurmeseName} (Device)"
             NeuralVoiceEngineType.GEMINI_TTS -> {

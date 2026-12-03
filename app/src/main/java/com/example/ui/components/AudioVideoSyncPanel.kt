@@ -149,6 +149,7 @@ fun AudioVideoSyncPanel(
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
+    onUseCreatorSampleBgm: (() -> Unit)? = null,
     onToggleBackgroundBoost: (Boolean) -> Unit = {},
     onBackgroundBoostGainChange: (Float) -> Unit = {},
     onEnvelopeFadeMsChange: (Long) -> Unit = {},
@@ -531,6 +532,7 @@ fun AudioVideoSyncPanel(
                                 onPickCustomBgmFile = onPickBgmFile,
                                 onClearCustomBgmFile = onClearBgmFile,
                                 onResetBgm = onResetBgm,
+                                onUseCreatorSampleBgm = onUseCreatorSampleBgm,
                             )
                         }
                     }

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.UploadFile
@@ -49,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -222,8 +226,12 @@ fun NeuralVoiceQuickBar(
                     NeuralVoicePresets.presetsFor(config.engine).filter { it.isFemale == wantFemale }
                 }
                 val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
-                val clonedForEngine = remember(config.engine, config.clonedVoices) {
-                    config.clonedVoices.filter { it.provider == config.engine }
+                val clonedForEngine = remember(config.engine, config.clonedVoices, wantFemale) {
+                    config.clonedVoices.filter { clone ->
+                        clone.provider == config.engine &&
+                            (clone.provider != NeuralVoiceEngineType.EDGE_TTS ||
+                                NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId, wantFemale) == wantFemale)
+                    }
                 }
 
                 // Strict Gender Lock Indicator Pill
@@ -267,6 +275,7 @@ fun NeuralVoiceQuickBar(
                 ) {
                     clonedForEngine.forEach { clone ->
                         val cloneActiveId = when (config.engine) {
+                            NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
                             NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
                             NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
                             else -> ""
@@ -281,6 +290,7 @@ fun NeuralVoiceQuickBar(
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     when (config.engine) {
+                                        NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
                                         NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
                                         NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
                                         else -> Unit
@@ -300,7 +310,11 @@ fun NeuralVoiceQuickBar(
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Text(
-                                    text = "${clone.name} (Clone)",
+                                    text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                        "${clone.name} (Free Clone)"
+                                    } else {
+                                        "${clone.name} (Clone)"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selected) Gold300 else PureWhite,
@@ -663,8 +677,12 @@ fun PreRecapVoicePreviewCard(
                             NeuralVoicePresets.presetsFor(config.engine).filter { it.isFemale == wantFemale }
                         }
                         val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
-                        val clonedForEngine = remember(config.engine, config.clonedVoices) {
-                            config.clonedVoices.filter { it.provider == config.engine }
+                        val clonedForEngine = remember(config.engine, config.clonedVoices, wantFemale) {
+                            config.clonedVoices.filter { clone ->
+                                clone.provider == config.engine &&
+                                    (clone.provider != NeuralVoiceEngineType.EDGE_TTS ||
+                                        NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId, wantFemale) == wantFemale)
+                            }
                         }
 
                         Surface(
@@ -705,6 +723,7 @@ fun PreRecapVoicePreviewCard(
                         ) {
                             clonedForEngine.forEach { clone ->
                                 val cloneActiveId = when (config.engine) {
+                                    NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName
                                     NeuralVoiceEngineType.ELEVENLABS -> config.elevenLabsVoiceId
                                     NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId
                                     else -> ""
@@ -719,6 +738,7 @@ fun PreRecapVoicePreviewCard(
                                         .minimumInteractiveComponentSize()
                                         .clickable(enabled = enabled) {
                                             when (config.engine) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
                                                 NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
                                                 NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
                                                 else -> Unit
@@ -738,7 +758,11 @@ fun PreRecapVoicePreviewCard(
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Text(
-                                            text = "${clone.name} (Clone)",
+                                            text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                                "${clone.name} (Free Clone)"
+                                            } else {
+                                                "${clone.name} (Clone)"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = if (picked) Gold300 else PureWhite,
@@ -948,8 +972,27 @@ fun NeuralVoiceAccountCard(
     onUpdateGeminiActingStyle: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
+    onApplyCreatorStoryPreset: () -> Unit = {},
+    onCloneCreatorSampleVoice: (String) -> Unit = {},
+    onUseCreatorSampleAsBgm: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    var creatorSamplePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isCreatorSamplePlaying by remember { mutableStateOf(false) }
+
+    fun stopCreatorSamplePlayer() {
+        runCatching {
+            creatorSamplePlayer?.stop()
+            creatorSamplePlayer?.release()
+        }
+        creatorSamplePlayer = null
+        isCreatorSamplePlaying = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopCreatorSamplePlayer() }
+    }
     var azureKeyDraft by remember { mutableStateOf(config.azureKey) }
     var azureRegionDraft by remember { mutableStateOf(config.azureRegion) }
     var revealAzure by remember { mutableStateOf(false) }
@@ -1169,6 +1212,510 @@ fun NeuralVoiceAccountCard(
             }
 
             HorizontalDivider(color = PurpleBorder)
+
+            // Built-in Uploaded ချမ်း (Chan) Story Voice Sample (.mp3 bundled in res/raw)
+            val isCreatorPresetSelected =
+                config.engine == NeuralVoiceEngineType.EDGE_TTS &&
+                    config.edgeVoiceName == "my-MM-ThihaNeural#chan"
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    width = if (isCreatorPresetSelected) 1.5.dp else 1.dp,
+                    color = if (isCreatorPresetSelected) Gold400 else PurpleAccent400.copy(alpha = 0.6f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("nv_creator_sample_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.nv_creator_sample_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        Surface(
+                            color = GoldTintDark,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.nv_creator_sample_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.nv_creator_sample_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (isCreatorSamplePlaying) {
+                                    stopCreatorSamplePlayer()
+                                } else {
+                                    stopCreatorSamplePlayer()
+                                    val mp = runCatching {
+                                        MediaPlayer.create(context, R.raw.creator_burmese_story_voice)
+                                    }.getOrNull()
+                                    if (mp != null) {
+                                        mp.setOnCompletionListener {
+                                            runCatching { it.release() }
+                                            if (creatorSamplePlayer === mp) {
+                                                creatorSamplePlayer = null
+                                            }
+                                            isCreatorSamplePlaying = false
+                                        }
+                                        runCatching {
+                                            mp.start()
+                                            creatorSamplePlayer = mp
+                                            isCreatorSamplePlaying = true
+                                        }.onFailure {
+                                            runCatching { mp.release() }
+                                            isCreatorSamplePlaying = false
+                                        }
+                                    }
+                                }
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isCreatorSamplePlaying) CrimsonErrorDark else Gold400.copy(alpha = 0.8f),
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isCreatorSamplePlaying) CrimsonTintDark else PurpleCardElevated,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_creator_sample_play_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isCreatorSamplePlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = if (isCreatorSamplePlaying) CrimsonErrorDark else Gold400,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isCreatorSamplePlaying) {
+                                    stringResource(R.string.nv_creator_sample_stop_btn)
+                                } else {
+                                    stringResource(R.string.nv_creator_sample_play_btn)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCreatorSamplePlaying) CrimsonErrorDark else Gold300,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                stopCreatorSamplePlayer()
+                                onApplyCreatorStoryPreset()
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCreatorPresetSelected) EmeraldSuccessDark else Gold400,
+                                contentColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_creator_sample_apply_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.nv_creator_sample_apply_preset_btn),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val isCloningSample = cloneState is VoiceCloneUiState.Cloning
+                        OutlinedButton(
+                            onClick = {
+                                stopCreatorSamplePlayer()
+                                onCloneCreatorSampleVoice(
+                                    cloneVoiceNameDraft.trim().ifBlank { "ချမ်း (Chan)" },
+                                )
+                            },
+                            enabled = !isCloningSample,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, PurpleAccent400),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_creator_sample_clone_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = null,
+                                tint = PurpleAccent300,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.nv_creator_sample_clone_btn),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                stopCreatorSamplePlayer()
+                                onUseCreatorSampleAsBgm()
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_creator_sample_bgm_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = EmeraldSuccessDark,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.nv_creator_sample_bgm_btn),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccessDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Free 1-Tap Instant Voice Clone Studio (Zero ElevenLabs Key Required)
+            Surface(
+                color = Obsidian950,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, EmeraldSuccessDark.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("nv_free_clone_studio_box"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.nv_clone_studio_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                        }
+                        Text(
+                            text = if (config.hasElevenLabsKey) "Free + EL ✓" else "No Key ✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccessDark,
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.nv_clone_studio_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+
+                    OutlinedTextField(
+                        value = cloneVoiceNameDraft,
+                        onValueChange = { cloneVoiceNameDraft = it },
+                        singleLine = true,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.nv_clone_name_label),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.nv_clone_name_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("nv_clone_name_input"),
+                    )
+
+                    val isCloning = cloneState is VoiceCloneUiState.Cloning
+                    Button(
+                        onClick = {
+                            onPickCloneAudioSample(
+                                cloneVoiceNameDraft.trim().ifBlank { "My Recap Voice" }
+                            )
+                        },
+                        enabled = !isCloning,
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PurpleAccent500,
+                            contentColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("nv_clone_pick_audio_button"),
+                    ) {
+                        if (isCloning) {
+                            CircularProgressIndicator(
+                                color = PureWhite,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.nv_clone_in_progress),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                tint = Gold300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.nv_clone_pick_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            stopCreatorSamplePlayer()
+                            onCloneCreatorSampleVoice(
+                                cloneVoiceNameDraft.trim().ifBlank { "ချမ်း (Chan)" }
+                            )
+                        },
+                        enabled = !isCloning,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = GoldTintDark.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("nv_clone_creator_sample_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.nv_creator_sample_clone_btn),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+
+                    when (cloneState) {
+                        is VoiceCloneUiState.Success -> {
+                            val msgRes = if (cloneState.entry.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                R.string.nv_msg_free_clone_success
+                            } else {
+                                R.string.nv_msg_clone_success
+                            }
+                            Surface(
+                                color = EmeraldTintDark,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = stringResource(msgRes, cloneState.entry.name),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccessDark,
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            }
+                        }
+                        is VoiceCloneUiState.Error -> {
+                            Surface(
+                                color = CrimsonTintDark,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = cloneState.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonErrorDark,
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+
+                    if (config.clonedVoices.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.nv_cloned_list_label, config.clonedVoices.size),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate200,
+                        )
+                        config.clonedVoices.forEach { clone ->
+                            val isActiveClone = when (clone.provider) {
+                                NeuralVoiceEngineType.EDGE_TTS -> config.edgeVoiceName == clone.voiceId
+                                NeuralVoiceEngineType.FISH_AUDIO -> config.fishReferenceId == clone.voiceId
+                                else -> config.elevenLabsVoiceId == clone.voiceId
+                            }
+                            Surface(
+                                color = if (isActiveClone) GoldTintDark else PurpleCardElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (isActiveClone) Gold400 else PurpleBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        when (clone.provider) {
+                                            NeuralVoiceEngineType.EDGE_TTS -> {
+                                                onSelectEdgeVoice(clone.voiceId)
+                                                onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                            }
+                                            NeuralVoiceEngineType.FISH_AUDIO -> {
+                                                onSelectEngine(NeuralVoiceEngineType.FISH_AUDIO)
+                                            }
+                                            else -> {
+                                                onSelectElevenLabsVoice(clone.voiceId)
+                                                onSelectEngine(NeuralVoiceEngineType.ELEVENLABS)
+                                            }
+                                        }
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = clone.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isActiveClone) Gold300 else PureWhite,
+                                        )
+                                        Text(
+                                            text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                                "Free Edge Clone (Key မလို)"
+                                            } else {
+                                                "ElevenLabs • ID: ${clone.voiceId.take(12)}…"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                                EmeraldSuccessDark
+                                            } else {
+                                                Slate400
+                                            },
+                                        )
+                                    }
+                                    IconButton(onClick = { onRemoveClonedVoice(clone.voiceId) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove cloned voice ${clone.name}",
+                                            tint = CrimsonErrorDark,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Free Edge Neural TTS Voices (Zero API Key)
             Surface(
@@ -1574,9 +2121,9 @@ fun NeuralVoiceAccountCard(
                 },
             )
 
-            // 2) ElevenLabs + 1-Tap Instant Voice Clone Studio
+            // 2) ElevenLabs (Optional Cloud Key for Ultra-Human TTS)
             VoiceKeyCredentialBox(
-                title = "2. ElevenLabs (Ultra-Human + 1-Tap Voice Clone)",
+                title = "2. ElevenLabs (Optional Cloud Key — Free Clone ကို Key မလိုဘဲ အပေါ်တွင် သုံးနိုင်သည်)",
                 isConfigured = config.hasElevenLabsKey,
                 keyDraft = elevenKeyDraft,
                 revealKey = revealEleven,
@@ -1624,176 +2171,6 @@ fun NeuralVoiceAccountCard(
                                     color = if (selected) Gold300 else Slate200,
                                     modifier = Modifier.padding(8.dp),
                                 )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = PurpleBorder)
-
-                    Text(
-                        text = stringResource(R.string.nv_clone_studio_title),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                    )
-                    Text(
-                        text = stringResource(R.string.nv_clone_studio_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
-                    )
-
-                    OutlinedTextField(
-                        value = cloneVoiceNameDraft,
-                        onValueChange = { cloneVoiceNameDraft = it },
-                        singleLine = true,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.nv_clone_name_label),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.nv_clone_name_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Slate400,
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold400,
-                            unfocusedBorderColor = PurpleBorder,
-                            focusedTextColor = PureWhite,
-                            unfocusedTextColor = PureWhite,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("nv_clone_name_input"),
-                    )
-
-                    val isCloning = cloneState is VoiceCloneUiState.Cloning
-                    Button(
-                        onClick = {
-                            onPickCloneAudioSample(
-                                cloneVoiceNameDraft.trim().ifBlank { "My Recap Voice" }
-                            )
-                        },
-                        enabled = !isCloning,
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PurpleAccent500,
-                            contentColor = PureWhite,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("nv_clone_pick_audio_button"),
-                    ) {
-                        if (isCloning) {
-                            CircularProgressIndicator(
-                                color = PureWhite,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.nv_clone_in_progress),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.UploadFile,
-                                contentDescription = null,
-                                tint = Gold300,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.nv_clone_pick_btn),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-
-                    when (cloneState) {
-                        is VoiceCloneUiState.Success -> {
-                            Surface(
-                                color = EmeraldTintDark,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.nv_msg_clone_success, cloneState.entry.name),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccessDark,
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
-                        }
-                        is VoiceCloneUiState.Error -> {
-                            Surface(
-                                color = CrimsonTintDark,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = cloneState.message,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CrimsonErrorDark,
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
-                        }
-                        else -> Unit
-                    }
-
-                    if (config.clonedVoices.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.nv_cloned_list_label, config.clonedVoices.size),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Slate200,
-                        )
-                        config.clonedVoices.forEach { clone ->
-                            val isActiveClone = config.elevenLabsVoiceId == clone.voiceId
-                            Surface(
-                                color = if (isActiveClone) GoldTintDark else PurpleCardElevated,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (isActiveClone) Gold400 else PurpleBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSelectElevenLabsVoice(clone.voiceId) },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = clone.name,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isActiveClone) Gold300 else PureWhite,
-                                        )
-                                        Text(
-                                            text = "ID: ${clone.voiceId.take(12)}…",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Slate400,
-                                        )
-                                    }
-                                    IconButton(onClick = { onRemoveClonedVoice(clone.voiceId) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove cloned voice ${clone.name}",
-                                            tint = CrimsonErrorDark,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

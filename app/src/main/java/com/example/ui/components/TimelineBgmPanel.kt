@@ -94,6 +94,7 @@ fun BgmMixerControlPanel(
     onPickCustomBgmFile: () -> Unit,
     onClearCustomBgmFile: () -> Unit,
     onResetBgm: () -> Unit,
+    onUseCreatorSampleBgm: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -325,6 +326,39 @@ fun BgmMixerControlPanel(
                     color = if (isAuditionPlaying) EmeraldSuccessDark else Gold300,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                )
+            }
+        }
+
+        if (onUseCreatorSampleBgm != null) {
+            OutlinedButton(
+                onClick = {
+                    stopAudition()
+                    onUseCreatorSampleBgm()
+                },
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = GoldTintDark.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("bgm_creator_sample_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.nv_creator_sample_bgm_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

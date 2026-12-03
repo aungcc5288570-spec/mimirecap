@@ -72,7 +72,7 @@ class EdgeFreeTtsClientTest {
     @Test
     fun freeVoicePresetsAndFallbackMapping_supportOnlyBurmeseMaleAndFemaleVoicesWithoutKeys() {
         val edgePresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
-        assertEquals(10, edgePresets.size)
+        assertEquals(11, edgePresets.size)
         assertTrue(edgePresets.all { it.isBurmeseNative && it.voiceIdOrName.startsWith("my-MM-") })
         val burmeseMale = NeuralVoicePresets.presetsForGender(
             engine = NeuralVoiceEngineType.EDGE_TTS,
@@ -84,12 +84,24 @@ class EdgeFreeTtsClientTest {
             gender = com.example.model.VoiceGender.FEMALE,
             burmeseOnly = true,
         )
-        assertEquals(5, burmeseMale.size)
+        assertEquals(6, burmeseMale.size)
         assertEquals(5, burmeseFemale.size)
         assertTrue(burmeseMale.all { !it.isFemale && it.isBurmeseNative })
         assertTrue(burmeseFemale.all { it.isFemale && it.isBurmeseNative })
         assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-ThihaNeural#minkhant" })
+        assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-ThihaNeural#chan" })
         assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-NilarNeural#maythu" })
+        assertFalse(
+            NeuralVoicePresets.isFemaleVoice(
+                engine = NeuralVoiceEngineType.EDGE_TTS,
+                voiceIdOrName = "my-MM-ThihaNeural#chan",
+                fallbackIsFemale = true,
+            )
+        )
+        val chanTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#chan")
+        assertEquals(0.90f, chanTimbre.pitchMultiplier, 0.001f)
+        assertEquals(0.94f, chanTimbre.rateMultiplier, 0.001f)
+        assertEquals("my-MM-ThihaNeural", EdgeFreeTtsClient.baseVoiceId("my-MM-ThihaNeural#chan"))
 
         val defaultConfig = NeuralVoiceConfig()
         assertEquals(NeuralVoiceEngineType.EDGE_TTS, defaultConfig.engine)
@@ -249,5 +261,44 @@ class EdgeFreeTtsClientTest {
         val ratio = shiftedCrossings.toDouble() / origCrossings.toDouble()
         assertTrue("Expected lower frequency near 0.72x, got ratio=$ratio", ratio in 0.62..0.82)
     }
-}
 
+    @Test
+    fun resolveTimbreForVoice_andFreeLocalClone_workWithoutElevenLabsKey() {
+        val customMaleId = "my-MM-ThihaNeural#freeclone_p89_r94_w32_c10_chan"
+        val customFemaleId = "my-MM-NilarNeural#freeclone_p102_r98_w14_c21_nilar"
+
+        val maleTimbre = EdgeFreeTtsClient.resolveTimbreForVoice(customMaleId)
+        assertEquals(0.89f, maleTimbre.pitchMultiplier, 0.001f)
+        assertEquals(0.94f, maleTimbre.rateMultiplier, 0.001f)
+        assertEquals(3.2f, maleTimbre.warmthDb, 0.05f)
+        assertEquals(1.0f, maleTimbre.clarityDb, 0.05f)
+        assertFalse(EdgeFreeTtsClient.isLikelyFemaleVoiceName(customMaleId))
+        assertTrue(EdgeFreeTtsClient.isLikelyFemaleVoiceName(customFemaleId))
+
+        val engine = NeuralVoiceEngine(context = null)
+        val fakeAudioBytes = ByteArray(4096) { idx -> ((idx * 17) and 0xFF).toByte() }
+
+        val maleClone = engine.cloneVoiceLocallyFreeBlocking(
+            voiceName = "ချမ်း (Chan)",
+            audioBytes = fakeAudioBytes,
+            preferMaleHint = true,
+        )
+        assertEquals(NeuralVoiceEngineType.EDGE_TTS, maleClone.provider)
+        assertTrue(maleClone.voiceId.startsWith("my-MM-ThihaNeural#freeclone_"))
+
+        val femaleClone = engine.cloneVoiceLocallyFreeBlocking(
+            voiceName = "Nilar Story",
+            audioBytes = fakeAudioBytes,
+            preferMaleHint = false,
+        )
+        assertEquals(NeuralVoiceEngineType.EDGE_TTS, femaleClone.provider)
+        assertTrue(femaleClone.voiceId.startsWith("my-MM-NilarNeural#freeclone_"))
+
+        val cfg = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            edgeVoiceName = maleClone.voiceId,
+            clonedVoices = listOf(maleClone),
+        )
+        assertTrue(cfg.activeVoiceLabel(BurmeseVoiceProfile.THIHA).contains("Free Clone"))
+    }
+}

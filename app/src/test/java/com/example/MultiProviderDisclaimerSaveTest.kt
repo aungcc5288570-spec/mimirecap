@@ -126,6 +126,13 @@ class MultiProviderDisclaimerSaveTest {
         store.resetGeminiKeyLimits()
         assertFalse(store.state.value.hasAnyLimitedGeminiSlot)
         assertEquals(3, store.state.value.readyGeminiSlotCount)
+
+        // Gemini Quota Saver Mode defaults ON and persists when toggled
+        assertTrue(store.state.value.geminiQuotaSaverEnabled)
+        store.setGeminiQuotaSaverEnabled(false)
+        assertFalse(store.state.value.geminiQuotaSaverEnabled)
+        store.setGeminiQuotaSaverEnabled(true)
+        assertTrue(store.state.value.geminiQuotaSaverEnabled)
     }
 
     @Test

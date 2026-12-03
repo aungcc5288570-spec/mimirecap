@@ -217,6 +217,7 @@ fun MiniRecapScreen(
                                     onClearGeminiKeySlot = viewModel::clearLocalGeminiKeyAtSlot,
                                     onSelectGeminiSlot = viewModel::selectActiveGeminiSlot,
                                     onResetGeminiLimits = viewModel::resetGeminiKeyLimits,
+                                    onToggleGeminiQuotaSaver = viewModel::toggleGeminiQuotaSaver,
                                     onOpenFullApiSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
                                 )
                             }

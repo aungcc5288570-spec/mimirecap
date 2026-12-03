@@ -52,6 +52,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -381,6 +383,7 @@ fun WalletTab(
     onClearGeminiKeySlot: (Int) -> Unit = {},
     onSelectGeminiSlot: (Int) -> Unit = {},
     onResetGeminiLimits: () -> Unit = {},
+    onToggleGeminiQuotaSaver: (Boolean) -> Unit = {},
     onOpenFullApiSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -500,6 +503,7 @@ fun WalletTab(
             onClearGeminiKeySlot = onClearGeminiKeySlot,
             onSelectGeminiSlot = onSelectGeminiSlot,
             onResetGeminiLimits = onResetGeminiLimits,
+            onToggleGeminiQuotaSaver = onToggleGeminiQuotaSaver,
             onOpenFullApiSettings = onOpenFullApiSettings,
         )
 
@@ -549,6 +553,7 @@ private fun WalletGeminiPoolCard(
     onClearGeminiKeySlot: (Int) -> Unit,
     onSelectGeminiSlot: (Int) -> Unit,
     onResetGeminiLimits: () -> Unit,
+    onToggleGeminiQuotaSaver: (Boolean) -> Unit,
     onOpenFullApiSettings: () -> Unit,
 ) {
     var feedbackMsg by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -662,6 +667,7 @@ private fun WalletGeminiPoolCard(
                 onClearSlot = onClearGeminiKeySlot,
                 onSelectActiveSlot = onSelectGeminiSlot,
                 onResetLimits = onResetGeminiLimits,
+                onToggleQuotaSaver = onToggleGeminiQuotaSaver,
                 onFeedback = { msg, success -> feedbackMsg = msg to success },
             )
 
@@ -776,6 +782,7 @@ fun AccountTab(
     },
     onSelectGeminiSlot: (Int) -> Unit = {},
     onResetGeminiLimits: () -> Unit = {},
+    onToggleGeminiQuotaSaver: (Boolean) -> Unit = {},
     onSaveAssemblyKey: (String) -> Unit = {},
     onClearAssemblyKey: () -> Unit = {},
     onSaveAssemblyKeySlot: (Int, String) -> Unit = { slotIdx, key ->
@@ -812,6 +819,9 @@ fun AccountTab(
     onUpdateGeminiActingStyle: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
+    onApplyCreatorStoryPreset: () -> Unit = {},
+    onCloneCreatorSampleVoice: (String) -> Unit = {},
+    onUseCreatorSampleAsBgm: () -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
@@ -1133,6 +1143,7 @@ fun AccountTab(
             onClearGeminiKeySlot = onClearGeminiKeySlot,
             onSelectGeminiSlot = onSelectGeminiSlot,
             onResetGeminiLimits = onResetGeminiLimits,
+            onToggleGeminiQuotaSaver = onToggleGeminiQuotaSaver,
             onSaveAssemblyKey = onSaveAssemblyKey,
             onClearAssemblyKey = onClearAssemblyKey,
             onSaveAssemblyKeySlot = onSaveAssemblyKeySlot,
@@ -1166,6 +1177,9 @@ fun AccountTab(
             onUpdateGeminiActingStyle = onUpdateGeminiActingStyle,
             isPreviewSpeaking = isPreviewSpeaking,
             onPreviewVoice = onPreviewVoice,
+            onApplyCreatorStoryPreset = onApplyCreatorStoryPreset,
+            onCloneCreatorSampleVoice = onCloneCreatorSampleVoice,
+            onUseCreatorSampleAsBgm = onUseCreatorSampleAsBgm,
         )
 
         // Persistent Auto Disclaimer settings
@@ -1220,6 +1234,7 @@ private fun MultiProviderApiKeyCard(
     onClearGeminiKeySlot: (Int) -> Unit,
     onSelectGeminiSlot: (Int) -> Unit,
     onResetGeminiLimits: () -> Unit,
+    onToggleGeminiQuotaSaver: (Boolean) -> Unit,
     onSaveAssemblyKey: (String) -> Unit,
     onClearAssemblyKey: () -> Unit,
     onSaveAssemblyKeySlot: (Int, String) -> Unit,
@@ -1394,6 +1409,7 @@ private fun MultiProviderApiKeyCard(
                 onClearSlot = onClearGeminiKeySlot,
                 onSelectActiveSlot = onSelectGeminiSlot,
                 onResetLimits = onResetGeminiLimits,
+                onToggleQuotaSaver = onToggleGeminiQuotaSaver,
                 onFeedback = { msg, success -> inlineFeedback = msg to success },
             )
 
@@ -1422,6 +1438,7 @@ private fun GeminiMultiKeyPoolSection(
     onClearSlot: (Int) -> Unit,
     onSelectActiveSlot: (Int) -> Unit,
     onResetLimits: () -> Unit,
+    onToggleQuotaSaver: (Boolean) -> Unit,
     onFeedback: (String, Boolean) -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -1506,6 +1523,55 @@ private fun GeminiMultiKeyPoolSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate400,
             )
+
+            // Gemini Key Quota Saver Mode Toggle Card
+            Surface(
+                color = if (apiKeyState.geminiQuotaSaverEnabled) EmeraldTintDark else PurpleCardSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (apiKeyState.geminiQuotaSaverEnabled) EmeraldSuccessDark.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${tagPrefix}gemini_quota_saver_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gemini_quota_saver_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (apiKeyState.geminiQuotaSaverEnabled) EmeraldSuccessDark else PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.gemini_quota_saver_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = apiKeyState.geminiQuotaSaverEnabled,
+                        onCheckedChange = onToggleQuotaSaver,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = EmeraldSuccessDark,
+                            uncheckedThumbColor = Slate400,
+                            uncheckedTrackColor = PurpleCardElevated,
+                        ),
+                        modifier = Modifier.testTag("${tagPrefix}gemini_quota_saver_switch"),
+                    )
+                }
+            }
 
             // Quick 7-Slot Status Selector Strip
             Row(
