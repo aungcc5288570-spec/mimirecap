@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.example.model.AudioVideoSyncConfig
+import com.example.model.NeuralVoiceConfig
 import com.example.model.RecapResult
 import com.example.model.SyncTimelineReport
 import kotlinx.coroutines.CoroutineDispatcher
@@ -57,6 +58,8 @@ class VideoAudioMuxer @JvmOverloads constructor(
         config: AudioVideoSyncConfig,
         ttsSpeaker: TtsSpeaker,
         allowParallelSynthesis: Boolean = false,
+        varietyCastEnabled: Boolean = false,
+        baseVoiceConfig: NeuralVoiceConfig? = null,
         onProgress: (String, Float) -> Unit,
     ): PreparedVoiceTimeline = withContext(ioDispatcher) {
         val workDir = File(appContext.cacheDir, "sync_audio").apply { mkdirs() }
@@ -64,6 +67,19 @@ class VideoAudioMuxer @JvmOverloads constructor(
         val rawCuePcms = mutableMapOf<Int, PcmAudioData>()
         val measuredDurations = mutableMapOf<Int, Long>()
         val cues = result.srtCues
+
+        val castByCueIndex: Map<Int, CastParagraphAssignment> = if (varietyCastEnabled && baseVoiceConfig != null && cues.isNotEmpty()) {
+            val planned = VoiceCastPlanner.planParagraphCast(
+                paragraphs = cues.map { it.text },
+                baseConfig = baseVoiceConfig,
+                baseProfile = config.voiceProfile,
+                varietyCastEnabled = true,
+            )
+            cues.indices.associate { idx -> cues[idx].index to planned[idx] }
+        } else {
+            emptyMap()
+        }
+        val hybridSpeaker = ttsSpeaker as? NeuralHybridTtsSpeaker
 
         if (allowParallelSynthesis && cues.size > 1) {
             val ttsSemaphore = Semaphore(4)
@@ -74,14 +90,28 @@ class VideoAudioMuxer @JvmOverloads constructor(
                 cues.map { cue ->
                     async {
                         ttsSemaphore.withPermit {
+                            val cueAssignment = castByCueIndex[cue.index]
+                            val cueProfile = cueAssignment?.profile ?: config.voiceProfile
                             val tempWav = File(workDir, "cue_${cue.index}_${System.nanoTime()}.wav")
                             try {
-                                val synthFile = ttsSpeaker.synthesizeCueToWav(
-                                    text = cue.text,
-                                    utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
-                                    outFile = tempWav,
-                                    profile = config.voiceProfile,
-                                )
+                                val synthFile = if (hybridSpeaker != null && cueAssignment != null) {
+                                    hybridSpeaker.synthesizeCueToWavWithConfig(
+                                        text = cue.text,
+                                        utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                                        outFile = tempWav,
+                                        profile = cueProfile,
+                                        configOverride = cueAssignment.config,
+                                        devicePitchMultiplier = cueAssignment.devicePitchMultiplier,
+                                        deviceRateMultiplier = cueAssignment.deviceRateMultiplier,
+                                    )
+                                } else {
+                                    ttsSpeaker.synthesizeCueToWav(
+                                        text = cue.text,
+                                        utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                                        outFile = tempWav,
+                                        profile = cueProfile,
+                                    )
+                                }
                                 if (synthFile != null && synthFile.exists()) {
                                     runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
                                         mapMutex.withLock {
@@ -95,23 +125,39 @@ class VideoAudioMuxer @JvmOverloads constructor(
                             }
                             val done = doneCounter.incrementAndGet()
                             val fraction = (done.toFloat() / max(1, cues.size)) * 0.45f
-                            onProgress("Synthesizing ${config.voiceProfile.shortBurmeseName} cue $done/${cues.size} (4x Turbo)", fraction)
+                            val voiceLabel = cueAssignment?.config?.activeVoiceLabel(cueProfile) ?: cueProfile.shortBurmeseName
+                            onProgress("Synthesizing $voiceLabel cue $done/${cues.size} (4x Turbo)", fraction)
                         }
                     }
                 }.awaitAll()
             }
         } else {
             cues.forEachIndexed { idx, cue ->
+                val cueAssignment = castByCueIndex[cue.index]
+                val cueProfile = cueAssignment?.profile ?: config.voiceProfile
+                val voiceLabel = cueAssignment?.config?.activeVoiceLabel(cueProfile) ?: cueProfile.shortBurmeseName
                 val fraction = (idx.toFloat() / max(1, cues.size)) * 0.45f
-                onProgress("Synthesizing ${config.voiceProfile.shortBurmeseName} cue ${idx + 1}/${cues.size}", fraction)
+                onProgress("Synthesizing $voiceLabel cue ${idx + 1}/${cues.size}", fraction)
                 val tempWav = File(workDir, "cue_${cue.index}.wav")
                 try {
-                    val synthFile = ttsSpeaker.synthesizeCueToWav(
-                        text = cue.text,
-                        utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
-                        outFile = tempWav,
-                        profile = config.voiceProfile,
-                    )
+                    val synthFile = if (hybridSpeaker != null && cueAssignment != null) {
+                        hybridSpeaker.synthesizeCueToWavWithConfig(
+                            text = cue.text,
+                            utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                            outFile = tempWav,
+                            profile = cueProfile,
+                            configOverride = cueAssignment.config,
+                            devicePitchMultiplier = cueAssignment.devicePitchMultiplier,
+                            deviceRateMultiplier = cueAssignment.deviceRateMultiplier,
+                        )
+                    } else {
+                        ttsSpeaker.synthesizeCueToWav(
+                            text = cue.text,
+                            utteranceId = "synth_cue_${cue.index}_${System.nanoTime()}",
+                            outFile = tempWav,
+                            profile = cueProfile,
+                        )
+                    }
                     if (synthFile != null && synthFile.exists()) {
                         runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
                             rawCuePcms[cue.index] = pcm
@@ -174,6 +220,8 @@ class VideoAudioMuxer @JvmOverloads constructor(
         config: AudioVideoSyncConfig,
         ttsSpeaker: TtsSpeaker,
         allowParallelSynthesis: Boolean = false,
+        varietyCastEnabled: Boolean = false,
+        baseVoiceConfig: NeuralVoiceConfig? = null,
         onProgress: (String, Float) -> Unit,
     ): MuxOutputResult = withContext(ioDispatcher) {
         val prepared = prepareVoiceTimeline(
@@ -181,6 +229,8 @@ class VideoAudioMuxer @JvmOverloads constructor(
             config = config,
             ttsSpeaker = ttsSpeaker,
             allowParallelSynthesis = allowParallelSynthesis,
+            varietyCastEnabled = varietyCastEnabled,
+            baseVoiceConfig = baseVoiceConfig,
             onProgress = onProgress,
         )
 

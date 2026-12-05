@@ -16,6 +16,10 @@ enum class VoiceCastRole {
     FEMALE_DRAMA,
     FEMALE_LIVELY,
     CINEMA_BASS,
+    FEMALE_CHILL,
+    FEMALE_NEWS,
+    MALE_SOFT,
+    MALE_NEWS,
 }
 
 data class CastParagraphAssignment(
@@ -24,10 +28,12 @@ data class CastParagraphAssignment(
     val role: VoiceCastRole,
     val config: NeuralVoiceConfig,
     val profile: BurmeseVoiceProfile,
+    val devicePitchMultiplier: Float = 1.0f,
+    val deviceRateMultiplier: Float = 1.0f,
 )
 
 /**
- * Automatically assigns contrasting Burmese character voices across recap paragraphs when
+ * Automatically assigns contrasting Burmese character voices across recap paragraphs/lines when
  * Auto Multi-Voice Cast mode is enabled, while keeping single-voice selection intact when disabled.
  */
 object VoiceCastPlanner {
@@ -35,6 +41,11 @@ object VoiceCastPlanner {
     private val femaleDialogueMarkers = listOf(
         "သူမ", "မိန်းကလေး", "ကောင်မလေး", "မမ", "သမီး", "အမေ", "ညီမ",
         "မင်းသမီး", "နီလာ", "မေသူ", "ချစ်သူ", "girl", "she said", "her voice",
+    )
+
+    private val maleDialogueMarkers = listOf(
+        "မင်းသား", "ကောင်လေး", "အစ်ကို", "ကိုကို", "လူငယ်", "ဘုရင်",
+        "he said", "his voice", "boy",
     )
 
     private val villainDarkMarkers = listOf(
@@ -62,7 +73,65 @@ object VoiceCastPlanner {
         "မထင်မှတ်", "စိတ်ဝင်စား", "wow", "twist", "surprise",
     )
 
+    private val newsDocMarkers = listOf(
+        "သတင်း", "မှတ်တမ်း", "အစီရင်ခံ", "ပထမဦးစွာ", "အချက်အလက်", "report", "documentary",
+    )
+
     private val quotationRegex = Regex("[\"\u201C\u201D'\u2018\u2019「」].+?[\"\u201C\u201D'\u2018\u2019「」]")
+    private val sentenceBreakRegex = Regex("""(?<=[။.!?][”’"')」]?)\s+|(?<=။)(?=[^\s”’"')」])""")
+
+    /**
+     * Splits raw paragraphs into natural spoken beats so multi-sentence paragraphs switch
+     * voices line-by-line / sentence-by-sentence when Multi-Voice Cast is enabled.
+     */
+    fun splitIntoCastBeats(
+        paragraphs: List<String>,
+        varietyCastEnabled: Boolean,
+        maxChars: Int = 360,
+    ): List<String> {
+        val rawLines = paragraphs
+            .flatMap { it.split(Regex("""\r?\n+""")) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (rawLines.isEmpty()) return emptyList()
+
+        if (!varietyCastEnabled) {
+            return rawLines.flatMap { line ->
+                EdgeFreeTtsClient.splitTextForFreeTts(line, maxChars = maxChars).ifEmpty { listOf(line) }
+            }
+        }
+
+        val sentenceBeats = mutableListOf<String>()
+        rawLines.forEach { line ->
+            val split = line.split(sentenceBreakRegex)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (split.size <= 1) {
+                sentenceBeats += line
+            } else {
+                var idx = 0
+                while (idx < split.size) {
+                    val current = split[idx]
+                    val hasExplicitQuote = quotationRegex.containsMatchIn(current)
+                    if (current.length < 16 && !hasExplicitQuote && idx + 1 < split.size) {
+                        val merged = "$current ${split[idx + 1]}".trim()
+                        sentenceBeats += merged
+                        idx += 2
+                    } else if (current.length < 12 && !hasExplicitQuote && sentenceBeats.isNotEmpty()) {
+                        sentenceBeats[sentenceBeats.lastIndex] = "${sentenceBeats.last()} $current".trim()
+                        idx++
+                    } else {
+                        sentenceBeats += current
+                        idx++
+                    }
+                }
+            }
+        }
+
+        return sentenceBeats.flatMap { beat ->
+            EdgeFreeTtsClient.splitTextForFreeTts(beat, maxChars = maxChars).ifEmpty { listOf(beat) }
+        }
+    }
 
     fun planParagraphCast(
         paragraphs: List<String>,
@@ -84,48 +153,99 @@ object VoiceCastPlanner {
             }
         }
 
-        val edgeRotationPool = listOf(
-            VoiceCastRole.STORY_WARM,
-            VoiceCastRole.FEMALE_LIVELY,
-            VoiceCastRole.ACTION_HERO,
-            VoiceCastRole.FEMALE_DRAMA,
-            VoiceCastRole.CINEMA_BASS,
-            VoiceCastRole.FEMALE_SWEET,
-        )
+        // Strict alternating Male <-> Female pool spanning all 14 Burmese Edge personas so every
+        // consecutive line shifts speaker gender and vocal timbre even on plain narrative scripts.
+        val rotationPool = if (baseProfile == BurmeseVoiceProfile.THIHA) {
+            listOf(
+                VoiceCastRole.FEMALE_LIVELY,
+                VoiceCastRole.STORY_WARM,
+                VoiceCastRole.FEMALE_SWEET,
+                VoiceCastRole.ACTION_HERO,
+                VoiceCastRole.FEMALE_DRAMA,
+                VoiceCastRole.CINEMA_BASS,
+                VoiceCastRole.FEMALE_CHILL,
+                VoiceCastRole.MALE_SOFT,
+                VoiceCastRole.FEMALE_NEWS,
+                VoiceCastRole.MALE_NEWS,
+                VoiceCastRole.ELDER_SAGE,
+                VoiceCastRole.VILLAIN_DARK,
+            )
+        } else {
+            listOf(
+                VoiceCastRole.STORY_WARM,
+                VoiceCastRole.FEMALE_LIVELY,
+                VoiceCastRole.ACTION_HERO,
+                VoiceCastRole.FEMALE_SWEET,
+                VoiceCastRole.CINEMA_BASS,
+                VoiceCastRole.FEMALE_DRAMA,
+                VoiceCastRole.MALE_SOFT,
+                VoiceCastRole.FEMALE_CHILL,
+                VoiceCastRole.MALE_NEWS,
+                VoiceCastRole.FEMALE_NEWS,
+                VoiceCastRole.VILLAIN_DARK,
+                VoiceCastRole.ELDER_SAGE,
+            )
+        }
 
         var previousVoiceKey = ""
+        var previousProfile: BurmeseVoiceProfile? = null
+        var neutralRotationCursor = 0
+
         return cleaned.mapIndexed { idx, para ->
             val detected = detectRoleForParagraph(para, idx, baseProfile)
-            var role = if (idx == 0 && detected == VoiceCastRole.NARRATOR_BASE) {
-                VoiceCastRole.NARRATOR_BASE
-            } else if (detected == VoiceCastRole.NARRATOR_BASE && idx > 0) {
-                // Keep multi-voice variety active even on narrative stretches by rotating expressive story voices
-                edgeRotationPool[(idx - 1) % edgeRotationPool.size]
-            } else {
-                detected
+            var role = when {
+                idx == 0 && detected == VoiceCastRole.NARRATOR_BASE -> VoiceCastRole.NARRATOR_BASE
+                detected == VoiceCastRole.NARRATOR_BASE -> {
+                    val picked = rotationPool[neutralRotationCursor % rotationPool.size]
+                    neutralRotationCursor++
+                    picked
+                }
+                else -> detected
             }
 
             var resolved = applyRoleToConfig(role, baseConfig, baseProfile)
-            var voiceKey = "${resolved.second.name}:${resolved.first.effectiveVoiceId(resolved.second)}"
-            if (idx > 0 && voiceKey == previousVoiceKey) {
-                val alternateRole = edgeRotationPool.firstOrNull { candidate ->
+            var voiceKey = resolveVoiceDedupeKey(role, resolved.first, resolved.second)
+            val isNeutralTurn = detected == VoiceCastRole.NARRATOR_BASE
+            if (idx > 0 && (voiceKey == previousVoiceKey || (isNeutralTurn && resolved.second == previousProfile))) {
+                val contrastingCandidate = rotationPool.firstOrNull { candidate ->
                     val probe = applyRoleToConfig(candidate, baseConfig, baseProfile)
-                    "${probe.second.name}:${probe.first.effectiveVoiceId(probe.second)}" != previousVoiceKey
+                    val candidateKey = resolveVoiceDedupeKey(candidate, probe.first, probe.second)
+                    candidateKey != previousVoiceKey && probe.second != previousProfile
+                } ?: rotationPool.firstOrNull { candidate ->
+                    val probe = applyRoleToConfig(candidate, baseConfig, baseProfile)
+                    resolveVoiceDedupeKey(candidate, probe.first, probe.second) != previousVoiceKey
                 }
-                if (alternateRole != null) {
-                    role = alternateRole
+                if (contrastingCandidate != null) {
+                    role = contrastingCandidate
                     resolved = applyRoleToConfig(role, baseConfig, baseProfile)
-                    voiceKey = "${resolved.second.name}:${resolved.first.effectiveVoiceId(resolved.second)}"
+                    voiceKey = resolveVoiceDedupeKey(role, resolved.first, resolved.second)
                 }
             }
             previousVoiceKey = voiceKey
+            previousProfile = resolved.second
+            val deviceTuning = deviceTimbreForRole(role)
             CastParagraphAssignment(
                 paragraphIndex = idx,
                 text = para,
                 role = role,
                 config = resolved.first,
                 profile = resolved.second,
+                devicePitchMultiplier = deviceTuning.first,
+                deviceRateMultiplier = deviceTuning.second,
             )
+        }
+    }
+
+    private fun resolveVoiceDedupeKey(
+        role: VoiceCastRole,
+        config: NeuralVoiceConfig,
+        profile: BurmeseVoiceProfile,
+    ): String {
+        return when (config.engine) {
+            NeuralVoiceEngineType.DEVICE_TTS,
+            NeuralVoiceEngineType.ELEVENLABS,
+            NeuralVoiceEngineType.FISH_AUDIO -> "${profile.name}:${role.name}"
+            else -> "${profile.name}:${config.effectiveVoiceId(profile)}"
         }
     }
 
@@ -158,16 +278,41 @@ object VoiceCastPlanner {
             return if (baseProfile == BurmeseVoiceProfile.NILA || index % 2 == 1) {
                 VoiceCastRole.FEMALE_DRAMA
             } else {
-                VoiceCastRole.STORY_WARM
+                VoiceCastRole.MALE_SOFT
             }
+        }
+        if (newsDocMarkers.any { lower.contains(it) }) {
+            return if (index % 2 == 0) VoiceCastRole.MALE_NEWS else VoiceCastRole.FEMALE_NEWS
         }
         if (livelyHookMarkers.any { lower.contains(it) }) {
             return VoiceCastRole.FEMALE_LIVELY
         }
         if (hasQuote) {
-            return if (index % 2 == 0) VoiceCastRole.FEMALE_SWEET else VoiceCastRole.ACTION_HERO
+            return when {
+                maleDialogueMarkers.any { lower.contains(it) } -> {
+                    if (index % 2 == 0) VoiceCastRole.MALE_SOFT else VoiceCastRole.ACTION_HERO
+                }
+                index % 2 == 0 -> VoiceCastRole.FEMALE_SWEET
+                else -> VoiceCastRole.ACTION_HERO
+            }
         }
         return VoiceCastRole.NARRATOR_BASE
+    }
+
+    private fun deviceTimbreForRole(role: VoiceCastRole): Pair<Float, Float> = when (role) {
+        VoiceCastRole.NARRATOR_BASE -> 1.00f to 1.00f
+        VoiceCastRole.STORY_WARM -> 0.94f to 0.94f
+        VoiceCastRole.ACTION_HERO -> 1.12f to 1.12f
+        VoiceCastRole.VILLAIN_DARK -> 0.78f to 0.88f
+        VoiceCastRole.ELDER_SAGE -> 0.86f to 0.87f
+        VoiceCastRole.CINEMA_BASS -> 0.82f to 0.91f
+        VoiceCastRole.MALE_SOFT -> 0.91f to 0.93f
+        VoiceCastRole.MALE_NEWS -> 1.04f to 1.07f
+        VoiceCastRole.FEMALE_SWEET -> 1.09f to 1.05f
+        VoiceCastRole.FEMALE_DRAMA -> 0.91f to 0.91f
+        VoiceCastRole.FEMALE_LIVELY -> 1.15f to 1.13f
+        VoiceCastRole.FEMALE_CHILL -> 0.94f to 0.93f
+        VoiceCastRole.FEMALE_NEWS -> 1.05f to 1.07f
     }
 
     private fun applyRoleToConfig(
@@ -186,9 +331,13 @@ object VoiceCastPlanner {
             VoiceCastRole.VILLAIN_DARK -> "my-MM-ThihaNeural#villain"
             VoiceCastRole.ELDER_SAGE -> "my-MM-ThihaNeural#elder"
             VoiceCastRole.CINEMA_BASS -> "my-MM-ThihaNeural#minkhant"
+            VoiceCastRole.MALE_SOFT -> "my-MM-ThihaNeural#kohtet"
+            VoiceCastRole.MALE_NEWS -> "my-MM-ThihaNeural#aungmyo"
             VoiceCastRole.FEMALE_SWEET -> "my-MM-NilarNeural#maythu"
             VoiceCastRole.FEMALE_DRAMA -> "my-MM-NilarNeural#sumyat"
             VoiceCastRole.FEMALE_LIVELY -> "my-MM-NilarNeural#zarchi"
+            VoiceCastRole.FEMALE_CHILL -> "my-MM-NilarNeural#mamachill"
+            VoiceCastRole.FEMALE_NEWS -> "my-MM-NilarNeural#hninwai"
         }
         val targetProfile = if (NeuralVoicePresets.isFemaleVoice(NeuralVoiceEngineType.EDGE_TTS, targetEdgeVoice, false)) {
             BurmeseVoiceProfile.NILA
@@ -216,23 +365,31 @@ object VoiceCastPlanner {
                     VoiceCastRole.VILLAIN_DARK -> "Alnilam"
                     VoiceCastRole.ELDER_SAGE -> "Iapetus"
                     VoiceCastRole.CINEMA_BASS -> "Algenib"
+                    VoiceCastRole.MALE_SOFT -> "Umbriel"
+                    VoiceCastRole.MALE_NEWS -> "Rasalgethi"
                     VoiceCastRole.FEMALE_SWEET -> "Zephyr"
                     VoiceCastRole.FEMALE_DRAMA -> "Sulafat"
                     VoiceCastRole.FEMALE_LIVELY -> "Leda"
+                    VoiceCastRole.FEMALE_CHILL -> "Callirrhoe"
+                    VoiceCastRole.FEMALE_NEWS -> "Erinome"
                 }
                 baseConfig.copy(geminiVoiceName = geminiVoice)
             }
             NeuralVoiceEngineType.OPENAI_TTS -> {
                 val openAiVoice = when (role) {
                     VoiceCastRole.NARRATOR_BASE -> baseConfig.openAiVoice
-                    VoiceCastRole.STORY_WARM -> "echo"
-                    VoiceCastRole.ACTION_HERO -> "ash"
+                    VoiceCastRole.STORY_WARM,
+                    VoiceCastRole.MALE_SOFT -> "echo"
+                    VoiceCastRole.ACTION_HERO,
+                    VoiceCastRole.MALE_NEWS -> "ash"
                     VoiceCastRole.VILLAIN_DARK,
                     VoiceCastRole.ELDER_SAGE,
                     VoiceCastRole.CINEMA_BASS -> "onyx"
                     VoiceCastRole.FEMALE_SWEET -> "nova"
-                    VoiceCastRole.FEMALE_DRAMA -> "shimmer"
-                    VoiceCastRole.FEMALE_LIVELY -> "coral"
+                    VoiceCastRole.FEMALE_DRAMA,
+                    VoiceCastRole.FEMALE_CHILL -> "shimmer"
+                    VoiceCastRole.FEMALE_LIVELY,
+                    VoiceCastRole.FEMALE_NEWS -> "coral"
                 }
                 baseConfig.copy(openAiVoice = openAiVoice)
             }
@@ -240,13 +397,17 @@ object VoiceCastPlanner {
                 val naraVoice = when (role) {
                     VoiceCastRole.NARRATOR_BASE -> baseConfig.naraVoiceId
                     VoiceCastRole.STORY_WARM,
-                    VoiceCastRole.ELDER_SAGE -> "ko-banyar"
+                    VoiceCastRole.ELDER_SAGE,
+                    VoiceCastRole.MALE_SOFT -> "ko-banyar"
                     VoiceCastRole.ACTION_HERO,
                     VoiceCastRole.VILLAIN_DARK,
-                    VoiceCastRole.CINEMA_BASS -> "htet-myat"
-                    VoiceCastRole.FEMALE_SWEET -> "shoon"
+                    VoiceCastRole.CINEMA_BASS,
+                    VoiceCastRole.MALE_NEWS -> "htet-myat"
+                    VoiceCastRole.FEMALE_SWEET,
+                    VoiceCastRole.FEMALE_CHILL -> "shoon"
                     VoiceCastRole.FEMALE_DRAMA,
-                    VoiceCastRole.FEMALE_LIVELY -> "thazin"
+                    VoiceCastRole.FEMALE_LIVELY,
+                    VoiceCastRole.FEMALE_NEWS -> "thazin"
                 }
                 baseConfig.copy(naraVoiceId = naraVoice, edgeVoiceName = targetEdgeVoice)
             }

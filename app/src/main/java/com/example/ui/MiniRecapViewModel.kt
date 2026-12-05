@@ -418,7 +418,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _autoVoiceAfterRecap = MutableStateFlow(true)
     val autoVoiceAfterRecap: StateFlow<Boolean> = _autoVoiceAfterRecap.asStateFlow()
 
-    private val _voiceVarietyCastEnabled = MutableStateFlow(false)
+    private val _voiceVarietyCastEnabled = MutableStateFlow(true)
     val voiceVarietyCastEnabled: StateFlow<Boolean> = _voiceVarietyCastEnabled.asStateFlow()
 
     private val _audioOutputState = MutableStateFlow<AudioOutputUiState>(AudioOutputUiState.Idle)
@@ -1612,10 +1612,16 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private fun speakParagraphListWithCast(paragraphs: List<String>) {
         val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return
+        val castBeats = com.example.data.VoiceCastPlanner.splitIntoCastBeats(
+            paragraphs = cleaned,
+            varietyCastEnabled = _voiceVarietyCastEnabled.value,
+            maxChars = 360,
+        )
+        if (castBeats.isEmpty()) return
         val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
         if (hybridSpeaker != null) {
             val assignments = com.example.data.VoiceCastPlanner.planParagraphCast(
-                paragraphs = cleaned,
+                paragraphs = castBeats,
                 baseConfig = neuralVoiceStore.state.value,
                 baseProfile = _selectedVoice.value,
                 varietyCastEnabled = _voiceVarietyCastEnabled.value,
@@ -1627,7 +1633,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             )
         } else {
             activeTtsSpeaker.speakParagraphsTuned(
-                paragraphs = cleaned,
+                paragraphs = castBeats,
                 profile = _selectedVoice.value,
                 speechRateMultiplier = _ttsSpeechRate.value,
                 pitchMultiplier = _ttsPitch.value,
@@ -1658,12 +1664,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (wasSpeaking) {
             val paragraphs = resolvePlayableParagraphs()
             if (paragraphs.isNotEmpty()) {
-                activeTtsSpeaker.speakParagraphsTuned(
-                    paragraphs = paragraphs,
-                    profile = _selectedVoice.value,
-                    speechRateMultiplier = _ttsSpeechRate.value,
-                    pitchMultiplier = _ttsPitch.value,
-                )
+                speakParagraphListWithCast(paragraphs)
             }
         }
     }
@@ -2221,16 +2222,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
             resolvePlayableParagraphs()
         }
 
-        val chunks = rawParagraphs.flatMap { para ->
-            EdgeFreeTtsClient.splitTextForFreeTts(para, maxChars = 360).ifEmpty { listOf(para) }
-        }
+        val varietyCast = _voiceVarietyCastEnabled.value
+        val chunks = com.example.data.VoiceCastPlanner.splitIntoCastBeats(
+            paragraphs = rawParagraphs,
+            varietyCastEnabled = varietyCast,
+            maxChars = 360,
+        )
 
         if (chunks.isEmpty()) {
             _audioOutputState.value = AudioOutputUiState.Error(app.getString(R.string.err_no_text_input))
             return
         }
 
-        val varietyCast = _voiceVarietyCastEnabled.value
         val baseConfigSnapshot = neuralVoiceStore.state.value
         val baseProfileSnapshot = _selectedVoice.value
         val castAssignments = com.example.data.VoiceCastPlanner.planParagraphCast(
@@ -2276,6 +2279,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                             speechRateMultiplier = rate,
                                             pitchMultiplier = pitch,
                                             configOverride = assignment.config,
+                                            devicePitchMultiplier = assignment.devicePitchMultiplier,
+                                            deviceRateMultiplier = assignment.deviceRateMultiplier,
                                         )
                                     } else {
                                         val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
@@ -3015,13 +3020,40 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val seg = report.segments.firstOrNull { positionMs in it.syncedStartMs..it.syncedEndMs }
         if (seg != null && seg.cueIndex != lastTriggeredCueIndex) {
             lastTriggeredCueIndex = seg.cueIndex
-            val effectiveRate = _syncConfig.value.voiceProfile.defaultSpeechRate * seg.appliedPlaybackRate
-            activeTtsSpeaker.speakCueAligned(
-                text = seg.text,
-                utteranceId = "timeline_cue_${seg.cueIndex}",
-                profile = _syncConfig.value.voiceProfile,
-                speechRateOverride = effectiveRate,
-            )
+            val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
+            val cueAssignment = if (_voiceVarietyCastEnabled.value && result.srtCues.isNotEmpty()) {
+                val cues = result.srtCues
+                val planned = com.example.data.VoiceCastPlanner.planParagraphCast(
+                    paragraphs = cues.map { it.text },
+                    baseConfig = neuralVoiceStore.state.value,
+                    baseProfile = _syncConfig.value.voiceProfile,
+                    varietyCastEnabled = true,
+                )
+                val cuePos = cues.indexOfFirst { it.index == seg.cueIndex }
+                if (cuePos in planned.indices) planned[cuePos] else null
+            } else {
+                null
+            }
+            val cueProfile = cueAssignment?.profile ?: _syncConfig.value.voiceProfile
+            val effectiveRate = cueProfile.defaultSpeechRate * seg.appliedPlaybackRate *
+                (cueAssignment?.deviceRateMultiplier ?: 1.0f)
+            if (hybridSpeaker != null && cueAssignment != null) {
+                hybridSpeaker.speakCueAlignedWithConfig(
+                    text = seg.text,
+                    utteranceId = "timeline_cue_${seg.cueIndex}",
+                    profile = cueProfile,
+                    speechRateOverride = effectiveRate,
+                    pitchMultiplier = cueAssignment.devicePitchMultiplier,
+                    configOverride = cueAssignment.config,
+                )
+            } else {
+                activeTtsSpeaker.speakCueAligned(
+                    text = seg.text,
+                    utteranceId = "timeline_cue_${seg.cueIndex}",
+                    profile = cueProfile,
+                    speechRateOverride = effectiveRate,
+                )
+            }
         } else if (seg == null) {
             lastTriggeredCueIndex = null
         }
@@ -3034,6 +3066,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
         val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
             neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
+        val varietyCast = _voiceVarietyCastEnabled.value
+        val baseConfig = neuralVoiceStore.state.value
 
         viewModelScope.launch {
             _muxExportState.value = MuxExportState.Preparing("Synthesizing voice-over segments…", 0.1f)
@@ -3043,6 +3077,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     config = _syncConfig.value,
                     ttsSpeaker = activeTtsSpeaker,
                     allowParallelSynthesis = useParallelTts,
+                    varietyCastEnabled = varietyCast,
+                    baseVoiceConfig = baseConfig,
                     onProgress = { label, p ->
                         _muxExportState.value = MuxExportState.Preparing(label, p)
                     },
@@ -3075,6 +3111,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (_muxExportState.value is MuxExportState.Preparing || _muxExportState.value is MuxExportState.Muxing) return
         val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
             neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
+        val varietyCast = _voiceVarietyCastEnabled.value
+        val baseConfig = neuralVoiceStore.state.value
 
         ExportJobRegistry.startBackgroundExport(
             context = app,
@@ -3094,6 +3132,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     config = _syncConfig.value,
                     ttsSpeaker = activeTtsSpeaker,
                     allowParallelSynthesis = useParallelTts,
+                    varietyCastEnabled = varietyCast,
+                    baseVoiceConfig = baseConfig,
                     onProgress = { label, p ->
                         _muxExportState.value = MuxExportState.Muxing(label, p)
                         reporter.report(label, p)

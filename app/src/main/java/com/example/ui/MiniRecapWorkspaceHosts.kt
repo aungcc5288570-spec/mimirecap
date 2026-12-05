@@ -77,6 +77,7 @@ internal fun UploadSectionHost(
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val ttsSpeechRate by viewModel.ttsSpeechRate.collectAsStateWithLifecycle()
     val autoVoiceAfterRecap by viewModel.autoVoiceAfterRecap.collectAsStateWithLifecycle()
+    val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
     val manualGeminiState by viewModel.manualGeminiState.collectAsStateWithLifecycle()
     val activeTool by viewModel.activeTool.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
@@ -172,6 +173,8 @@ internal fun UploadSectionHost(
         onCancelNaraDownload = viewModel::cancelNaraDownload,
         autoVoiceAfterRecap = autoVoiceAfterRecap,
         onToggleAutoVoiceAfterRecap = viewModel::toggleAutoVoiceAfterRecap,
+        voiceVarietyCastEnabled = voiceVarietyCastEnabled,
+        onToggleVoiceVarietyCast = viewModel::toggleVoiceVarietyCast,
         manualGeminiState = manualGeminiState,
         onOpenManualGeminiClick = { viewModel.openManualGeminiTranslate() },
         onManualGeminiCopyMarked = viewModel::markManualGeminiCopied,

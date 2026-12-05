@@ -181,6 +181,8 @@ fun UploadSection(
     onCancelNaraDownload: (String) -> Unit = {},
     autoVoiceAfterRecap: Boolean = true,
     onToggleAutoVoiceAfterRecap: (Boolean) -> Unit = {},
+    voiceVarietyCastEnabled: Boolean = true,
+    onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     manualGeminiState: ManualGeminiWorkflowState = ManualGeminiWorkflowState(),
     onOpenManualGeminiClick: () -> Unit = {},
     onManualGeminiCopyMarked: (Boolean) -> Unit = {},
@@ -394,6 +396,58 @@ fun UploadSection(
                             checkedTrackColor = Gold400,
                         ),
                         modifier = Modifier.testTag("auto_voice_recap_switch"),
+                    )
+                }
+            }
+
+            // Multi-Voice Cast toggle (switches voices character-by-character / line-by-line)
+            Surface(
+                color = if (voiceVarietyCastEnabled) PurpleTintDark else PurpleCardElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (voiceVarietyCastEnabled) Gold400.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("upload_multi_voice_cast_card"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (voiceVarietyCastEnabled) Gold400 else PurpleAccent300,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nv_multi_cast_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.nv_multi_cast_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate200,
+                        )
+                    }
+                    Switch(
+                        checked = voiceVarietyCastEnabled,
+                        onCheckedChange = onToggleVoiceVarietyCast,
+                        enabled = !isProcessing,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("upload_multi_voice_cast_switch"),
                     )
                 }
             }

@@ -86,6 +86,8 @@ class NeuralHybridTtsSpeaker(
         val config: NeuralVoiceConfig,
         val profile: BurmeseVoiceProfile,
         val voiceLabel: String,
+        val devicePitchMultiplier: Float = 1.0f,
+        val deviceRateMultiplier: Float = 1.0f,
     )
 
     private data class PreparedAudioSegment(
@@ -131,15 +133,22 @@ class NeuralHybridTtsSpeaker(
 
         val allNonCloud = validAssignments.all { !shouldUseCloud(it.config) }
         if (allNonCloud) {
-            stopCloudPlaybackOnly()
             val first = validAssignments.first()
-            fallbackTts.speakParagraphsTuned(
-                paragraphs = validAssignments.map { it.text },
-                profile = first.profile,
-                speechRateMultiplier = speechRateMultiplier,
-                pitchMultiplier = pitchMultiplier,
-            )
-            return
+            val allSameVoice = validAssignments.all {
+                it.profile == first.profile &&
+                    it.devicePitchMultiplier == first.devicePitchMultiplier &&
+                    it.deviceRateMultiplier == first.deviceRateMultiplier
+            }
+            if (allSameVoice) {
+                stopCloudPlaybackOnly()
+                fallbackTts.speakParagraphsTuned(
+                    paragraphs = validAssignments.map { it.text },
+                    profile = first.profile,
+                    speechRateMultiplier = speechRateMultiplier * first.deviceRateMultiplier,
+                    pitchMultiplier = pitchMultiplier * first.devicePitchMultiplier,
+                )
+                return
+            }
         }
 
         val segments = mutableListOf<PlaybackSegment>()
@@ -154,6 +163,8 @@ class NeuralHybridTtsSpeaker(
                     config = item.config,
                     profile = item.profile,
                     voiceLabel = label,
+                    devicePitchMultiplier = item.devicePitchMultiplier,
+                    deviceRateMultiplier = item.deviceRateMultiplier,
                 )
             }
         }
@@ -256,6 +267,27 @@ class NeuralHybridTtsSpeaker(
     ): PreparedAudioSegment {
         val tempMp3 = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.mp3")
         val tempWav = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.wav")
+        val deviceRate = (speechRateMultiplier * segment.deviceRateMultiplier).coerceIn(0.60f, 1.65f)
+        val devicePitch = (pitchMultiplier * segment.devicePitchMultiplier).coerceIn(0.60f, 1.50f)
+
+        if (!shouldUseCloud(segment.config)) {
+            val deviceWav = runCatching {
+                fallbackTts.synthesizeCueToWavTuned(
+                    text = segment.text,
+                    utteranceId = "synth_live_seg_${segmentIndex}_${System.nanoTime()}",
+                    outFile = tempWav,
+                    profile = segment.profile,
+                    speechRateMultiplier = deviceRate,
+                    pitchMultiplier = devicePitch,
+                )
+            }.getOrNull()
+            val mastered = masterDeviceWavIfNeeded(deviceWav, segment.config)
+            if (mastered != null && mastered.exists() && mastered.length() > 44L) {
+                return PreparedAudioSegment(tempMp3, tempWav, mastered, null)
+            }
+            return PreparedAudioSegment(tempMp3, tempWav, null, "Device TTS synthesis unavailable")
+        }
+
         var lastError: Throwable? = null
 
         for (attempt in 1..2) {
@@ -290,8 +322,8 @@ class NeuralHybridTtsSpeaker(
                     utteranceId = "synth_live_seg_${segmentIndex}_${System.nanoTime()}",
                     outFile = tempWav,
                     profile = segment.profile,
-                    speechRateMultiplier = speechRateMultiplier,
-                    pitchMultiplier = pitchMultiplier,
+                    speechRateMultiplier = deviceRate,
+                    pitchMultiplier = devicePitch,
                 )
             }.getOrNull()
             val mastered = masterDeviceWavIfNeeded(deviceWav, segment.config)
@@ -314,9 +346,27 @@ class NeuralHybridTtsSpeaker(
         profile: BurmeseVoiceProfile,
         speechRateOverride: Float?,
     ) {
+        speakCueAlignedWithConfig(
+            text = text,
+            utteranceId = utteranceId,
+            profile = profile,
+            speechRateOverride = speechRateOverride,
+            pitchMultiplier = 1.0f,
+            configOverride = null,
+        )
+    }
+
+    fun speakCueAlignedWithConfig(
+        text: String,
+        utteranceId: String,
+        profile: BurmeseVoiceProfile,
+        speechRateOverride: Float? = null,
+        pitchMultiplier: Float = 1.0f,
+        configOverride: NeuralVoiceConfig? = null,
+    ) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        val config = voiceStore.state.value
+        val config = configOverride ?: voiceStore.state.value
         if (!shouldUseCloud(config)) {
             fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
             return
@@ -391,19 +441,41 @@ class NeuralHybridTtsSpeaker(
         profile: BurmeseVoiceProfile,
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
+    ): File? = synthesizeCueToWavWithConfig(
+        text = text,
+        utteranceId = utteranceId,
+        outFile = outFile,
+        profile = profile,
+        speechRateMultiplier = speechRateMultiplier,
+        pitchMultiplier = pitchMultiplier,
+        configOverride = null,
+    )
+
+    suspend fun synthesizeCueToWavWithConfig(
+        text: String,
+        utteranceId: String,
+        outFile: File,
+        profile: BurmeseVoiceProfile,
+        speechRateMultiplier: Float = 1.0f,
+        pitchMultiplier: Float = 1.0f,
+        configOverride: NeuralVoiceConfig? = null,
+        devicePitchMultiplier: Float = 1.0f,
+        deviceRateMultiplier: Float = 1.0f,
     ): File? {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return null
 
-        val config = voiceStore.state.value
+        val config = configOverride ?: voiceStore.state.value
+        val effectiveDeviceRate = (speechRateMultiplier * deviceRateMultiplier).coerceIn(0.60f, 1.65f)
+        val effectiveDevicePitch = (pitchMultiplier * devicePitchMultiplier).coerceIn(0.60f, 1.50f)
         if (!shouldUseCloud(config)) {
             val deviceWav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
                 utteranceId = utteranceId,
                 outFile = outFile,
                 profile = profile,
-                speechRateMultiplier = speechRateMultiplier,
-                pitchMultiplier = pitchMultiplier,
+                speechRateMultiplier = effectiveDeviceRate,
+                pitchMultiplier = effectiveDevicePitch,
             )
             return masterDeviceWavIfNeeded(deviceWav, config)
         }
@@ -438,8 +510,8 @@ class NeuralHybridTtsSpeaker(
                 utteranceId = utteranceId,
                 outFile = outFile,
                 profile = profile,
-                speechRateMultiplier = speechRateMultiplier,
-                pitchMultiplier = pitchMultiplier,
+                speechRateMultiplier = effectiveDeviceRate,
+                pitchMultiplier = effectiveDevicePitch,
             )
             return masterDeviceWavIfNeeded(fallbackWav, config)
         }
@@ -455,19 +527,23 @@ class NeuralHybridTtsSpeaker(
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
         configOverride: NeuralVoiceConfig? = null,
+        devicePitchMultiplier: Float = 1.0f,
+        deviceRateMultiplier: Float = 1.0f,
     ): SynthesizedAudioFiles {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return SynthesizedAudioFiles(null, null)
 
         val config = configOverride ?: voiceStore.state.value
+        val effectiveDeviceRate = (speechRateMultiplier * deviceRateMultiplier).coerceIn(0.60f, 1.65f)
+        val effectiveDevicePitch = (pitchMultiplier * devicePitchMultiplier).coerceIn(0.60f, 1.50f)
         if (!shouldUseCloud(config)) {
             val wav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
                 utteranceId = utteranceId,
                 outFile = outWavFile,
                 profile = profile,
-                speechRateMultiplier = speechRateMultiplier,
-                pitchMultiplier = pitchMultiplier,
+                speechRateMultiplier = effectiveDeviceRate,
+                pitchMultiplier = effectiveDevicePitch,
             )
             return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
         }
@@ -503,8 +579,8 @@ class NeuralHybridTtsSpeaker(
                 utteranceId = utteranceId,
                 outFile = outWavFile,
                 profile = profile,
-                speechRateMultiplier = speechRateMultiplier,
-                pitchMultiplier = pitchMultiplier,
+                speechRateMultiplier = effectiveDeviceRate,
+                pitchMultiplier = effectiveDevicePitch,
             )
             return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
         }

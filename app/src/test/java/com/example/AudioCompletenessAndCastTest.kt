@@ -152,4 +152,86 @@ class AudioCompletenessAndCastTest {
         )
         assertTrue(normalized.any { it.toInt() != 0 })
     }
+
+    @Test
+    fun splitIntoCastBeats_splitsMultiSentenceParagraphAndAlternatesMaleFemaleVoicesImmediately() {
+        val singleParagraph = "ပထမဆုံး မြို့ဟောင်းကြီးထဲကို ခရီးသွားတစ်ယောက် ရောက်လာခဲ့ပါတယ်။ " +
+            "လမ်းဘေးက ဆိုင်လေးထဲမှာ လူတွေ စကားပြောနေကြပါတယ်။ " +
+            "အိမ်ကြီးထဲကနေ ထူးဆန်းတဲ့ မီးရောင်တစ်ခု ထွက်ပေါ်လာပါတယ်။ " +
+            "နောက်ဆုံးအခန်းမှာတော့ လျှို့ဝှက်ချက်တစ်ခု ပေါ်ပေါက်လာပါတယ်။ " +
+            "အားလုံးက အဖြေကို စောင့်မျှော်နေကြပါတယ်။ " +
+            "တံခါးကြီး တဖြည်းဖြည်း ပွင့်လာခဲ့ပါတယ်။ " +
+            "အတွင်းထဲမှာ ရှေးဟောင်းစာအုပ်တစ်အုပ် ရှိနေပါတယ်။ " +
+            "ဒီစာအုပ်က အရာအားလုံးကို ပြောင်းလဲသွားစေမှာပါ။ " +
+            "ဇာတ်လမ်းရဲ့ အလှည့်အပြောင်းက အခုမှ စတင်တာပါ။ " +
+            "ဘာဆက်ဖြစ်မလဲ ဆိုတာ ဆက်ကြည့်ရအောင်။ " +
+            "မြစ်ကမ်းနားမှာ လှေတစ်စင်း ဆိုက်ကပ်လာပါတယ်။ " +
+            "မိုးတွေ တဖြည်းဖြည်း သည်းလာခဲ့ပါတယ်။ " +
+            "မြို့သူမြို့သားတွေ အိမ်ထဲဝင်သွားကြပါတယ်။"
+
+        val singleLockedBeats = VoiceCastPlanner.splitIntoCastBeats(
+            paragraphs = listOf(singleParagraph),
+            varietyCastEnabled = false,
+            maxChars = 360,
+        )
+        assertTrue("Single voice mode keeps normal ~360 char chunking", singleLockedBeats.size <= 3)
+
+        val castBeats = VoiceCastPlanner.splitIntoCastBeats(
+            paragraphs = listOf(singleParagraph),
+            varietyCastEnabled = true,
+            maxChars = 360,
+        )
+        assertTrue("Multi-voice mode must split single paragraph into sentence beats (got ${castBeats.size})", castBeats.size >= 10)
+
+        val baseConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            edgeVoiceName = "my-MM-ThihaNeural",
+        )
+        val cast = VoiceCastPlanner.planParagraphCast(
+            paragraphs = castBeats,
+            baseConfig = baseConfig,
+            baseProfile = BurmeseVoiceProfile.THIHA,
+            varietyCastEnabled = true,
+        )
+        assertEquals(castBeats.size, cast.size)
+
+        // Immediately after Beat 0 (Thiha Male), Beat 1 must contrast cleanly to Female!
+        assertEquals(BurmeseVoiceProfile.THIHA, cast[0].profile)
+        assertEquals("my-MM-ThihaNeural", cast[0].config.edgeVoiceName)
+        assertEquals(BurmeseVoiceProfile.NILA, cast[1].profile)
+
+        // Adjacent beats must never share the exact same voice ID
+        for (i in 1 until cast.size) {
+            assertFalse(
+                "Beat $i and ${i - 1} duplicated voice ${cast[i].config.edgeVoiceName}",
+                cast[i].config.edgeVoiceName == cast[i - 1].config.edgeVoiceName,
+            )
+        }
+
+        val distinctVoices = cast.map { it.config.edgeVoiceName }.toSet()
+        assertTrue(
+            "Expected wide variety across Burmese personas (got ${distinctVoices.size}: $distinctVoices)",
+            distinctVoices.size >= 10,
+        )
+    }
+
+    @Test
+    fun deviceTtsCastAssignments_varyProfileAndPitchPerRole() {
+        val deviceCfg = NeuralVoiceConfig(engine = NeuralVoiceEngineType.DEVICE_TTS)
+        val lines = listOf(
+            "ဇာတ်လမ်းအစပိုင်း မြင်ကွင်းလေးပါ။",
+            "ဗီလိန်ကြီးက အမှောင်ထဲကနေ ခြိမ်းခြောက်လိုက်တယ်။",
+            "သူမက မျက်ရည်တွေနဲ့ ငိုပြီး ပြောလိုက်တယ်။",
+            "မင်းသားက အပြင်းအထန် တိုက်ခိုက်လိုက်တယ်!",
+        )
+        val cast = VoiceCastPlanner.planParagraphCast(
+            paragraphs = lines,
+            baseConfig = deviceCfg,
+            baseProfile = BurmeseVoiceProfile.THIHA,
+            varietyCastEnabled = true,
+        )
+        assertEquals(4, cast.size)
+        assertTrue(cast.map { it.profile }.toSet().size == 2)
+        assertTrue(cast.map { it.devicePitchMultiplier }.toSet().size >= 4)
+    }
 }
