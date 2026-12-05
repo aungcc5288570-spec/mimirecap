@@ -11,10 +11,13 @@ import com.example.model.NeuralVoiceEngineType
 import com.example.model.TtsPlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,21 @@ class NeuralHybridTtsSpeaker(
         speakParagraphsTuned(paragraphs, profile, speechRateMultiplier = 1.0f, pitchMultiplier = 1.0f)
     }
 
+    private data class PlaybackSegment(
+        val parentParagraphIndex: Int,
+        val text: String,
+        val config: NeuralVoiceConfig,
+        val profile: BurmeseVoiceProfile,
+        val voiceLabel: String,
+    )
+
+    private data class PreparedAudioSegment(
+        val tempMp3: File,
+        val tempWav: File,
+        val playableFile: File?,
+        val errorMessage: String?,
+    )
+
     override fun speakParagraphsTuned(
         paragraphs: List<String>,
         profile: BurmeseVoiceProfile,
@@ -85,104 +103,209 @@ class NeuralHybridTtsSpeaker(
     ) {
         val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return
+        val baseConfig = voiceStore.state.value
+        val singleCast = cleaned.mapIndexed { idx, para ->
+            CastParagraphAssignment(
+                paragraphIndex = idx,
+                text = para,
+                role = VoiceCastRole.NARRATOR_BASE,
+                config = baseConfig,
+                profile = profile,
+            )
+        }
+        speakCastParagraphsTuned(
+            assignments = singleCast,
+            speechRateMultiplier = speechRateMultiplier,
+            pitchMultiplier = pitchMultiplier,
+        )
+    }
 
-        val config = voiceStore.state.value
-        if (!shouldUseCloud(config)) {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun speakCastParagraphsTuned(
+        assignments: List<CastParagraphAssignment>,
+        speechRateMultiplier: Float = 1.0f,
+        pitchMultiplier: Float = 1.0f,
+    ) {
+        val validAssignments = assignments.filter { it.text.isNotBlank() }
+        if (validAssignments.isEmpty()) return
+
+        val allNonCloud = validAssignments.all { !shouldUseCloud(it.config) }
+        if (allNonCloud) {
             stopCloudPlaybackOnly()
-            fallbackTts.speakParagraphsTuned(cleaned, profile, speechRateMultiplier, pitchMultiplier)
+            val first = validAssignments.first()
+            fallbackTts.speakParagraphsTuned(
+                paragraphs = validAssignments.map { it.text },
+                profile = first.profile,
+                speechRateMultiplier = speechRateMultiplier,
+                pitchMultiplier = pitchMultiplier,
+            )
             return
         }
 
-        stop()
-        cloudJob = playbackScope.launch {
-            _cloudState.value = TtsPlaybackState(
-                isReady = true,
-                isSpeaking = true,
-                activeParagraphIndex = 0,
-                totalParagraphs = cleaned.size,
-                hasBurmeseVoice = true,
-                statusNotice = "${config.engine.displayName} • ${config.activeVoiceLabel(profile)}",
-            )
-
-            for (idx in cleaned.indices) {
-                val text = cleaned[idx]
-                _cloudState.value = _cloudState.value.copy(
-                    isSpeaking = true,
-                    activeParagraphIndex = idx,
-                    totalParagraphs = cleaned.size,
+        val segments = mutableListOf<PlaybackSegment>()
+        validAssignments.forEach { item ->
+            val subChunks = EdgeFreeTtsClient.splitTextForFreeTts(item.text, maxChars = 360)
+                .ifEmpty { listOf(item.text.trim()) }
+            val label = item.config.activeVoiceLabel(item.profile)
+            subChunks.forEach { sub ->
+                segments += PlaybackSegment(
+                    parentParagraphIndex = item.paragraphIndex,
+                    text = sub,
+                    config = item.config,
+                    profile = item.profile,
+                    voiceLabel = label,
                 )
+            }
+        }
+        if (segments.isEmpty()) return
 
-                val tempMp3 = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.mp3")
-                val tempWav = File(cacheDir, "live_para_${idx}_${System.nanoTime()}.wav")
-                val synthResult = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val files = neuralEngine.synthesizeToAudioFilesBlocking(
-                            text = text,
-                            outWavFile = tempWav,
-                            outMp3File = tempMp3,
-                            config = config,
-                            profile = profile,
-                            speechRate = speechRateMultiplier,
-                            pitch = pitchMultiplier,
-                            cacheDir = cacheDir,
-                        )
-                        files.wavFile ?: files.mp3File ?: error("No synthesized audio output")
-                    }
-                }
-
-                val audioFile = synthResult.getOrNull()
-                if (audioFile == null) {
-                    runCatching { tempMp3.delete() }
-                    runCatching { tempWav.delete() }
-                    val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
-                    Log.w(HYBRID_TTS_TAG, "Cloud neural playback failed: $errMsg")
-                    val canDeviceFallback = config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice
-                    _cloudState.value = TtsPlaybackState(
-                        isReady = true,
-                        isSpeaking = false,
-                        activeParagraphIndex = null,
-                        statusNotice = if (canDeviceFallback) {
-                            appContext.getString(R.string.nv_fallback_notice, errMsg)
-                        } else {
-                            errMsg
-                        },
-                    )
-                    if (canDeviceFallback) {
-                        fallbackTts.speakParagraphsTuned(
-                            paragraphs = cleaned.drop(idx),
-                            profile = profile,
+        stop()
+        val totalParagraphs = validAssignments.size
+        cloudJob = playbackScope.launch {
+            val activePrefetches = mutableListOf<Deferred<PreparedAudioSegment>>()
+            try {
+                fun launchPrepare(segIdx: Int): Deferred<PreparedAudioSegment> {
+                    val seg = segments[segIdx]
+                    return async(Dispatchers.IO) {
+                        prepareSegmentWithRetryAndFallback(
+                            segmentIndex = segIdx,
+                            segment = seg,
                             speechRateMultiplier = speechRateMultiplier,
                             pitchMultiplier = pitchMultiplier,
                         )
                     }
-                    return@launch
                 }
 
-                val playedOk = try {
-                    playWavFileSuspending(audioFile)
-                } finally {
-                    runCatching { audioFile.delete() }
-                    runCatching { tempMp3.delete() }
-                    runCatching { tempWav.delete() }
-                }
-                if (!playedOk) {
-                    _cloudState.value = TtsPlaybackState(
-                        isReady = true,
-                        isSpeaking = false,
-                        activeParagraphIndex = null,
-                        statusNotice = appContext.getString(R.string.tts_playback_failed),
+                var currentDeferred = launchPrepare(0)
+                activePrefetches += currentDeferred
+                var anySegmentFailed = false
+                var lastErrorMsg: String? = null
+
+                for (idx in segments.indices) {
+                    val seg = segments[idx]
+                    _cloudState.value = _cloudState.value.copy(
+                        isSpeaking = true,
+                        activeParagraphIndex = seg.parentParagraphIndex,
+                        totalParagraphs = totalParagraphs,
+                        hasBurmeseVoice = true,
+                        statusNotice = "${seg.config.engine.displayName} • ${seg.voiceLabel} (${idx + 1}/${segments.size})",
                     )
-                    return@launch
+
+                    val nextDeferred = if (idx + 1 < segments.size) {
+                        launchPrepare(idx + 1).also { activePrefetches += it }
+                    } else {
+                        null
+                    }
+
+                    val prepared = currentDeferred.await()
+                    val audioFile = prepared.playableFile
+                    if (audioFile != null) {
+                        val playedOk = try {
+                            playWavFileSuspending(audioFile)
+                        } finally {
+                            runCatching { audioFile.delete() }
+                            runCatching { prepared.tempMp3.delete() }
+                            runCatching { prepared.tempWav.delete() }
+                        }
+                        if (!playedOk) {
+                            anySegmentFailed = true
+                            lastErrorMsg = appContext.getString(R.string.tts_playback_failed)
+                            Log.w(HYBRID_TTS_TAG, "MediaPlayer skipped failed segment ${idx + 1}/${segments.size}")
+                        }
+                    } else {
+                        runCatching { prepared.tempMp3.delete() }
+                        runCatching { prepared.tempWav.delete() }
+                        anySegmentFailed = true
+                        lastErrorMsg = prepared.errorMessage ?: "Neural TTS segment error"
+                        Log.w(HYBRID_TTS_TAG, "Segment ${idx + 1}/${segments.size} could not be synthesized: $lastErrorMsg")
+                    }
+
+                    if (nextDeferred != null) {
+                        currentDeferred = nextDeferred
+                    }
+                }
+
+                _cloudState.value = TtsPlaybackState(
+                    isReady = true,
+                    isSpeaking = false,
+                    activeParagraphIndex = null,
+                    statusNotice = if (anySegmentFailed) lastErrorMsg else null,
+                )
+            } finally {
+                activePrefetches.forEach { deferred ->
+                    if (deferred.isCompleted && !deferred.isCancelled) {
+                        runCatching {
+                            val res = deferred.getCompleted()
+                            res.playableFile?.delete()
+                            res.tempMp3.delete()
+                            res.tempWav.delete()
+                        }
+                    } else {
+                        deferred.cancel()
+                    }
                 }
             }
-
-            _cloudState.value = TtsPlaybackState(
-                isReady = true,
-                isSpeaking = false,
-                activeParagraphIndex = null,
-                statusNotice = null,
-            )
         }
+    }
+
+    private suspend fun prepareSegmentWithRetryAndFallback(
+        segmentIndex: Int,
+        segment: PlaybackSegment,
+        speechRateMultiplier: Float,
+        pitchMultiplier: Float,
+    ): PreparedAudioSegment {
+        val tempMp3 = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.mp3")
+        val tempWav = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.wav")
+        var lastError: Throwable? = null
+
+        for (attempt in 1..2) {
+            if (attempt > 1) delay(200L)
+            val attemptResult = runCatching {
+                val files = neuralEngine.synthesizeToAudioFilesBlocking(
+                    text = segment.text,
+                    outWavFile = tempWav,
+                    outMp3File = tempMp3,
+                    config = segment.config,
+                    profile = segment.profile,
+                    speechRate = speechRateMultiplier,
+                    pitch = pitchMultiplier,
+                    cacheDir = cacheDir,
+                )
+                val out = files.wavFile ?: files.mp3File ?: error("No synthesized audio output")
+                require(out.exists() && out.length() > 44L) { "Empty synthesized segment" }
+                out
+            }
+            val file = attemptResult.getOrNull()
+            if (file != null) {
+                return PreparedAudioSegment(tempMp3, tempWav, file, null)
+            }
+            lastError = attemptResult.exceptionOrNull()
+        }
+
+        // Per-segment Device TTS fallback (so a transient network drop never aborts remaining paragraphs)
+        if (segment.config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
+            val deviceWav = runCatching {
+                fallbackTts.synthesizeCueToWavTuned(
+                    text = segment.text,
+                    utteranceId = "synth_live_seg_${segmentIndex}_${System.nanoTime()}",
+                    outFile = tempWav,
+                    profile = segment.profile,
+                    speechRateMultiplier = speechRateMultiplier,
+                    pitchMultiplier = pitchMultiplier,
+                )
+            }.getOrNull()
+            val mastered = masterDeviceWavIfNeeded(deviceWav, segment.config)
+            if (mastered != null && mastered.exists() && mastered.length() > 44L) {
+                return PreparedAudioSegment(tempMp3, tempWav, mastered, null)
+            }
+        }
+
+        return PreparedAudioSegment(
+            tempMp3 = tempMp3,
+            tempWav = tempWav,
+            playableFile = null,
+            errorMessage = lastError?.message,
+        )
     }
 
     override fun speakCueAligned(
@@ -331,11 +454,12 @@ class NeuralHybridTtsSpeaker(
         profile: BurmeseVoiceProfile,
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
+        configOverride: NeuralVoiceConfig? = null,
     ): SynthesizedAudioFiles {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return SynthesizedAudioFiles(null, null)
 
-        val config = voiceStore.state.value
+        val config = configOverride ?: voiceStore.state.value
         if (!shouldUseCloud(config)) {
             val wav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
@@ -387,30 +511,28 @@ class NeuralHybridTtsSpeaker(
         return SynthesizedAudioFiles(wavFile = null, mp3File = null)
     }
 
-    private suspend fun masterDeviceWavIfNeeded(
+    private fun masterDeviceWavIfNeeded(
         wavFile: File?,
         config: NeuralVoiceConfig,
     ): File? {
         if (wavFile == null || !wavFile.exists() || wavFile.length() <= 44L || !config.isVoiceMasteringEnabled) {
             return wavFile
         }
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
-                if (parsed.samplesMono.isNotEmpty()) {
-                    val mastered = PcmWavUtils.masterVoicePcmMono(
-                        samples = parsed.samplesMono,
-                        sampleRate = parsed.sampleRate,
-                        enableDeEsser = config.softDeEsserEnabled,
-                        deEsserStrength = config.deEsserStrength,
-                        enableCompressor = config.autoLoudnessCompressorEnabled,
-                        compressorStrength = config.compressorStrength,
-                    )
-                    PcmWavUtils.writeWavFile(wavFile, mastered, parsed.sampleRate)
-                }
+        runCatching {
+            val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
+            if (parsed.samplesMono.isNotEmpty()) {
+                val mastered = PcmWavUtils.masterVoicePcmMono(
+                    samples = parsed.samplesMono,
+                    sampleRate = parsed.sampleRate,
+                    enableDeEsser = config.softDeEsserEnabled,
+                    deEsserStrength = config.deEsserStrength,
+                    enableCompressor = config.autoLoudnessCompressorEnabled,
+                    compressorStrength = config.compressorStrength,
+                )
+                PcmWavUtils.writeWavFile(wavFile, mastered, parsed.sampleRate)
             }
-            wavFile
         }
+        return wavFile
     }
 
     private fun shouldUseCloud(config: NeuralVoiceConfig): Boolean {

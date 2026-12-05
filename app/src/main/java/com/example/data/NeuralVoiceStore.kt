@@ -15,6 +15,8 @@ interface NeuralVoiceStore {
     val state: StateFlow<NeuralVoiceConfig>
     fun selectEngine(engine: NeuralVoiceEngineType)
     fun selectEdgeVoice(voiceName: String)
+    fun selectNaraVoice(voiceId: String)
+    fun updateReadyNaraVoices(voiceIds: Set<String>)
     fun syncFromProfile(profile: BurmeseVoiceProfile)
     fun syncGeminiApiKey(apiKey: String)
     fun selectGeminiTtsModel(model: GeminiTtsModelOption)
@@ -87,6 +89,7 @@ class SharedPreferencesNeuralVoiceStore(
     )
 
     private var syncedGeminiApiKey: String = ""
+    private var syncedReadyNaraVoices: Set<String> = emptySet()
 
     private val _state = MutableStateFlow(loadConfig())
     override val state: StateFlow<NeuralVoiceConfig> = _state.asStateFlow()
@@ -100,6 +103,22 @@ class SharedPreferencesNeuralVoiceStore(
         val cleaned = voiceName.trim()
         if (cleaned.isEmpty()) return
         prefs.edit().putString(KEY_EDGE_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectNaraVoice(voiceId: String) {
+        val cleaned = voiceId.trim().lowercase(java.util.Locale.US)
+        if (cleaned.isEmpty()) return
+        prefs.edit().putString(KEY_NARA_VOICE, cleaned).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun updateReadyNaraVoices(voiceIds: Set<String>) {
+        val cleanSet = voiceIds.map { it.trim().lowercase(java.util.Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (cleanSet == syncedReadyNaraVoices) return
+        syncedReadyNaraVoices = cleanSet
         _state.value = loadConfig()
     }
 
@@ -153,6 +172,13 @@ class SharedPreferencesNeuralVoiceStore(
         if (currentOpenAi.isBlank() || isVoiceFemale(NeuralVoiceEngineType.OPENAI_TTS, currentOpenAi) != targetFemale) {
             val mappedOpenAi = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.OPENAI_TTS, profile)
             editor.putString(KEY_OPENAI_VOICE, mappedOpenAi)
+            changed = true
+        }
+
+        val currentNara = prefs.getString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE).orEmpty()
+        if (currentNara.isBlank() || isVoiceFemale(NeuralVoiceEngineType.NARA_MINI, currentNara) != targetFemale) {
+            val mappedNara = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.NARA_MINI, profile)
+            editor.putString(KEY_NARA_VOICE, mappedNara)
             changed = true
         }
 
@@ -403,9 +429,14 @@ class SharedPreferencesNeuralVoiceStore(
             savedGeminiStyle
         }
 
+        val savedNara = prefs.getString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE)
+            .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE }
+
         return NeuralVoiceConfig(
             engine = engine,
             edgeVoiceName = cleanEdge,
+            naraVoiceId = savedNara,
+            readyNaraVoices = syncedReadyNaraVoices,
             geminiApiKey = syncedGeminiApiKey,
             geminiTtsModel = geminiModel,
             geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
@@ -440,6 +471,7 @@ class SharedPreferencesNeuralVoiceStore(
         private const val PREFS_NAME = "mini_recap_neural_voice_prefs"
         private const val KEY_ENGINE = "nv_engine"
         private const val KEY_EDGE_VOICE = "nv_edge_voice"
+        private const val KEY_NARA_VOICE = "nv_nara_voice"
         private const val KEY_GEMINI_TTS_MODEL = "nv_gemini_tts_model"
         private const val KEY_GEMINI_VOICE = "nv_gemini_voice"
         private const val KEY_GEMINI_STYLE = "nv_gemini_style"

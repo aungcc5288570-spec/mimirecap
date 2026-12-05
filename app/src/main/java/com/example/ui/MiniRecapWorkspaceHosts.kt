@@ -72,9 +72,12 @@ internal fun UploadSectionHost(
     val viralScriptConfig by viewModel.viralScriptConfig.collectAsStateWithLifecycle()
     val turboConfig by viewModel.turboConfig.collectAsStateWithLifecycle()
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
+    val naraDownloadStates by viewModel.naraDownloadStates.collectAsStateWithLifecycle()
     val selectedVoice by viewModel.selectedVoice.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val ttsSpeechRate by viewModel.ttsSpeechRate.collectAsStateWithLifecycle()
+    val autoVoiceAfterRecap by viewModel.autoVoiceAfterRecap.collectAsStateWithLifecycle()
+    val manualGeminiState by viewModel.manualGeminiState.collectAsStateWithLifecycle()
     val activeTool by viewModel.activeTool.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
 
@@ -163,6 +166,18 @@ internal fun UploadSectionHost(
         onPreviewVoiceSample = viewModel::previewVoiceSample,
         onStopVoicePreview = viewModel::stopVoicePreview,
         onOpenVoiceSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
+        naraDownloadStates = naraDownloadStates,
+        onSelectNaraVoice = viewModel::selectNaraVoice,
+        onDownloadNaraVoice = viewModel::downloadNaraVoiceModel,
+        onCancelNaraDownload = viewModel::cancelNaraDownload,
+        autoVoiceAfterRecap = autoVoiceAfterRecap,
+        onToggleAutoVoiceAfterRecap = viewModel::toggleAutoVoiceAfterRecap,
+        manualGeminiState = manualGeminiState,
+        onOpenManualGeminiClick = { viewModel.openManualGeminiTranslate() },
+        onManualGeminiCopyMarked = viewModel::markManualGeminiCopied,
+        onManualGeminiPastedChange = viewModel::updateManualGeminiPastedResponse,
+        onManualGeminiContinueClick = viewModel::applyManualGeminiTranslationAndContinue,
+        onManualGeminiStopClick = viewModel::stopManualGeminiWorkflow,
         activeTool = activeTool ?: DashboardTool.RECAP,
         appLanguage = appLanguage,
     )
@@ -214,10 +229,12 @@ internal fun ResultSectionHost(
     val viralScriptState by viewModel.viralScriptState.collectAsStateWithLifecycle()
     val isRewritingFullScript by viewModel.isRewritingFullScript.collectAsStateWithLifecycle()
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
+    val naraDownloadStates by viewModel.naraDownloadStates.collectAsStateWithLifecycle()
     val smartFairUseConfig by viewModel.smartFairUseConfig.collectAsStateWithLifecycle()
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
     val autoHighlightConfig by viewModel.autoHighlightConfig.collectAsStateWithLifecycle()
     val autoHighlightState by viewModel.autoHighlightState.collectAsStateWithLifecycle()
+    val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
 
     val createSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
@@ -388,10 +405,17 @@ internal fun ResultSectionHost(
         onSelectFishReferenceId = viewModel::selectFishReferenceId,
         onSelectOpenAiVoice = viewModel::selectOpenAiTtsVoice,
         onPreviewVoiceSample = { viewModel.previewVoiceSample() },
+        onSelectPresetAndPreview = { preset -> viewModel.selectAndPreviewVoicePreset(preset) },
         onToggleVoiceCompressor = viewModel::toggleAutoLoudnessCompressor,
         onVoiceCompressorStrengthChange = viewModel::updateCompressorStrength,
         onToggleVoiceDeEsser = viewModel::toggleSoftDeEsser,
         onVoiceDeEsserStrengthChange = viewModel::updateDeEsserStrength,
+        naraDownloadStates = naraDownloadStates,
+        onSelectNaraVoice = viewModel::selectNaraVoice,
+        onDownloadNaraVoice = viewModel::downloadNaraVoiceModel,
+        onCancelNaraDownload = viewModel::cancelNaraDownload,
+        voiceVarietyCastEnabled = voiceVarietyCastEnabled,
+        onToggleVoiceVarietyCast = viewModel::toggleVoiceVarietyCast,
         smartFairUseConfig = smartFairUseConfig,
         smartFairUseReport = smartFairUseReport,
         onSelectFairUsePlatform = viewModel::selectFairUsePlatform,
@@ -426,6 +450,7 @@ internal fun AccountTabHost(
     val apiKeyState by viewModel.apiKeyState.collectAsStateWithLifecycle()
     val disclaimerConfig by viewModel.disclaimerConfig.collectAsStateWithLifecycle()
     val neuralVoiceConfig by viewModel.neuralVoiceConfig.collectAsStateWithLifecycle()
+    val naraDownloadStates by viewModel.naraDownloadStates.collectAsStateWithLifecycle()
     val voiceCloneState by viewModel.voiceCloneState.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
@@ -500,6 +525,13 @@ internal fun AccountTabHost(
         onVoiceCompressorStrengthChange = viewModel::updateCompressorStrength,
         onToggleVoiceDeEsser = viewModel::toggleSoftDeEsser,
         onVoiceDeEsserStrengthChange = viewModel::updateDeEsserStrength,
+        onSelectPresetAndPreview = { preset -> viewModel.selectAndPreviewVoicePreset(preset) },
+        naraDownloadStates = naraDownloadStates,
+        onSelectNaraVoice = viewModel::selectNaraVoice,
+        onDownloadNaraVoice = viewModel::downloadNaraVoiceModel,
+        onDownloadAllNaraVoices = viewModel::downloadAllNaraVoiceModels,
+        onCancelNaraDownload = viewModel::cancelNaraDownload,
+        onDeleteNaraVoice = viewModel::deleteNaraVoiceModel,
         appUpdateState = appUpdateState,
         isCheckingUpdate = appUpdateState is AppUpdateUiState.Checking,
         onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },

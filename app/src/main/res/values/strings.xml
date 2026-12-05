@@ -816,4 +816,49 @@
     <string name="nv_deesser_light_label">Light</string>
     <string name="nv_deesser_balanced_label">Studio Smooth</string>
     <string name="nv_deesser_smooth_label">Deep De-Ess</string>
+    <string name="upload_auto_voice_title">Recap ပြီးလျှင် မြန်မာအသံ အလိုအလျောက်ထုတ်မည်</string>
+    <string name="upload_auto_voice_desc">ဗီဒီယိုတစ်ခုလုံး Scene များကို ကြည့်ရှုဘာသာပြန်ပြီးနောက် ရွေးထားသော အသံဖြင့် Voiceover ပါ တစ်ခါတည်း ထုတ်ပေးသည်</string>
+    <string name="nv_multi_cast_title">Auto Multi-Voice Cast (အသံမျိုးစုံ တွဲဖတ်စနစ်)</string>
+    <string name="nv_multi_cast_desc">ဇာတ်လမ်းခန်း၊ ဗီလိန်၊ Action နှင့် စကားပြောခန်းအလိုက် မြန်မာအသံမျိုးစုံကို အလိုအလျောက် ပြောင်းလဲဖတ်ပေးသည်</string>
+    <string name="nv_multi_cast_badge">Multi-Voice ON</string>
+
+    <!-- Nara Mini v1 Offline Burmese/English Neural TTS -->
+    <string name="nv_nara_box_title">Nara Mini v1 (Kokoro Burmese + English • Offline ONNX)</string>
+    <string name="nv_nara_box_subtitle">Hugging Face (YeeNyunn/nara-mini-v1) မှ 24kHz မြန်မာ/အင်္ဂလိပ် ONNX Model ကို ဒေါင်းလုဒ်ဆွဲပြီး Internet မလို Offline ဖတ်နိုင်သည်</string>
+    <string name="nv_nara_badge_ready">Offline Ready ✓</string>
+    <string name="nv_nara_badge_not_downloaded">Download Needed</string>
+    <string name="nv_nara_download_btn">Download Voice Model (%1$s)</string>
+    <string name="nv_nara_download_all_btn">All 4 Voices Download</string>
+    <string name="nv_nara_downloading">Model ဒေါင်းလုဒ်ဆွဲနေသည်… %1$d%% (%2$s)</string>
+    <string name="nv_nara_cancel_btn">Cancel</string>
+    <string name="nv_nara_delete_cd">Delete downloaded Nara Mini voice model</string>
+    <string name="nv_nara_fallback_banner">Nara Mini "%1$s" Model မဆွဲရသေးပါ — အပေါ်မှ Download နှိပ်ပါ (လက်ရှိတွင် Edge Free ဖြင့် ယာယီဖတ်ပေးနေသည်)</string>
+    <string name="nv_nara_download_success">Nara Mini "%1$s" Offline Model ဒေါင်းလုဒ် ပြီးဆုံးပါပြီ ✓</string>
+    <string name="nv_nara_download_failed">Nara Mini Model ဒေါင်းလုဒ် မအောင်မြင်ပါ (%1$s)</string>
+
+    <!-- Manual Gemini Copy -> Paste -> Line Check -> Continue Flow -->
+    <string name="manual_gemini_open_btn">Gemini ဖြင့် ဘာသာပြန်ပါ</string>
+    <string name="manual_gemini_subtitle">API Key မလို • Copy → Gemini → Paste → Line Check</string>
+    <string name="manual_gemini_step1_title">အဆင့် (၁) — Transcript Copy &amp; Gemini ဖွင့်ခြင်း</string>
+    <string name="manual_gemini_copy_and_open_btn">Copy ပြီး Gemini ဖွင့်မည်</string>
+    <string name="manual_gemini_copy_only_btn">Copy သာလုပ်မည်</string>
+    <string name="manual_gemini_step2_title">အဆင့် (၂) — ဘာသာပြန်ချက် Paste &amp; စစ်ဆေးခြင်း</string>
+    <string name="manual_gemini_paste_hint">Gemini မှ ရလာသော ဘာသာပြန်စာသား သို့မဟုတ် JSON ရလဒ်ကို ဤနေရာတွင် Paste ထည့်ပါ…</string>
+    <string name="manual_gemini_paste_btn">Paste</string>
+    <string name="manual_gemini_check_passed">စစ်ဆေးမှု အောင်မြင်ပါပြီ — ဆက်လုပ်နိုင်ပါပြီ</string>
+    <string name="manual_gemini_line_match_badge">%1$d/%2$d စာကြောင်း ✓</string>
+    <string name="manual_gemini_line_mismatch_msg">%1$d/%2$d စာကြောင်း — စာကြောင်းအရေအတွက် မကိုက်ညီပါ (%2$d ကြောင်း ဖြစ်ရပါမည်)</string>
+    <string name="manual_gemini_line_waiting_msg">0/%1$d စာကြောင်း — Gemini ရလဒ်ကို Paste ထည့်ပါ</string>
+    <string name="manual_gemini_transcript_ready_count">Transcript %1$d စာကြောင်း (%2$s) အသင့်ဖြစ်ပါပြီ</string>
+    <string name="manual_gemini_continue_btn">ဆက်လုပ်မည်</string>
+    <string name="manual_gemini_stop_btn">ရပ်မည်</string>
+    <string name="manual_gemini_preparing">Transcript စာသား ပြင်ဆင်နေသည်…</string>
+    <string name="manual_gemini_msg_copied_opened">Transcript နှင့် Prompt ကို Copy ကူးပြီး Gemini ဖွင့်လိုက်ပါပြီ</string>
+    <string name="manual_gemini_msg_copied_only">Transcript နှင့် Prompt ကို Copy ကူးပြီးပါပြီ</string>
+    <string name="manual_gemini_msg_applied">Gemini ဘာသာပြန်ချက် (%1$d စာကြောင်း) ကို ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="manual_gemini_msg_stopped">Manual Gemini ဘာသာပြန်ခြင်းကို ရပ်တန့်လိုက်ပါပြီ</string>
+    <string name="manual_gemini_backup_hint">API Key ဖြင့် အလိုအလျောက် Recap စနစ်ကိုလည်း အပေါ်ခလုတ်ဖြင့် ဆက်လက်သုံးနိုင်ပါသည်</string>
+    <string name="manual_gemini_err_need_assembly_or_srt">ဗီဒီယိုဖိုင်မှ စာသားထုတ်ရန် Account ထဲတွင် AssemblyAI Key ထည့်ပါ (သို့) .srt ဖိုင် Import လုပ်ပါ</string>
+    <string name="manual_gemini_err_no_url_captions">ဤ URL တွင် Transcript / စာတန်းထိုး မတွေ့ပါ (စာသား Mode သို့မဟုတ် .srt ဖြင့် သုံးနိုင်ပါသည်)</string>
+    <string name="manual_gemini_json_meta_detected">JSON Metadata တွေ့ရှိသည်:</string>
 </resources>

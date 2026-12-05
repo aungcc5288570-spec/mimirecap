@@ -40,6 +40,11 @@ enum class NeuralVoiceEngineType(
         badge = "Acting Emotion",
         requiresKey = true,
     ),
+    NARA_MINI(
+        displayName = "Nara Mini v1",
+        badge = "Offline AI • မြန်မာ 4 Voices",
+        requiresKey = false,
+    ),
 }
 
 enum class GeminiTtsModelOption(
@@ -92,15 +97,31 @@ enum class VoiceGender(
     }
 }
 
+enum class VoiceCharacterStyle {
+    NEUTRAL,
+    STORY_WARM,
+    CINEMA_BASS,
+    VILLAIN_DARK,
+    ELDER_WARM,
+    YOUTH_HERO,
+    NEWS_CRISP,
+    SWEET_BRIGHT,
+    DRAMA_SOUL,
+    LIVELY_POP,
+}
+
 data class BurmeseVoiceTimbreProfile(
     val pitchMultiplier: Float = 1.0f,
     val rateMultiplier: Float = 1.0f,
     val googleFallbackPitch: Float = 1.0f,
     val warmthDb: Float = 0.0f,
     val clarityDb: Float = 0.0f,
+    val characterStyle: VoiceCharacterStyle = VoiceCharacterStyle.NEUTRAL,
 ) {
     val hasCustomEq: Boolean
-        get() = kotlin.math.abs(warmthDb) > 0.25f || kotlin.math.abs(clarityDb) > 0.25f
+        get() = characterStyle != VoiceCharacterStyle.NEUTRAL ||
+            kotlin.math.abs(warmthDb) > 0.25f ||
+            kotlin.math.abs(clarityDb) > 0.25f
 
     companion object {
         val NEUTRAL = BurmeseVoiceTimbreProfile()
@@ -138,6 +159,74 @@ sealed interface VoiceCloneUiState {
 object NeuralVoicePresets {
     val all: List<NeuralVoicePreset> = listOf(
         // =========================================================================
+        // Nara Mini v1 (`YeeNyunn/nara-mini-v1`) — Offline Burmese + English Kokoro
+        // =========================================================================
+        NeuralVoicePreset(
+            id = "nara_shoon",
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            label = "ရွှန်း Nara ♀",
+            subtitle = "Nara Mini v1 Offline AI — ကြည်လင်သဘာဝကျ Female",
+            isFemale = true,
+            voiceIdOrName = "shoon",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.00f,
+                rateMultiplier = 1.00f,
+                warmthDb = 1.0f,
+                clarityDb = 1.2f,
+                characterStyle = VoiceCharacterStyle.NEUTRAL,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "nara_thazin",
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            label = "သဇင် Nara ♀",
+            subtitle = "Nara Mini v1 Offline AI — ချိုသာနူးညံ့ Story & Drama",
+            isFemale = true,
+            voiceIdOrName = "thazin",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.02f,
+                rateMultiplier = 0.96f,
+                warmthDb = 2.4f,
+                clarityDb = 0.6f,
+                characterStyle = VoiceCharacterStyle.SWEET_BRIGHT,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "nara_ko_banyar",
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            label = "ကိုဗညား Nara ♂",
+            subtitle = "Nara Mini v1 Offline AI — ရင့်ကျက်နွေးထွေး Storyteller",
+            isFemale = false,
+            voiceIdOrName = "ko-banyar",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.98f,
+                rateMultiplier = 0.96f,
+                warmthDb = 2.6f,
+                clarityDb = 0.8f,
+                characterStyle = VoiceCharacterStyle.STORY_WARM,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "nara_htet_myat",
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            label = "ထက်မြတ် Nara ♂",
+            subtitle = "Nara Mini v1 Offline AI — တက်ကြွပြတ်သား Action & Recap",
+            isFemale = false,
+            voiceIdOrName = "htet-myat",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 1.02f,
+                rateMultiplier = 1.03f,
+                warmthDb = 0.8f,
+                clarityDb = 2.2f,
+                characterStyle = VoiceCharacterStyle.YOUTH_HERO,
+            ),
+        ),
+
+        // =========================================================================
         // Edge Free Neural Voices — Burmese Male Personas (Zero API Key Free!)
         // =========================================================================
         NeuralVoicePreset(
@@ -152,88 +241,128 @@ object NeuralVoicePresets {
                 pitchMultiplier = 0.92f,
                 rateMultiplier = 0.99f,
                 googleFallbackPitch = 0.69f,
-                warmthDb = 2.2f,
+                warmthDb = 1.6f,
                 clarityDb = 1.2f,
+                characterStyle = VoiceCharacterStyle.NEUTRAL,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_chan",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "ချမ်း Story (မြန်မာ ♂)",
-            subtitle = "ချမ်း (Chan) ပုံပြော/Recap အသံစတိုင် — တည်ငြိမ်ချောမွေ့ Narrative (Free)",
+            subtitle = "ချမ်း (Chan) ပုံပြော/Recap အသံစတိုင် — နွေးထွေးညှင်းသာ Narrative (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural#chan",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.90f,
-                rateMultiplier = 0.94f,
-                googleFallbackPitch = 0.68f,
-                warmthDb = 3.8f,
-                clarityDb = 0.8f,
+                pitchMultiplier = 0.85f,
+                rateMultiplier = 0.90f,
+                googleFallbackPitch = 0.67f,
+                warmthDb = 4.4f,
+                clarityDb = -0.5f,
+                characterStyle = VoiceCharacterStyle.STORY_WARM,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_minkhant",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "မင်းခန့် Deep (မြန်မာ ♂)",
-            subtitle = "မြန်မာ အမျိုးသား ဘေ့စ်အသံဩဩ — Cinema Thriller (Free)",
+            subtitle = "မြန်မာ အမျိုးသား ဘေ့စ်အသံဩဩ — Cinema Trailer Bass (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural#minkhant",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.82f,
-                rateMultiplier = 0.91f,
+                pitchMultiplier = 0.74f,
+                rateMultiplier = 0.88f,
+                googleFallbackPitch = 0.65f,
+                warmthDb = 5.6f,
+                clarityDb = -1.2f,
+                characterStyle = VoiceCharacterStyle.CINEMA_BASS,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_villain",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ဗီလိန် Dark (မြန်မာ ♂)",
+            subtitle = "Thriller & Mystery လူကြမ်း/လျှို့ဝှက် ဘေ့စ်သံမာမာ (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#villain",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.68f,
+                rateMultiplier = 0.84f,
                 googleFallbackPitch = 0.64f,
-                warmthDb = 5.0f,
-                clarityDb = -0.8f,
+                warmthDb = 5.2f,
+                clarityDb = 0.9f,
+                characterStyle = VoiceCharacterStyle.VILLAIN_DARK,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_elder",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "ဦးကြီး Elder (မြန်မာ ♂)",
+            subtitle = "လူကြီးသံ/ပုံပြောဆရာ အသံတည်ငြိမ် ရင့်ကျက် (Free)",
+            isFemale = false,
+            voiceIdOrName = "my-MM-ThihaNeural#elder",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.79f,
+                rateMultiplier = 0.83f,
+                googleFallbackPitch = 0.66f,
+                warmthDb = 3.9f,
+                clarityDb = -1.8f,
+                characterStyle = VoiceCharacterStyle.ELDER_WARM,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_kyawzin",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "ကျော်ဇင် Action (မြန်မာ ♂)",
-            subtitle = "မြန်မာ အမျိုးသားအသံ — Action & Anime သွက်သွက်လက်လက် (Free)",
+            subtitle = "လူငယ် Action & Anime အသံသွက်သွက် မြင့်မြင့် (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural#kyawzin",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.02f,
-                rateMultiplier = 1.10f,
+                pitchMultiplier = 1.12f,
+                rateMultiplier = 1.15f,
                 googleFallbackPitch = 0.76f,
-                warmthDb = 0.6f,
-                clarityDb = 3.8f,
+                warmthDb = 0.0f,
+                clarityDb = 4.6f,
+                characterStyle = VoiceCharacterStyle.YOUTH_HERO,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_kohtet",
             engine = NeuralVoiceEngineType.EDGE_TTS,
-            label = "ကိုထက် Story (မြန်မာ ♂)",
-            subtitle = "မြန်မာ အမျိုးသားအသံ — ညှင်းညှင်းသာသာ ပုံပြောလူသံ (Free)",
+            label = "ကိုထက် Soft (မြန်မာ ♂)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — ညှင်းညှင်းသာသာ Drama ခံစားချက် (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural#kohtet",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.86f,
-                rateMultiplier = 0.92f,
+                pitchMultiplier = 0.83f,
+                rateMultiplier = 0.89f,
                 googleFallbackPitch = 0.66f,
-                warmthDb = 4.2f,
-                clarityDb = -0.4f,
+                warmthDb = 4.0f,
+                clarityDb = -0.8f,
+                characterStyle = VoiceCharacterStyle.DRAMA_SOUL,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_aungmyo",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "အောင်မျိုး News (မြန်မာ ♂)",
-            subtitle = "မြန်မာ အမျိုးသားအသံ — သတင်းနှင့် Documentary ကြည်လင် (Free)",
+            subtitle = "မြန်မာ အမျိုးသားအသံ — သတင်းနှင့် Documentary ကြည်လင်ပြတ်သား (Free)",
             isFemale = false,
             voiceIdOrName = "my-MM-ThihaNeural#aungmyo",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.96f,
-                rateMultiplier = 1.04f,
+                pitchMultiplier = 1.02f,
+                rateMultiplier = 1.08f,
                 googleFallbackPitch = 0.73f,
-                warmthDb = 1.0f,
-                clarityDb = 4.2f,
+                warmthDb = -0.6f,
+                clarityDb = 4.8f,
+                characterStyle = VoiceCharacterStyle.NEWS_CRISP,
             ),
         ),
 
@@ -253,7 +382,8 @@ object NeuralVoicePresets {
                 rateMultiplier = 1.00f,
                 googleFallbackPitch = 1.00f,
                 warmthDb = 1.0f,
-                clarityDb = 1.5f,
+                clarityDb = 1.2f,
+                characterStyle = VoiceCharacterStyle.NEUTRAL,
             ),
         ),
         NeuralVoicePreset(
@@ -265,27 +395,46 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#maythu",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.09f,
-                rateMultiplier = 1.03f,
-                googleFallbackPitch = 1.09f,
-                warmthDb = 0.2f,
-                clarityDb = 3.4f,
+                pitchMultiplier = 1.15f,
+                rateMultiplier = 1.06f,
+                googleFallbackPitch = 1.14f,
+                warmthDb = -0.5f,
+                clarityDb = 4.2f,
+                characterStyle = VoiceCharacterStyle.SWEET_BRIGHT,
             ),
         ),
         NeuralVoicePreset(
             id = "edge_mm_sumyat",
             engine = NeuralVoiceEngineType.EDGE_TTS,
             label = "စုမြတ် Drama (မြန်မာ ♀)",
-            subtitle = "မြန်မာ အမျိုးသမီးအသံ — မေတ္တာဇာတ်လမ်း ခံစားချက်အပြည့် (Free)",
+            subtitle = "မြန်မာ အမျိုးသမီးအသံ — အသံဩနွေး ခံစားချက်အပြည့် (Free)",
             isFemale = true,
             voiceIdOrName = "my-MM-NilarNeural#sumyat",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 0.92f,
-                rateMultiplier = 0.91f,
+                pitchMultiplier = 0.82f,
+                rateMultiplier = 0.87f,
                 googleFallbackPitch = 0.95f,
+                warmthDb = 4.5f,
+                clarityDb = -1.0f,
+                characterStyle = VoiceCharacterStyle.DRAMA_SOUL,
+            ),
+        ),
+        NeuralVoicePreset(
+            id = "edge_mm_mamachill",
+            engine = NeuralVoiceEngineType.EDGE_TTS,
+            label = "မမ Chill (မြန်မာ ♀)",
+            subtitle = "ညဘက် Storyteller & Lifestyle နွေးထွေးအေးဆေးသံ (Free)",
+            isFemale = true,
+            voiceIdOrName = "my-MM-NilarNeural#mamachill",
+            isBurmeseNative = true,
+            timbre = BurmeseVoiceTimbreProfile(
+                pitchMultiplier = 0.90f,
+                rateMultiplier = 0.89f,
+                googleFallbackPitch = 0.96f,
                 warmthDb = 3.8f,
-                clarityDb = 0.0f,
+                clarityDb = 0.2f,
+                characterStyle = VoiceCharacterStyle.STORY_WARM,
             ),
         ),
         NeuralVoicePreset(
@@ -297,11 +446,12 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#hninwai",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.03f,
-                rateMultiplier = 1.05f,
-                googleFallbackPitch = 1.04f,
-                warmthDb = -0.5f,
-                clarityDb = 4.5f,
+                pitchMultiplier = 1.06f,
+                rateMultiplier = 1.08f,
+                googleFallbackPitch = 1.06f,
+                warmthDb = -1.2f,
+                clarityDb = 5.0f,
+                characterStyle = VoiceCharacterStyle.NEWS_CRISP,
             ),
         ),
         NeuralVoicePreset(
@@ -313,11 +463,12 @@ object NeuralVoicePresets {
             voiceIdOrName = "my-MM-NilarNeural#zarchi",
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
-                pitchMultiplier = 1.13f,
-                rateMultiplier = 1.12f,
-                googleFallbackPitch = 1.14f,
-                warmthDb = -0.6f,
-                clarityDb = 4.0f,
+                pitchMultiplier = 1.22f,
+                rateMultiplier = 1.16f,
+                googleFallbackPitch = 1.20f,
+                warmthDb = -1.2f,
+                clarityDb = 4.8f,
+                characterStyle = VoiceCharacterStyle.LIVELY_POP,
             ),
         ),
 
@@ -786,11 +937,13 @@ object NeuralVoicePresets {
         if (baseLower == "my-mm-nilarneural") return true
         val lower = cleaned.lowercase(java.util.Locale.US)
         return when {
+            lower.contains("shoon") || lower.contains("thazin") -> true
+            lower.contains("banyar") || lower.contains("htet-myat") -> false
             lower.contains("nilar") || lower.contains("maythu") || lower.contains("sumyat") ||
-                lower.contains("hninwai") || lower.contains("zarchi") -> true
+                lower.contains("hninwai") || lower.contains("zarchi") || lower.contains("mamachill") -> true
             lower.contains("thiha") || lower.contains("minkhant") || lower.contains("kyawzin") ||
-                lower.contains("kohtet") || lower.contains("aungmyo") ||
-                lower.contains("chan") || lower.contains("creator_story") -> false
+                lower.contains("kohtet") || lower.contains("aungmyo") || lower.contains("villain") ||
+                lower.contains("elder") || lower.contains("chan") || lower.contains("creator_story") -> false
             else -> com.example.data.EdgeFreeTtsClient.isLikelyFemaleVoiceName(cleaned)
         }
     }
@@ -823,6 +976,11 @@ object NeuralVoicePresets {
                 .firstOrNull()?.voiceIdOrName ?: NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID
             NeuralVoiceEngineType.OPENAI_TTS -> presetsForGender(engine, VoiceGender.fromProfile(profile))
                 .firstOrNull()?.voiceIdOrName ?: NeuralVoiceConfig.DEFAULT_OPENAI_VOICE
+            NeuralVoiceEngineType.NARA_MINI -> if (wantFemale) {
+                NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE
+            } else {
+                NeuralVoiceConfig.DEFAULT_NARA_VOICE_MALE
+            }
         }
     }
 }
@@ -830,6 +988,8 @@ object NeuralVoicePresets {
 data class NeuralVoiceConfig(
     val engine: NeuralVoiceEngineType = NeuralVoiceEngineType.EDGE_TTS,
     val edgeVoiceName: String = DEFAULT_EDGE_VOICE_MALE,
+    val naraVoiceId: String = DEFAULT_NARA_VOICE_FEMALE,
+    val readyNaraVoices: Set<String> = emptySet(),
     val geminiApiKey: String = "",
     val geminiTtsModel: GeminiTtsModelOption = GeminiTtsModelOption.FLASH_2_5_TTS,
     val geminiVoiceName: String = DEFAULT_GEMINI_VOICE,
@@ -885,6 +1045,9 @@ data class NeuralVoiceConfig(
             return "$compCode|$deEssCode"
         }
 
+    fun isNaraVoiceReady(voiceId: String): Boolean =
+        readyNaraVoices.any { it.equals(voiceId.trim(), ignoreCase = true) }
+
     fun isEngineReady(target: NeuralVoiceEngineType): Boolean = when (target) {
         NeuralVoiceEngineType.EDGE_TTS -> true
         NeuralVoiceEngineType.DEVICE_TTS -> true
@@ -893,6 +1056,7 @@ data class NeuralVoiceConfig(
         NeuralVoiceEngineType.ELEVENLABS -> hasElevenLabsKey
         NeuralVoiceEngineType.FISH_AUDIO -> hasFishKey
         NeuralVoiceEngineType.OPENAI_TTS -> hasOpenAiKey
+        NeuralVoiceEngineType.NARA_MINI -> isNaraVoiceReady(naraVoiceId) || readyNaraVoices.isNotEmpty()
     }
 
     /**
@@ -954,6 +1118,14 @@ data class NeuralVoiceConfig(
                     raw
                 }
             }
+            NeuralVoiceEngineType.NARA_MINI -> {
+                val raw = naraVoiceId.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
+                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else {
+                    raw
+                }
+            }
         }
     }
 
@@ -986,12 +1158,17 @@ data class NeuralVoiceConfig(
             NeuralVoiceEngineType.OPENAI_TTS -> {
                 NeuralVoicePresets.findPreset(NeuralVoiceEngineType.OPENAI_TTS, effectiveId)?.label ?: effectiveId
             }
+            NeuralVoiceEngineType.NARA_MINI -> {
+                NeuralVoicePresets.findPreset(NeuralVoiceEngineType.NARA_MINI, effectiveId)?.label ?: effectiveId
+            }
         }
     }
 
     companion object {
         const val DEFAULT_EDGE_VOICE_MALE = "my-MM-ThihaNeural"
         const val DEFAULT_EDGE_VOICE_FEMALE = "my-MM-NilarNeural"
+        const val DEFAULT_NARA_VOICE_MALE = "ko-banyar"
+        const val DEFAULT_NARA_VOICE_FEMALE = "shoon"
         const val DEFAULT_GEMINI_VOICE = "Charon"
         const val DEFAULT_GEMINI_VOICE_FEMALE = "Kore"
         const val DEFAULT_GEMINI_STYLE = ""

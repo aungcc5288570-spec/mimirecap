@@ -85,6 +85,7 @@ import com.example.data.GeminiApiKeyValidator
 import com.example.data.GeminiKeySlot
 import com.example.data.GeminiKeySlotStatus
 import com.example.data.GeminiModelOption
+import com.example.data.NaraVoiceDownloadState
 import com.example.data.WatchlistNoteEntity
 import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
@@ -96,6 +97,7 @@ import com.example.model.ElevenLabsModelOption
 import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePreset
 import com.example.model.ProjectDraft
 import com.example.model.VoiceCloneUiState
 import com.example.ui.theme.CrimsonErrorDark
@@ -826,6 +828,13 @@ fun AccountTab(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onDownloadAllNaraVoices: () -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
+    onDeleteNaraVoice: (String) -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
@@ -1188,6 +1197,13 @@ fun AccountTab(
             onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
             onToggleVoiceDeEsser = onToggleVoiceDeEsser,
             onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+            onSelectPresetAndPreview = onSelectPresetAndPreview,
+            naraDownloadStates = naraDownloadStates,
+            onSelectNaraVoice = onSelectNaraVoice,
+            onDownloadNaraVoice = onDownloadNaraVoice,
+            onDownloadAllNaraVoices = onDownloadAllNaraVoices,
+            onCancelNaraDownload = onCancelNaraDownload,
+            onDeleteNaraVoice = onDeleteNaraVoice,
         )
 
         // Persistent Auto Disclaimer settings

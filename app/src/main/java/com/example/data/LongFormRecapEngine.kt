@@ -1,9 +1,11 @@
 package com.example.data
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
 import com.example.model.LONG_FORM_THRESHOLD_MS
@@ -17,11 +19,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private const val LONG_FORM_TAG = "LongFormRecapEngine"
 
@@ -423,6 +427,85 @@ object LongFormRecapEngine {
         }.onFailure { e ->
             Log.w(LONG_FORM_TAG, "Failed extracting audio chunk $startMs..$endMs", e)
         }.getOrNull()
+    }
+
+    data class VideoSceneFrame(
+        val timestampLabel: String,
+        val timestampMs: Long,
+        val jpegBytes: ByteArray,
+    )
+
+    /**
+     * Samples chronological keyframes across `[startMs..endMs]` for a local video so Gemini can
+     * visually watch every scene across the timeline (even without an AssemblyAI speech key).
+     */
+    fun extractWindowedKeyframesJpeg(
+        context: Context,
+        videoUri: Uri,
+        startMs: Long,
+        endMs: Long,
+        frameCount: Int = 6,
+        maxDimensionPx: Int = 512,
+        jpegQuality: Int = 65,
+    ): List<VideoSceneFrame> {
+        val safeCount = frameCount.coerceIn(1, 14)
+        val safeStart = max(0L, startMs)
+        val safeEnd = max(safeStart + 1_000L, endMs)
+        val spanMs = safeEnd - safeStart
+        val safeMaxDim = maxDimensionPx.coerceIn(160, 1024)
+        val safeQuality = jpegQuality.coerceIn(35, 92)
+
+        return runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, videoUri)
+                val outFrames = ArrayList<VideoSceneFrame>(safeCount)
+                for (i in 0 until safeCount) {
+                    val fraction = (i + 0.5) / safeCount.toDouble()
+                    val sampleMs = (safeStart + (spanMs * fraction).roundToInt()).coerceIn(safeStart, safeEnd)
+                    val rawBmp = retriever.getFrameAtTime(
+                        sampleMs * 1_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    ) ?: continue
+
+                    var scaledBmp: Bitmap? = null
+                    try {
+                        val w = rawBmp.width.coerceAtLeast(1)
+                        val h = rawBmp.height.coerceAtLeast(1)
+                        val longest = max(w, h)
+                        val bmpToCompress = if (longest > safeMaxDim) {
+                            val ratio = safeMaxDim.toFloat() / longest.toFloat()
+                            val dstW = (w * ratio).roundToInt().coerceAtLeast(32)
+                            val dstH = (h * ratio).roundToInt().coerceAtLeast(32)
+                            Bitmap.createScaledBitmap(rawBmp, dstW, dstH, true).also { scaledBmp = it }
+                        } else {
+                            rawBmp
+                        }
+                        val baos = ByteArrayOutputStream(24_000)
+                        if (bmpToCompress.compress(Bitmap.CompressFormat.JPEG, safeQuality, baos)) {
+                            val bytes = baos.toByteArray()
+                            if (bytes.isNotEmpty()) {
+                                outFrames += VideoSceneFrame(
+                                    timestampLabel = SrtFormatter.formatDurationReadable(sampleMs),
+                                    timestampMs = sampleMs,
+                                    jpegBytes = bytes,
+                                )
+                            }
+                        }
+                    } finally {
+                        if (scaledBmp != null && scaledBmp !== rawBmp) {
+                            runCatching { scaledBmp?.recycle() }
+                        }
+                        runCatching { rawBmp.recycle() }
+                    }
+                }
+                outFrames
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.onFailure { e ->
+            Log.w(LONG_FORM_TAG, "Failed extracting video keyframes $startMs..$endMs", e)
+        }.getOrDefault(emptyList())
     }
 
     class AssemblyAiHttpException(

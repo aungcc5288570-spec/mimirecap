@@ -59,6 +59,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -74,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ApiKeyConfigState
 import com.example.data.ApiKeySource
+import com.example.data.NaraVoiceDownloadState
 import com.example.data.SrtFormatter
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
@@ -92,6 +95,7 @@ import com.example.model.HighlightMoment
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
+import com.example.model.NeuralVoicePreset
 import com.example.model.PacingMismatchStrategy
 import com.example.model.RecapResult
 import com.example.model.ScriptNarrativeTone
@@ -246,10 +250,17 @@ fun ResultSection(
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
     onPreviewVoiceSample: () -> Unit = {},
+    onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
     onToggleVoiceCompressor: (Boolean) -> Unit = {},
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
+    voiceVarietyCastEnabled: Boolean = false,
+    onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     smartFairUseConfig: SmartFairUseConfig = SmartFairUseConfig(),
     smartFairUseReport: SmartFairUseReport = SmartFairUseReport(),
     onSelectFairUsePlatform: (FairUsePlatformTarget) -> Unit = {},
@@ -393,10 +404,17 @@ fun ResultSection(
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
                     onPreviewVoiceSample = onPreviewVoiceSample,
+                    onSelectPresetAndPreview = onSelectPresetAndPreview,
                     onToggleVoiceCompressor = onToggleVoiceCompressor,
                     onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
                     onToggleVoiceDeEsser = onToggleVoiceDeEsser,
                     onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                    naraDownloadStates = naraDownloadStates,
+                    onSelectNaraVoice = onSelectNaraVoice,
+                    onDownloadNaraVoice = onDownloadNaraVoice,
+                    onCancelNaraDownload = onCancelNaraDownload,
+                    voiceVarietyCastEnabled = voiceVarietyCastEnabled,
+                    onToggleVoiceVarietyCast = onToggleVoiceVarietyCast,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
             } else {
@@ -515,10 +533,17 @@ fun ResultSection(
                     onSelectFishReferenceId = onSelectFishReferenceId,
                     onSelectOpenAiVoice = onSelectOpenAiVoice,
                     onPreviewVoiceSample = onPreviewVoiceSample,
+                    onSelectPresetAndPreview = onSelectPresetAndPreview,
                     onToggleVoiceCompressor = onToggleVoiceCompressor,
                     onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
                     onToggleVoiceDeEsser = onToggleVoiceDeEsser,
                     onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                    naraDownloadStates = naraDownloadStates,
+                    onSelectNaraVoice = onSelectNaraVoice,
+                    onDownloadNaraVoice = onDownloadNaraVoice,
+                    onCancelNaraDownload = onCancelNaraDownload,
+                    voiceVarietyCastEnabled = voiceVarietyCastEnabled,
+                    onToggleVoiceVarietyCast = onToggleVoiceVarietyCast,
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
 
@@ -1044,10 +1069,17 @@ private fun TtsListenPanel(
     onSelectFishReferenceId: (String) -> Unit = {},
     onSelectOpenAiVoice: (String) -> Unit = {},
     onPreviewVoiceSample: () -> Unit = {},
+    onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
     onToggleVoiceCompressor: (Boolean) -> Unit = {},
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
+    voiceVarietyCastEnabled: Boolean = false,
+    onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
 ) {
     Surface(
@@ -1135,7 +1167,74 @@ private fun TtsListenPanel(
                 onSelectGeminiVoice = onSelectGeminiVoice,
                 isPreviewSpeaking = ttsState.isSpeaking,
                 onPreviewVoice = onPreviewVoiceSample,
+                onSelectPresetAndPreview = onSelectPresetAndPreview,
+                naraDownloadStates = naraDownloadStates,
+                onSelectNaraVoice = onSelectNaraVoice,
+                onDownloadNaraVoice = onDownloadNaraVoice,
+                onCancelNaraDownload = onCancelNaraDownload,
             )
+
+            // Optional Auto Multi-Voice Cast Switch (distinct Burmese voices per dialogue/scene cue)
+            Surface(
+                color = if (voiceVarietyCastEnabled) PurpleTintDark else Obsidian900,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (voiceVarietyCastEnabled) Gold400.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleVoiceVarietyCast(!voiceVarietyCastEnabled) },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (voiceVarietyCastEnabled) Gold400 else PurpleAccent300,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.nv_multi_cast_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.nv_multi_cast_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = voiceVarietyCastEnabled,
+                        onCheckedChange = onToggleVoiceVarietyCast,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                            uncheckedThumbColor = Slate200,
+                            uncheckedTrackColor = Obsidian700,
+                        ),
+                        modifier = Modifier.testTag("voice_variety_cast_switch"),
+                    )
+                }
+            }
 
             // Speech Rate & Voice Pitch Controls
             Surface(

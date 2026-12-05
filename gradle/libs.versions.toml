@@ -42,6 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 generativeai = "0.9.0"
 media3 = "1.11.1"
+onnxruntimeAndroid = "1.22.0"
 
 
 [libraries]
@@ -100,6 +101,7 @@ generativeai = { group = "com.google.ai.client.generativeai", name = "generative
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 
 
 [plugins]

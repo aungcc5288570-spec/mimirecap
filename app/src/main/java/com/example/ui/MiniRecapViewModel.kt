@@ -36,7 +36,10 @@ import com.example.data.HardsubMaskStore
 import com.example.data.InlineScriptSrtEditorEngine
 import com.example.data.LocalApiKeyStore
 import com.example.data.LongFormRecapEngine
+import com.example.data.ManualGeminiTranslateEngine
 import com.example.data.MiniRecapDatabase
+import com.example.data.NaraMiniModelManager
+import com.example.data.NaraVoiceDownloadState
 import com.example.data.NeuralHybridTtsSpeaker
 import com.example.data.NeuralVoiceEngine
 import com.example.data.NeuralVoiceStore
@@ -106,6 +109,9 @@ import com.example.model.HighlightMoment
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.MAX_RECAP_DURATION_MS
+import com.example.model.ManualGeminiParsedResult
+import com.example.model.ManualGeminiWorkflowState
+import com.example.model.ManualTranscriptLine
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -194,6 +200,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val smartFairUseStore: SmartFairUseStore = SharedPreferencesSmartFairUseStore(application),
 ) : AndroidViewModel(application) {
 
+    private val naraMiniManager: NaraMiniModelManager = NaraMiniModelManager.getInstance(application)
+    val naraDownloadStates: StateFlow<Map<String, NaraVoiceDownloadState>> = naraMiniManager.downloadStates
+
     private val activeTtsSpeaker: TtsSpeaker = if (ttsSpeaker is NeuralHybridTtsSpeaker) {
         ttsSpeaker
     } else {
@@ -273,6 +282,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
     private val urlExtractor: UrlMetadataAndCaptionExtractor by lazy {
         UrlMetadataAndCaptionExtractor()
+    }
+    private val manualGeminiHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 
     private val _selectedTab = MutableStateFlow(DashboardTab.HOME)
@@ -399,9 +415,16 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _ttsPitch = MutableStateFlow(1.0f)
     val ttsPitch: StateFlow<Float> = _ttsPitch.asStateFlow()
 
+    private val _autoVoiceAfterRecap = MutableStateFlow(true)
+    val autoVoiceAfterRecap: StateFlow<Boolean> = _autoVoiceAfterRecap.asStateFlow()
+
+    private val _voiceVarietyCastEnabled = MutableStateFlow(false)
+    val voiceVarietyCastEnabled: StateFlow<Boolean> = _voiceVarietyCastEnabled.asStateFlow()
+
     private val _audioOutputState = MutableStateFlow<AudioOutputUiState>(AudioOutputUiState.Idle)
     val audioOutputState: StateFlow<AudioOutputUiState> = _audioOutputState.asStateFlow()
 
+    private var audioGenJob: Job? = null
     private val _isGeneratedAudioPlaying = MutableStateFlow(false)
     val isGeneratedAudioPlaying: StateFlow<Boolean> = _isGeneratedAudioPlaying.asStateFlow()
     private var generatedAudioPlayer: MediaPlayer? = null
@@ -459,12 +482,16 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
 
+    private val _manualGeminiState = MutableStateFlow(ManualGeminiWorkflowState())
+    val manualGeminiState: StateFlow<ManualGeminiWorkflowState> = _manualGeminiState.asStateFlow()
+
     private var currentDraftId: String = java.util.UUID.randomUUID().toString()
     private var autoSaveJob: Job? = null
     private var thumbnailFrameJob: Job? = null
     private var splitterThumbJob: Job? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var manualGeminiPrepareJob: Job? = null
     private var pendingSplitterClips: List<TimelineClip> = emptyList()
 
     private var nextClipSequence = 2
@@ -554,6 +581,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
     init {
         neuralVoiceStore.syncGeminiApiKey(apiKeyStore.getEffectiveGeminiKey().orEmpty())
         neuralVoiceStore.syncFromProfile(_selectedVoice.value)
+        neuralVoiceStore.updateReadyNaraVoices(naraMiniManager.getReadyVoices())
+        viewModelScope.launch {
+            naraMiniManager.downloadStates.collect { states ->
+                val ready = states.filterValues { it is NaraVoiceDownloadState.Ready }.keys
+                neuralVoiceStore.updateReadyNaraVoices(ready)
+            }
+        }
         checkForAppUpdate(manual = false)
     }
 
@@ -1524,6 +1558,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 generateSocialKit(skipRemoteInQuotaSaver = true)
                 analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
                 scheduleDraftAutoSave(immediate = true)
+                if (_autoVoiceAfterRecap.value && finalResult.paragraphs.isNotEmpty()) {
+                    generateAudioOutputWav(textOverride = finalResult.fullScript)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1554,8 +1591,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     private fun invalidateVoiceOutputs() {
+        audioGenJob?.cancel()
+        audioGenJob = null
         stopGeneratedAudioPlayback()
-        if (_audioOutputState.value is AudioOutputUiState.Ready) {
+        if (_audioOutputState.value !is AudioOutputUiState.Idle) {
             _audioOutputState.value = AudioOutputUiState.Idle
         }
         _syncedVoiceWavPath.value = null
@@ -1566,8 +1605,29 @@ class MiniRecapViewModel @JvmOverloads constructor(
         if (!ttsState.value.isSpeaking) return
         val paragraphs = resolvePlayableParagraphs()
         if (paragraphs.isNotEmpty()) {
+            speakParagraphListWithCast(paragraphs)
+        }
+    }
+
+    private fun speakParagraphListWithCast(paragraphs: List<String>) {
+        val cleaned = paragraphs.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+        val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
+        if (hybridSpeaker != null) {
+            val assignments = com.example.data.VoiceCastPlanner.planParagraphCast(
+                paragraphs = cleaned,
+                baseConfig = neuralVoiceStore.state.value,
+                baseProfile = _selectedVoice.value,
+                varietyCastEnabled = _voiceVarietyCastEnabled.value,
+            )
+            hybridSpeaker.speakCastParagraphsTuned(
+                assignments = assignments,
+                speechRateMultiplier = _ttsSpeechRate.value,
+                pitchMultiplier = _ttsPitch.value,
+            )
+        } else {
             activeTtsSpeaker.speakParagraphsTuned(
-                paragraphs = paragraphs,
+                paragraphs = cleaned,
                 profile = _selectedVoice.value,
                 speechRateMultiplier = _ttsSpeechRate.value,
                 pitchMultiplier = _ttsPitch.value,
@@ -1628,9 +1688,94 @@ class MiniRecapViewModel @JvmOverloads constructor(
         restartActiveSpeechIfPlaying()
     }
 
+    fun selectNaraVoice(voiceId: String) {
+        neuralVoiceStore.selectNaraVoice(voiceId)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.NARA_MINI, voiceId)
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
+    }
+
+    fun downloadNaraVoiceModel(voiceId: String) {
+        val cleanId = NaraMiniModelManager.sanitizeVoiceId(voiceId)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            naraMiniManager.downloadVoice(cleanId)
+                .onSuccess {
+                    neuralVoiceStore.updateReadyNaraVoices(naraMiniManager.getReadyVoices())
+                    neuralVoiceStore.selectNaraVoice(cleanId)
+                    syncProfileFromPresetOrName(NeuralVoiceEngineType.NARA_MINI, cleanId)
+                    neuralVoiceStore.selectEngine(NeuralVoiceEngineType.NARA_MINI)
+                    invalidateVoiceOutputs()
+                    _snackbarEvents.tryEmit(app.getString(R.string.nv_nara_download_success, cleanId))
+                }
+                .onFailure { err ->
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        _snackbarEvents.tryEmit(
+                            app.getString(R.string.nv_nara_download_failed, err.message ?: "Network error")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun downloadAllNaraVoiceModels() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            for (voiceId in NaraMiniModelManager.SUPPORTED_VOICES) {
+                if (!naraMiniManager.isVoiceReady(voiceId)) {
+                    val res = naraMiniManager.downloadVoice(voiceId)
+                    if (res.isFailure) {
+                        val err = res.exceptionOrNull()
+                        if (err is kotlinx.coroutines.CancellationException) break
+                    }
+                }
+            }
+            val ready = naraMiniManager.getReadyVoices()
+            neuralVoiceStore.updateReadyNaraVoices(ready)
+            if (ready.isNotEmpty()) {
+                neuralVoiceStore.selectEngine(NeuralVoiceEngineType.NARA_MINI)
+                invalidateVoiceOutputs()
+                _snackbarEvents.tryEmit(app.getString(R.string.nv_nara_download_success, "${ready.size}/4"))
+            }
+        }
+    }
+
+    fun cancelNaraDownload(voiceId: String) {
+        naraMiniManager.cancelDownload(voiceId)
+    }
+
+    fun deleteNaraVoiceModel(voiceId: String) {
+        viewModelScope.launch {
+            naraMiniManager.deleteVoice(voiceId)
+            neuralVoiceStore.updateReadyNaraVoices(naraMiniManager.getReadyVoices())
+            invalidateVoiceOutputs()
+        }
+    }
+
     fun updateGeminiVoiceActingStyle(style: String) {
         neuralVoiceStore.updateGeminiActingStyle(style)
         invalidateVoiceOutputs()
+    }
+
+    fun toggleAutoVoiceAfterRecap(enabled: Boolean) {
+        _autoVoiceAfterRecap.value = enabled
+    }
+
+    fun toggleVoiceVarietyCast(enabled: Boolean) {
+        if (_voiceVarietyCastEnabled.value == enabled) return
+        _voiceVarietyCastEnabled.value = enabled
+        invalidateVoiceOutputs()
+        restartActiveSpeechIfPlaying()
+    }
+
+    fun selectAndPreviewVoicePreset(
+        preset: NeuralVoicePreset,
+        sampleTextOverride: String? = null,
+    ) {
+        previewVoiceSample(
+            sampleTextOverride = sampleTextOverride,
+            presetOverride = preset,
+        )
     }
 
     fun previewVoiceSample(
@@ -1651,12 +1796,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 NeuralVoiceEngineType.ELEVENLABS -> neuralVoiceStore.selectElevenLabsVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.FISH_AUDIO -> neuralVoiceStore.selectFishReferenceId(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.OPENAI_TTS -> neuralVoiceStore.selectOpenAiVoice(presetOverride.voiceIdOrName)
+                NeuralVoiceEngineType.NARA_MINI -> neuralVoiceStore.selectNaraVoice(presetOverride.voiceIdOrName)
                 NeuralVoiceEngineType.DEVICE_TTS -> Unit
             }
             val matchedProfile = if (presetOverride.isFemale) BurmeseVoiceProfile.NILA else BurmeseVoiceProfile.THIHA
             _selectedVoice.value = matchedProfile
             _syncConfig.update { it.copy(voiceProfile = matchedProfile) }
-            _syncedVoiceWavPath.value = null
+            invalidateVoiceOutputs()
         } else if (ttsState.value.isSpeaking) {
             activeTtsSpeaker.stop()
             return
@@ -1960,12 +2106,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
         val paragraphs = resolvePlayableParagraphs()
         if (paragraphs.isEmpty()) return
-        activeTtsSpeaker.speakParagraphsTuned(
-            paragraphs = paragraphs,
-            profile = _selectedVoice.value,
-            speechRateMultiplier = _ttsSpeechRate.value,
-            pitchMultiplier = _ttsPitch.value,
-        )
+        speakParagraphListWithCast(paragraphs)
     }
 
     fun updateTtsSpeechRate(rate: Float) {
@@ -1984,12 +2125,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             .filter { it.isNotEmpty() }
             .ifEmpty { listOfNotNull(rawText.trim().takeIf { it.isNotEmpty() }) }
         if (paragraphs.isEmpty()) return
-        activeTtsSpeaker.speakParagraphsTuned(
-            paragraphs = paragraphs,
-            profile = _selectedVoice.value,
-            speechRateMultiplier = _ttsSpeechRate.value,
-            pitchMultiplier = _ttsPitch.value,
-        )
+        speakParagraphListWithCast(paragraphs)
     }
 
     private fun resolvePlayableParagraphs(): List<String> {
@@ -2069,13 +2205,24 @@ class MiniRecapViewModel @JvmOverloads constructor(
     // -------------------------------------------------------------------------
 
     fun generateAudioOutputWav(textOverride: String? = null) {
-        if (_audioOutputState.value is AudioOutputUiState.Generating) return
+        audioGenJob?.cancel()
         stopGeneratedAudioPlayback()
         val app = getApplication<Application>()
-        val chunks = if (!textOverride.isNullOrBlank()) {
-            textOverride.split(Regex("""\n\s*\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
+        val rawParagraphs = if (!textOverride.isNullOrBlank()) {
+            val trimmed = textOverride.trim()
+            val byDouble = trimmed.split(Regex("""\n\s*\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (byDouble.size > 1) {
+                byDouble
+            } else {
+                val bySingle = trimmed.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
+                if (bySingle.size > 1) bySingle else EdgeFreeTtsClient.splitTextForFreeTts(trimmed, maxChars = 360)
+            }
         } else {
             resolvePlayableParagraphs()
+        }
+
+        val chunks = rawParagraphs.flatMap { para ->
+            EdgeFreeTtsClient.splitTextForFreeTts(para, maxChars = 360).ifEmpty { listOf(para) }
         }
 
         if (chunks.isEmpty()) {
@@ -2083,70 +2230,108 @@ class MiniRecapViewModel @JvmOverloads constructor(
             return
         }
 
-        viewModelScope.launch {
+        val varietyCast = _voiceVarietyCastEnabled.value
+        val baseConfigSnapshot = neuralVoiceStore.state.value
+        val baseProfileSnapshot = _selectedVoice.value
+        val castAssignments = com.example.data.VoiceCastPlanner.planParagraphCast(
+            paragraphs = chunks,
+            baseConfig = baseConfigSnapshot,
+            baseProfile = baseProfileSnapshot,
+            varietyCastEnabled = varietyCast,
+        )
+
+        audioGenJob = viewModelScope.launch {
             _audioOutputState.value = AudioOutputUiState.Generating(
-                stepLabel = app.getString(R.string.audio_gen_generating),
-                progress = 0.08f,
+                stepLabel = "${app.getString(R.string.audio_gen_generating)} (0/${castAssignments.size})",
+                progress = 0.05f,
             )
             runCatching {
                 val outDir = File(app.cacheDir, "audio_output").apply { mkdirs() }
                 val pcmOut = ByteArrayOutputStream()
                 val mp3Out = ByteArrayOutputStream()
-                var allChunksHaveMp3 = true
-                var sampleRate = PcmWavUtils.TARGET_SAMPLE_RATE
+                var allChunksHaveMp3 = !varietyCast
+                var lockedSampleRate: Int? = null
                 var totalSamples = 0L
-                val profile = _selectedVoice.value
                 val rate = _ttsSpeechRate.value
                 val pitch = _ttsPitch.value
                 val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
 
-                chunks.forEachIndexed { idx, line ->
+                castAssignments.forEachIndexed { idx, assignment ->
                     val segWavFile = File(outDir, "tts_seg_${idx}.wav")
                     val segMp3File = File(outDir, "tts_seg_${idx}.mp3")
                     try {
-                        val synthesized = withContext(Dispatchers.IO) {
-                            if (hybridSpeaker != null) {
-                                hybridSpeaker.synthesizeCueToMp3AndWav(
-                                    text = line,
-                                    utteranceId = "synth_audio_out_$idx",
-                                    outWavFile = segWavFile,
-                                    outMp3File = segMp3File,
-                                    profile = profile,
-                                    speechRateMultiplier = rate,
-                                    pitchMultiplier = pitch,
-                                )
-                            } else {
-                                val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
-                                    text = line,
-                                    utteranceId = "synth_audio_out_$idx",
-                                    outFile = segWavFile,
-                                    profile = profile,
-                                    speechRateMultiplier = rate,
-                                    pitchMultiplier = pitch,
-                                )
-                                com.example.data.SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+                        var synthesized = com.example.data.SynthesizedAudioFiles(null, null)
+                        var lastSegErr: Throwable? = null
+                        for (attempt in 1..2) {
+                            if (attempt > 1) delay(220L)
+                            val attemptRes = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    if (hybridSpeaker != null) {
+                                        hybridSpeaker.synthesizeCueToMp3AndWav(
+                                            text = assignment.text,
+                                            utteranceId = "synth_audio_out_${idx}_$attempt",
+                                            outWavFile = segWavFile,
+                                            outMp3File = segMp3File,
+                                            profile = assignment.profile,
+                                            speechRateMultiplier = rate,
+                                            pitchMultiplier = pitch,
+                                            configOverride = assignment.config,
+                                        )
+                                    } else {
+                                        val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
+                                            text = assignment.text,
+                                            utteranceId = "synth_audio_out_${idx}_$attempt",
+                                            outFile = segWavFile,
+                                            profile = assignment.profile,
+                                            speechRateMultiplier = rate,
+                                            pitchMultiplier = pitch,
+                                        )
+                                        com.example.data.SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+                                    }
+                                }
                             }
+                            val res = attemptRes.getOrNull()
+                            if (res?.wavFile != null && res.wavFile.exists() && res.wavFile.length() > 44L) {
+                                synthesized = res
+                                break
+                            }
+                            lastSegErr = attemptRes.exceptionOrNull()
                         }
 
-                        val wavFile = synthesized.wavFile
-                        if (wavFile != null && wavFile.exists()) {
-                            val parsed = withContext(Dispatchers.IO) {
-                                PcmWavUtils.parseWavPcm(wavFile.readBytes())
-                            }
-                            if (parsed.samplesMono.isNotEmpty()) {
-                                sampleRate = parsed.sampleRate
-                                val buf = ByteArray(parsed.samplesMono.size * 2)
-                                for (i in parsed.samplesMono.indices) {
-                                    val s = parsed.samplesMono[i].toInt()
-                                    buf[i * 2] = (s and 0xFF).toByte()
-                                    buf[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
-                                }
-                                pcmOut.write(buf)
-                                val pauseSamples = (sampleRate * 0.25).toInt()
-                                pcmOut.write(ByteArray(pauseSamples * 2))
-                                totalSamples += parsed.samplesMono.size + pauseSamples
-                            }
+                        val wavFile = synthesized.wavFile?.takeIf { it.exists() && it.length() > 44L }
+                            ?: throw (lastSegErr ?: IllegalStateException("Audio synthesis dropped segment ${idx + 1}/${castAssignments.size}"))
+
+                        val parsed = withContext(Dispatchers.IO) {
+                            PcmWavUtils.parseWavPcm(wavFile.readBytes())
                         }
+                        require(parsed.samplesMono.isNotEmpty()) {
+                            "Decoded empty PCM samples on segment ${idx + 1}/${castAssignments.size}"
+                        }
+
+                        val targetRate = lockedSampleRate ?: parsed.sampleRate.also { lockedSampleRate = it }
+                        val uniformMono = if (parsed.sampleRate != targetRate) {
+                            withContext(Dispatchers.Default) {
+                                PcmWavUtils.resampleAndTimeScaleMono(
+                                    samples = parsed.samplesMono,
+                                    srcRate = parsed.sampleRate,
+                                    dstRate = targetRate,
+                                    speedFactor = 1.0f,
+                                )
+                            }
+                        } else {
+                            parsed.samplesMono
+                        }
+
+                        val buf = ByteArray(uniformMono.size * 2)
+                        for (i in uniformMono.indices) {
+                            val s = uniformMono[i].toInt()
+                            buf[i * 2] = (s and 0xFF).toByte()
+                            buf[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                        }
+                        pcmOut.write(buf)
+                        val pauseSamples = (targetRate * 0.20).toInt()
+                        pcmOut.write(ByteArray(pauseSamples * 2))
+                        totalSamples += uniformMono.size + pauseSamples
 
                         val mp3File = synthesized.mp3File
                         if (allChunksHaveMp3 && mp3File != null && mp3File.exists() && mp3File.length() > 0L) {
@@ -2169,11 +2354,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         runCatching { segMp3File.delete() }
                     }
                     _audioOutputState.value = AudioOutputUiState.Generating(
-                        stepLabel = app.getString(R.string.audio_gen_generating),
-                        progress = ((idx + 1).toFloat() / chunks.size.toFloat()).coerceIn(0.1f, 0.95f),
+                        stepLabel = "${app.getString(R.string.audio_gen_generating)} (${idx + 1}/${castAssignments.size})",
+                        progress = ((idx + 1).toFloat() / castAssignments.size.toFloat()).coerceIn(0.08f, 0.96f),
                     )
                 }
 
+                val finalSampleRate = lockedSampleRate ?: PcmWavUtils.TARGET_SAMPLE_RATE
                 if (totalSamples <= 0L) {
                     error(app.getString(R.string.tts_not_ready))
                 }
@@ -2187,23 +2373,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     null
                 }
                 withContext(Dispatchers.IO) {
-                    PcmWavUtils.writeWavPcmBytes(outWav, pcmOut.toByteArray(), sampleRate)
+                    PcmWavUtils.writeWavPcmBytes(outWav, pcmOut.toByteArray(), finalSampleRate)
                     if (outMp3 != null) {
                         outMp3.writeBytes(mp3BytesCombined)
                     }
                 }
-                val durationMs = (totalSamples * 1000L) / sampleRate.coerceAtLeast(1)
+                val durationMs = (totalSamples * 1000L) / finalSampleRate.coerceAtLeast(1)
+                val labelSuffix = if (varietyCast) " • Multi-Voice Cast" else ""
                 AudioOutputUiState.Ready(
                     wavFilePath = outWav.absolutePath,
                     mp3FilePath = outMp3?.absolutePath,
                     durationMs = durationMs,
-                    voiceName = neuralVoiceStore.state.value.activeVoiceLabel(profile),
-                    sampleRate = sampleRate,
-                    segmentCount = chunks.size,
+                    voiceName = "${baseConfigSnapshot.activeVoiceLabel(baseProfileSnapshot)}$labelSuffix",
+                    sampleRate = finalSampleRate,
+                    segmentCount = castAssignments.size,
                 )
             }.onSuccess { readyState ->
                 _audioOutputState.value = readyState
             }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.e(TAG, "Audio synthesis failed", e)
                 _audioOutputState.value = AudioOutputUiState.Error(
                     e.message ?: app.getString(R.string.tts_unavailable)
@@ -2235,8 +2423,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
             return
         }
         activeTtsSpeaker.stop()
-        val playablePath = ready.mp3FilePath?.takeIf { File(it).exists() && File(it).length() > 0L }
-            ?: ready.wavFilePath.takeIf { File(it).exists() && File(it).length() > 44L }
+        val playablePath = ready.wavFilePath.takeIf { File(it).exists() && File(it).length() > 44L }
+            ?: ready.mp3FilePath?.takeIf { File(it).exists() && File(it).length() > 0L }
             ?: return
 
         runCatching {
@@ -6239,6 +6427,343 @@ class MiniRecapViewModel @JvmOverloads constructor(
             errorMessage = null,
         )
         return candidate.copy(report = ViralPreCheckEngine.analyzeLocally(candidate))
+    }
+
+    // -------------------------------------------------------------------------
+    // Manual Gemini Translation (Copy -> Paste -> Line Check -> Continue)
+    // -------------------------------------------------------------------------
+
+    fun openManualGeminiTranslate(preferImportedSrt: Boolean = false) {
+        if (_uiState.value is RecapUiState.Processing) return
+        manualGeminiPrepareJob?.cancel()
+        val app = getApplication<Application>()
+        val activeToolUsed = _activeTool.value ?: DashboardTool.RECAP
+        val targetLang = _targetLanguage.value
+        val tone = _viralScriptConfig.value.narrativeTone
+        val importedDoc = _importedSrt.value
+
+        manualGeminiPrepareJob = viewModelScope.launch {
+            _manualGeminiState.value = ManualGeminiWorkflowState(
+                isOpen = true,
+                isPreparingTranscript = true,
+                prepareStatusMessage = app.getString(R.string.manual_gemini_preparing),
+            )
+
+            try {
+                var resolvedTitle = activeToolUsed.title
+                var resolvedDurationMs = 75_000L
+                val sourceLines: List<ManualTranscriptLine> = when {
+                    preferImportedSrt && importedDoc != null -> {
+                        resolvedTitle = importedDoc.sourceTitle
+                        resolvedDurationMs = importedDoc.totalDurationMs.coerceAtLeast(4_000L)
+                        val cappedCues = importedDoc.cues.filter { it.startMs < MAX_RECAP_DURATION_MS }
+                            .ifEmpty { importedDoc.cues }
+                        ManualGeminiTranslateEngine.fromCues(cappedCues)
+                    }
+
+                    _inputMode.value == InputMode.TEXT -> {
+                        val rawText = _textInput.value.trim()
+                        if (rawText.isEmpty() && importedDoc != null) {
+                            resolvedTitle = importedDoc.sourceTitle
+                            resolvedDurationMs = importedDoc.totalDurationMs.coerceAtLeast(4_000L)
+                            val cappedCues = importedDoc.cues.filter { it.startMs < MAX_RECAP_DURATION_MS }
+                                .ifEmpty { importedDoc.cues }
+                            ManualGeminiTranslateEngine.fromCues(cappedCues)
+                        } else if (rawText.isEmpty()) {
+                            throw IllegalStateException(app.getString(R.string.err_no_text_input))
+                        } else {
+                            val estDur = LongFormRecapEngine.estimateTextDurationMs(rawText, 75_000L)
+                            val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+                                originalDurationMs = estDur,
+                                windowMinutes = _chunkWindowMinutes.value,
+                                maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                            )
+                            val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
+                                rawText = rawText,
+                                originalDurationMs = cappedPlan.originalDurationMs,
+                                effectiveDurationMs = cappedPlan.effectiveDurationMs,
+                                maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                            )
+                            resolvedTitle = cappedText.lineSequence().firstOrNull().orEmpty().take(42)
+                                .ifBlank { activeToolUsed.title }
+                            resolvedDurationMs = cappedPlan.effectiveDurationMs
+                            ManualGeminiTranslateEngine.parseSourceTranscript(
+                                rawText = cappedText,
+                                estimatedDurationMs = resolvedDurationMs,
+                            )
+                        }
+                    }
+
+                    _inputMode.value == InputMode.URL -> {
+                        val trimmedUrl = _videoUrl.value.trim()
+                        if (trimmedUrl.isEmpty() || !isValidHttpUrl(trimmedUrl)) {
+                            throw IllegalStateException(app.getString(R.string.err_invalid_url))
+                        }
+                        val cached = (_urlInspectionState.value as? UrlInspectionState.Ready)
+                            ?.metadata
+                            ?.takeIf { it.url == trimmedUrl }
+                        val meta = cached ?: withContext(Dispatchers.IO) {
+                            urlExtractor.extract(trimmedUrl, preferredLanguage = targetLang).also { fetched ->
+                                _urlInspectionState.value = UrlInspectionState.Ready(fetched)
+                            }
+                        }
+                        resolvedTitle = meta.title.ifBlank { activeToolUsed.title }
+                        val rawDur = meta.durationMs?.takeIf { it > 0L }
+                            ?: LongFormRecapEngine.estimateTextDurationMs(meta.captionText.orEmpty(), 90_000L)
+                        val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+                            originalDurationMs = rawDur,
+                            windowMinutes = _chunkWindowMinutes.value,
+                            maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                        )
+                        resolvedDurationMs = cappedPlan.effectiveDurationMs
+
+                        if (meta.captionCues.isNotEmpty()) {
+                            val cappedCues = meta.captionCues.filter { it.startMs < MAX_RECAP_DURATION_MS }
+                                .ifEmpty { meta.captionCues }
+                            ManualGeminiTranslateEngine.fromCues(cappedCues)
+                        } else {
+                            val fallbackBody = meta.captionText?.takeIf { it.isNotBlank() }
+                                ?: meta.description?.takeIf { it.isNotBlank() }
+                                ?: throw IllegalStateException(app.getString(R.string.manual_gemini_err_no_url_captions))
+                            val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
+                                rawText = fallbackBody,
+                                originalDurationMs = cappedPlan.originalDurationMs,
+                                effectiveDurationMs = cappedPlan.effectiveDurationMs,
+                                maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                            )
+                            ManualGeminiTranslateEngine.parseSourceTranscript(
+                                rawText = cappedText,
+                                estimatedDurationMs = resolvedDurationMs,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        // InputMode.FILE: prefer imported SRT if user already loaded one, else extract audio + AssemblyAI
+                        val video = _selectedVideo.value
+                        if (importedDoc != null && video == null) {
+                            resolvedTitle = importedDoc.sourceTitle
+                            resolvedDurationMs = importedDoc.totalDurationMs.coerceAtLeast(4_000L)
+                            ManualGeminiTranslateEngine.fromCues(
+                                importedDoc.cues.filter { it.startMs < MAX_RECAP_DURATION_MS }
+                                    .ifEmpty { importedDoc.cues }
+                            )
+                        } else if (importedDoc != null && apiKeyStore.getOrderedActiveAssemblyKeys(false).isEmpty()) {
+                            resolvedTitle = importedDoc.sourceTitle
+                            resolvedDurationMs = (video?.durationMs ?: importedDoc.totalDurationMs)
+                                .coerceAtMost(MAX_RECAP_DURATION_MS)
+                            ManualGeminiTranslateEngine.fromCues(
+                                importedDoc.cues.filter { it.startMs < MAX_RECAP_DURATION_MS }
+                                    .ifEmpty { importedDoc.cues }
+                            )
+                        } else {
+                            val selected = video ?: throw IllegalStateException(app.getString(R.string.err_no_input))
+                            val assemblyKeys = apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = true)
+                            if (assemblyKeys.isEmpty()) {
+                                throw IllegalStateException(app.getString(R.string.manual_gemini_err_need_assembly_or_srt))
+                            }
+                            resolvedTitle = selected.displayName.substringBeforeLast('.').ifBlank { selected.displayName }
+                            val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
+                                originalDurationMs = selected.durationMs,
+                                windowMinutes = _chunkWindowMinutes.value,
+                                maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                            )
+                            resolvedDurationMs = cappedPlan.effectiveDurationMs
+                            val windows = cappedPlan.windows
+                            val windowTexts = withContext(Dispatchers.IO) {
+                                windows.mapIndexedNotNull { idx, win ->
+                                    _manualGeminiState.update {
+                                        it.copy(
+                                            prepareStatusMessage = "Transcribing ${idx + 1}/${windows.size} (${win.label})…",
+                                        )
+                                    }
+                                    val wav = LongFormRecapEngine.extractWindowedMonoWav(
+                                        context = app,
+                                        videoUri = selected.uri,
+                                        startMs = win.startMs,
+                                        endMs = win.endMs,
+                                        applyVadSilenceTrim = _turboConfig.value.enableVadSilenceSkip,
+                                    ) ?: return@mapIndexedNotNull null
+                                    try {
+                                        val transcript = LongFormRecapEngine.transcribeWithAssemblyAiFailover(
+                                            wavFile = wav,
+                                            candidateKeys = assemblyKeys,
+                                            httpClient = manualGeminiHttpClient,
+                                            onKeyLimitReached = { slotIdx, _ ->
+                                                if (slotIdx >= 0) apiKeyStore.markAssemblyKeyLimited(slotIdx)
+                                            },
+                                        )
+                                        (win.startMs to win.endMs) to transcript
+                                    } finally {
+                                        runCatching { wav.delete() }
+                                    }
+                                }
+                            }
+                            ManualGeminiTranslateEngine.buildTimedTranscriptFromWindowTexts(windowTexts)
+                        }
+                    }
+                }
+
+                if (sourceLines.isEmpty()) {
+                    throw IllegalStateException(app.getString(R.string.err_no_text_input))
+                }
+
+                val payload = ManualGeminiTranslateEngine.buildCopyPromptPayload(
+                    sourceLines = sourceLines,
+                    sourceTitle = resolvedTitle,
+                    targetLanguage = targetLang,
+                    toolUsed = activeToolUsed,
+                    narrativeTone = tone,
+                )
+                val parsed = ManualGeminiTranslateEngine.parseAndValidatePastedResult("", sourceLines)
+
+                _manualGeminiState.value = ManualGeminiWorkflowState(
+                    isOpen = true,
+                    isPreparingTranscript = false,
+                    prepareStatusMessage = null,
+                    prepareError = null,
+                    sourceTitle = resolvedTitle,
+                    sourceDurationMs = resolvedDurationMs,
+                    hasTimestamps = sourceLines.any { it.hasTimestamp },
+                    sourceLines = sourceLines,
+                    copyPayloadText = payload,
+                    hasCopiedToGemini = false,
+                    pastedResponseText = "",
+                    parsedResult = parsed,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Manual Gemini transcript preparation failed", e)
+                _manualGeminiState.value = ManualGeminiWorkflowState(
+                    isOpen = true,
+                    isPreparingTranscript = false,
+                    prepareError = e.message?.takeIf { it.isNotBlank() }
+                        ?: app.getString(R.string.err_processing_failed),
+                )
+            }
+        }
+    }
+
+    fun updateManualGeminiPastedResponse(text: String) {
+        _manualGeminiState.update { current ->
+            val parsed = ManualGeminiTranslateEngine.parseAndValidatePastedResult(
+                rawPastedText = text,
+                sourceLines = current.sourceLines,
+            )
+            current.copy(
+                pastedResponseText = text,
+                parsedResult = parsed,
+            )
+        }
+    }
+
+    fun markManualGeminiCopied(openedExternal: Boolean) {
+        val app = getApplication<Application>()
+        _manualGeminiState.update { it.copy(hasCopiedToGemini = true) }
+        _snackbarEvents.tryEmit(
+            app.getString(
+                if (openedExternal) R.string.manual_gemini_msg_copied_opened
+                else R.string.manual_gemini_msg_copied_only
+            )
+        )
+    }
+
+    fun applyManualGeminiTranslationAndContinue() {
+        val state = _manualGeminiState.value
+        val parsed = state.parsedResult
+        if (!parsed.isPassed || parsed.translatedLines.isEmpty()) return
+
+        val app = getApplication<Application>()
+        activeTtsSpeaker.stop()
+        _isTimelinePlaying.value = false
+        _playheadMs.value = 0L
+        lastTriggeredCueIndex = null
+        _measuredCueDurations.value = emptyMap()
+        _syncedVoiceWavPath.value = null
+        _muxExportState.value = MuxExportState.Idle
+        _isInlineEditMode.value = false
+        _hasScriptEdits.value = false
+        _rewritingCueIndex.value = null
+
+        val cues = ManualGeminiTranslateEngine.buildCuesFromVerifiedTranslation(
+            sourceLines = state.sourceLines,
+            translatedLines = parsed.translatedLines,
+            fallbackDurationMs = state.sourceDurationMs.coerceAtLeast(15_000L),
+        )
+        val totalDurationMs = maxOf(
+            state.sourceDurationMs,
+            cues.maxOfOrNull { it.endMs } ?: 0L,
+            15_000L,
+        ).coerceAtMost(MAX_RECAP_DURATION_MS)
+        val activeToolUsed = _activeTool.value ?: DashboardTool.RECAP
+        val resolvedTitle = parsed.extractedTitle?.takeIf { it.isNotBlank() }
+            ?: state.sourceTitle.ifBlank { activeToolUsed.title }
+
+        val rawResult = RecapResult(
+            sourceTitle = resolvedTitle,
+            durationMs = totalDurationMs,
+            paragraphs = parsed.translatedLines,
+            srtCues = cues,
+            srtContent = SrtFormatter.renderSrt(cues),
+            isDemoOutput = false,
+            toolUsed = activeToolUsed,
+            targetLanguage = _targetLanguage.value,
+            processedChunkCount = 1,
+        )
+
+        _rawSuccessResult = rawResult
+        _initialRawSuccessResult = rawResult
+        _editableCues.value = InlineScriptSrtEditorEngine.ensureAlignedCues(rawResult)
+        val finalResult = AutoDisclaimerFormatter.applyToRecapResult(rawResult, disclaimerConfig.value)
+        _uiState.value = RecapUiState.Success(finalResult)
+        _segmentSourceDraft.value = finalResult.fullScript
+        _contentSegments.value = SrtFormatter.splitContentIntoSegments(
+            rawText = finalResult.fullScript,
+            targetParts = _segmentTargetCount.value,
+            totalDurationMs = finalResult.durationMs,
+            existingCues = finalResult.srtCues,
+        )
+
+        val socialKit = ManualGeminiTranslateEngine.buildSocialKitFromManualGemini(
+            parsed = parsed,
+            recapResult = finalResult,
+            platform = _selectedSocialPlatform.value,
+        )
+        _socialKitState.value = SocialKitUiState.Ready(socialKit)
+
+        // Seed Thumbnail headline/suggestions cleanly if JSON title was provided (preserving 9:16 design untouched)
+        if (!parsed.extractedTitle.isNullOrBlank()) {
+            _thumbnailMakerState.update { thumb ->
+                val newHeadline = parsed.extractedTitle.trim()
+                val mergedSuggestions = listOf(newHeadline) + thumb.aiSuggestions.filterNot {
+                    it.equals(newHeadline, ignoreCase = true)
+                }
+                thumb.copy(
+                    headlineText = newHeadline,
+                    aiSuggestions = mergedSuggestions.take(6),
+                )
+            }
+        }
+
+        analyzeViralHooksAndScript(skipRemoteInQuotaSaver = true)
+        scheduleDraftAutoSave(immediate = true)
+        _manualGeminiState.update { it.copy(isOpen = false) }
+        _snackbarEvents.tryEmit(app.getString(R.string.manual_gemini_msg_applied, parsed.actualLineCount))
+
+        if (_autoVoiceAfterRecap.value && finalResult.paragraphs.isNotEmpty()) {
+            generateAudioOutputWav(textOverride = finalResult.fullScript)
+        }
+    }
+
+    fun stopManualGeminiWorkflow() {
+        manualGeminiPrepareJob?.cancel()
+        manualGeminiPrepareJob = null
+        val wasOpen = _manualGeminiState.value.isOpen
+        _manualGeminiState.value = ManualGeminiWorkflowState()
+        if (wasOpen) {
+            _snackbarEvents.tryEmit(getApplication<Application>().getString(R.string.manual_gemini_msg_stopped))
+        }
     }
 
     private fun isValidHttpUrl(url: String): Boolean {

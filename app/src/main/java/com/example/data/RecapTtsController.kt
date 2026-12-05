@@ -193,8 +193,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                                 pendingSyntheses.remove(utteranceId)?.complete(true)
                                 if (utteranceId.startsWith("synth_")) return
                             }
-                            val idx = parseParagraphIndex(utteranceId)
-                            if (idx != null && idx >= totalParagraphsCount - 1) {
+                            if (isFinalUtteranceForLastParagraph(utteranceId)) {
                                 _state.update {
                                     it.copy(
                                         isSpeaking = false,
@@ -348,12 +347,23 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         }
 
         engine.stop()
+        var isFirstUtterance = true
         cleaned.forEachIndexed { index, paragraph ->
-            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val params = Bundle().apply {
-                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "para_$index")
+            val subChunks = EdgeFreeTtsClient.splitTextForFreeTts(paragraph, maxChars = 360)
+                .ifEmpty { listOf(paragraph) }
+            subChunks.forEachIndexed { subIdx, subText ->
+                val queueMode = if (isFirstUtterance) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                isFirstUtterance = false
+                val uttId = if (subChunks.size == 1) {
+                    "para_$index"
+                } else {
+                    "para_${index}_${subIdx}_${subChunks.size}"
+                }
+                val params = Bundle().apply {
+                    putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId)
+                }
+                engine.speak(subText, queueMode, params, uttId)
             }
-            engine.speak(paragraph, queueMode, params, "para_$index")
         }
     }
 
@@ -437,12 +447,76 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         outFile.parentFile?.mkdirs()
         if (outFile.exists()) outFile.delete()
 
+        val subChunks = EdgeFreeTtsClient.splitTextForFreeTts(cleaned, maxChars = 360)
+            .ifEmpty { listOf(cleaned) }
+
+        if (subChunks.size == 1) {
+            return synthesizeSingleUtteranceToWav(
+                engine = engine,
+                text = subChunks[0],
+                utteranceId = utteranceId,
+                outFile = outFile,
+            )
+        }
+
+        val tempParts = mutableListOf<File>()
+        try {
+            val partSamplesList = mutableListOf<ShortArray>()
+            var lockedRate: Int? = null
+            for ((idx, subText) in subChunks.withIndex()) {
+                val partFile = File(outFile.parentFile ?: appContext.cacheDir, "${outFile.nameWithoutExtension}_p$idx.wav")
+                tempParts += partFile
+                val okFile = synthesizeSingleUtteranceToWav(
+                    engine = engine,
+                    text = subText,
+                    utteranceId = "${utteranceId}_p$idx",
+                    outFile = partFile,
+                ) ?: return null
+                val parsed = runCatching { PcmWavUtils.parseWavPcm(okFile.readBytes()) }.getOrNull()
+                    ?.takeIf { it.samplesMono.isNotEmpty() } ?: return null
+                val targetRate = lockedRate ?: parsed.sampleRate.also { lockedRate = it }
+                val normalized = if (parsed.sampleRate != targetRate) {
+                    PcmWavUtils.resampleAndTimeScaleMono(
+                        samples = parsed.samplesMono,
+                        srcRate = parsed.sampleRate,
+                        dstRate = targetRate,
+                        speedFactor = 1.0f,
+                    )
+                } else {
+                    parsed.samplesMono
+                }
+                if (partSamplesList.isNotEmpty()) {
+                    partSamplesList += ShortArray((targetRate * 70) / 1000)
+                }
+                partSamplesList += normalized
+            }
+            val finalRate = lockedRate ?: return null
+            val merged = ShortArray(partSamplesList.sumOf { it.size })
+            var cursor = 0
+            partSamplesList.forEach { block ->
+                block.copyInto(merged, destinationOffset = cursor)
+                cursor += block.size
+            }
+            PcmWavUtils.writeWavFile(outFile, merged, finalRate)
+            return if (outFile.exists() && outFile.length() > 44L) outFile else null
+        } finally {
+            tempParts.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    private suspend fun synthesizeSingleUtteranceToWav(
+        engine: TextToSpeech,
+        text: String,
+        utteranceId: String,
+        outFile: File,
+    ): File? {
+        if (outFile.exists()) outFile.delete()
         val deferred = CompletableDeferred<Boolean>()
         pendingSyntheses[utteranceId] = deferred
 
         val params = Bundle()
         val enqueueStatus = runCatching {
-            engine.synthesizeToFile(cleaned, params, outFile, utteranceId)
+            engine.synthesizeToFile(text, params, outFile, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
 
         if (enqueueStatus != TextToSpeech.SUCCESS) {
@@ -450,7 +524,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             return null
         }
 
-        val completed = withTimeoutOrNull(15_000L) { deferred.await() } ?: false
+        val completed = withTimeoutOrNull(25_000L) { deferred.await() } ?: false
         pendingSyntheses.remove(utteranceId)
         return if (completed && outFile.exists() && outFile.length() > 44L) outFile else null
     }
@@ -516,6 +590,18 @@ class RecapTtsController(context: Context) : TtsSpeaker {
 
     private fun parseParagraphIndex(utteranceId: String?): Int? {
         if (utteranceId == null || !utteranceId.startsWith("para_")) return null
-        return utteranceId.removePrefix("para_").toIntOrNull()
+        val rest = utteranceId.removePrefix("para_")
+        return rest.substringBefore('_').toIntOrNull()
+    }
+
+    private fun isFinalUtteranceForLastParagraph(utteranceId: String?): Boolean {
+        if (utteranceId == null || !utteranceId.startsWith("para_")) return false
+        val parts = utteranceId.removePrefix("para_").split('_')
+        val paraIdx = parts.getOrNull(0)?.toIntOrNull() ?: return false
+        if (paraIdx < totalParagraphsCount - 1) return false
+        if (parts.size < 3) return true
+        val subIdx = parts[1].toIntOrNull() ?: return true
+        val subTotal = parts[2].toIntOrNull() ?: return true
+        return subIdx >= subTotal - 1
     }
 }

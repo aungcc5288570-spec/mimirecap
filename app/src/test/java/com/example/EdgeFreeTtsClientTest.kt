@@ -72,7 +72,7 @@ class EdgeFreeTtsClientTest {
     @Test
     fun freeVoicePresetsAndFallbackMapping_supportOnlyBurmeseMaleAndFemaleVoicesWithoutKeys() {
         val edgePresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.EDGE_TTS)
-        assertEquals(11, edgePresets.size)
+        assertEquals(14, edgePresets.size)
         assertTrue(edgePresets.all { it.isBurmeseNative && it.voiceIdOrName.startsWith("my-MM-") })
         val burmeseMale = NeuralVoicePresets.presetsForGender(
             engine = NeuralVoiceEngineType.EDGE_TTS,
@@ -84,8 +84,8 @@ class EdgeFreeTtsClientTest {
             gender = com.example.model.VoiceGender.FEMALE,
             burmeseOnly = true,
         )
-        assertEquals(6, burmeseMale.size)
-        assertEquals(5, burmeseFemale.size)
+        assertEquals(8, burmeseMale.size)
+        assertEquals(6, burmeseFemale.size)
         assertTrue(burmeseMale.all { !it.isFemale && it.isBurmeseNative })
         assertTrue(burmeseFemale.all { it.isFemale && it.isBurmeseNative })
         assertTrue(edgePresets.any { it.voiceIdOrName == "my-MM-ThihaNeural#minkhant" })
@@ -99,8 +99,8 @@ class EdgeFreeTtsClientTest {
             )
         )
         val chanTimbre = EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#chan")
-        assertEquals(0.90f, chanTimbre.pitchMultiplier, 0.001f)
-        assertEquals(0.94f, chanTimbre.rateMultiplier, 0.001f)
+        assertEquals(0.85f, chanTimbre.pitchMultiplier, 0.001f)
+        assertEquals(0.90f, chanTimbre.rateMultiplier, 0.001f)
         assertEquals("my-MM-ThihaNeural", EdgeFreeTtsClient.baseVoiceId("my-MM-ThihaNeural#chan"))
 
         val defaultConfig = NeuralVoiceConfig()

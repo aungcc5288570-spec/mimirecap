@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.NaraVoiceDownloadState
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ElevenLabsModelOption
 import com.example.model.GeminiTtsModelOption
@@ -116,6 +117,11 @@ fun NeuralVoiceQuickBar(
     onSelectGeminiVoice: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
     onPreviewVoice: () -> Unit = {},
+    onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
 ) {
     Surface(
         color = Obsidian900,
@@ -205,6 +211,7 @@ fun NeuralVoiceQuickBar(
                                     engine == NeuralVoiceEngineType.DEVICE_TTS ||
                                         engine == NeuralVoiceEngineType.EDGE_TTS ||
                                         ready -> engine.badge
+                                    engine == NeuralVoiceEngineType.NARA_MINI -> stringResource(R.string.nv_nara_badge_not_downloaded)
                                     else -> stringResource(R.string.nv_free_fallback_badge)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -272,11 +279,24 @@ fun NeuralVoiceQuickBar(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        when (config.engine) {
-                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
-                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
-                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
-                                            else -> Unit
+                                        val clonePreset = NeuralVoicePreset(
+                                            id = "clone_${clone.voiceId}",
+                                            engine = clone.provider,
+                                            label = clone.name,
+                                            subtitle = "",
+                                            isFemale = NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId),
+                                            voiceIdOrName = clone.voiceId,
+                                            isBurmeseNative = true,
+                                        )
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(clonePreset)
+                                        } else {
+                                            when (config.engine) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(clone.voiceId)
+                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(clone.voiceId)
+                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(clone.voiceId)
+                                                else -> Unit
+                                            }
                                         }
                                     }
                                     .testTag("nv_clone_chip_${clone.voiceId}"),
@@ -334,14 +354,19 @@ fun NeuralVoiceQuickBar(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        when (config.engine) {
-                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            when (config.engine) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.NARA_MINI -> onSelectNaraVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                            }
                                         }
                                     }
                                     .testTag("nv_preset_chip_${preset.id}"),
@@ -384,14 +409,19 @@ fun NeuralVoiceQuickBar(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        when (config.engine) {
-                                            NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                            NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            when (config.engine) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.NARA_MINI -> onSelectNaraVoice(preset.voiceIdOrName)
+                                                NeuralVoiceEngineType.DEVICE_TTS -> Unit
+                                            }
                                         }
                                     }
                                     .testTag("nv_preset_chip_${preset.id}"),
@@ -408,7 +438,14 @@ fun NeuralVoiceQuickBar(
                     }
                 }
 
-                if (!config.isEngineReady(config.engine)) {
+                if (config.engine == NeuralVoiceEngineType.NARA_MINI && !config.isNaraVoiceReady(activeId)) {
+                    NaraMiniInlineDownloadBanner(
+                        activeVoiceId = activeId,
+                        downloadState = naraDownloadStates[activeId],
+                        onDownloadVoice = onDownloadNaraVoice,
+                        onCancelDownload = onCancelNaraDownload,
+                    )
+                } else if (!config.isEngineReady(config.engine)) {
                     Surface(
                         color = GoldTintDark,
                         shape = RoundedCornerShape(8.dp),
@@ -495,6 +532,10 @@ fun PreRecapVoicePreviewCard(
     onStopPreview: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onSelectEdgeVoice: (String) -> Unit = {},
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
 ) {
     val defaultSample = stringResource(R.string.nv_preview_default_sample)
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -677,6 +718,7 @@ fun PreRecapVoicePreviewCard(
                                             engine == NeuralVoiceEngineType.DEVICE_TTS ||
                                                 engine == NeuralVoiceEngineType.EDGE_TTS ||
                                                 ready -> engine.badge
+                                            engine == NeuralVoiceEngineType.NARA_MINI -> stringResource(R.string.nv_nara_badge_not_downloaded)
                                             else -> stringResource(R.string.nv_free_fallback_badge)
                                         },
                                         style = MaterialTheme.typography.labelSmall,
@@ -840,15 +882,6 @@ fun PreRecapVoicePreviewCard(
                                             .clip(CircleShape)
                                             .minimumInteractiveComponentSize()
                                             .clickable(enabled = enabled) {
-                                                when (preset.engine) {
-                                                    NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.DEVICE_TTS -> Unit
-                                                }
                                                 onPreviewSample(sampleDraft, preset)
                                             }
                                             .testTag("prerecap_preset_${preset.id}"),
@@ -902,15 +935,6 @@ fun PreRecapVoicePreviewCard(
                                             .clip(CircleShape)
                                             .minimumInteractiveComponentSize()
                                             .clickable(enabled = enabled) {
-                                                when (preset.engine) {
-                                                    NeuralVoiceEngineType.EDGE_TTS -> onSelectEdgeVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.GEMINI_TTS -> onSelectGeminiVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.AZURE_NEURAL_MM -> onSelectAzureVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.ELEVENLABS -> onSelectElevenLabsVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.FISH_AUDIO -> onSelectFishReferenceId(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.OPENAI_TTS -> onSelectOpenAiVoice(preset.voiceIdOrName)
-                                                    NeuralVoiceEngineType.DEVICE_TTS -> Unit
-                                                }
                                                 onPreviewSample(sampleDraft, preset)
                                             }
                                             .testTag("prerecap_preset_${preset.id}"),
@@ -938,7 +962,14 @@ fun PreRecapVoicePreviewCard(
                             }
                         }
 
-                        if (!config.isEngineReady(config.engine)) {
+                        if (config.engine == NeuralVoiceEngineType.NARA_MINI && !config.isNaraVoiceReady(currentId)) {
+                            NaraMiniInlineDownloadBanner(
+                                activeVoiceId = currentId,
+                                downloadState = naraDownloadStates[currentId],
+                                onDownloadVoice = onDownloadNaraVoice,
+                                onCancelDownload = onCancelNaraDownload,
+                            )
+                        } else if (!config.isEngineReady(config.engine)) {
                             Surface(
                                 color = GoldTintDark,
                                 shape = RoundedCornerShape(8.dp),
@@ -1101,6 +1132,13 @@ fun NeuralVoiceAccountCard(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onDownloadAllNaraVoices: () -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
+    onDeleteNaraVoice: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -1795,17 +1833,30 @@ fun NeuralVoiceAccountCard(
                                     .clip(RoundedCornerShape(8.dp))
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        when (clone.provider) {
-                                            NeuralVoiceEngineType.EDGE_TTS -> {
-                                                onSelectEdgeVoice(clone.voiceId)
-                                                onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
-                                            }
-                                            NeuralVoiceEngineType.FISH_AUDIO -> {
-                                                onSelectEngine(NeuralVoiceEngineType.FISH_AUDIO)
-                                            }
-                                            else -> {
-                                                onSelectElevenLabsVoice(clone.voiceId)
-                                                onSelectEngine(NeuralVoiceEngineType.ELEVENLABS)
+                                        val clonePreset = NeuralVoicePreset(
+                                            id = "clone_${clone.voiceId}",
+                                            engine = clone.provider,
+                                            label = clone.name,
+                                            subtitle = "",
+                                            isFemale = NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId),
+                                            voiceIdOrName = clone.voiceId,
+                                            isBurmeseNative = true,
+                                        )
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(clonePreset)
+                                        } else {
+                                            when (clone.provider) {
+                                                NeuralVoiceEngineType.EDGE_TTS -> {
+                                                    onSelectEdgeVoice(clone.voiceId)
+                                                    onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                                }
+                                                NeuralVoiceEngineType.FISH_AUDIO -> {
+                                                    onSelectEngine(NeuralVoiceEngineType.FISH_AUDIO)
+                                                }
+                                                else -> {
+                                                    onSelectElevenLabsVoice(clone.voiceId)
+                                                    onSelectEngine(NeuralVoiceEngineType.ELEVENLABS)
+                                                }
                                             }
                                         }
                                     },
@@ -1850,6 +1901,19 @@ fun NeuralVoiceAccountCard(
                     }
                 }
             }
+
+            // Offline Nara Mini v1 Neural Model (`YeeNyunn/nara-mini-v1`)
+            NaraMiniModelCard(
+                config = config,
+                downloadStates = naraDownloadStates,
+                onSelectVoice = onSelectNaraVoice,
+                onSelectPresetAndPreview = onSelectPresetAndPreview,
+                onSelectEngine = onSelectEngine,
+                onDownloadVoice = onDownloadNaraVoice,
+                onDownloadAllVoices = onDownloadAllNaraVoices,
+                onCancelDownload = onCancelNaraDownload,
+                onDeleteVoice = onDeleteNaraVoice,
+            )
 
             // Free Edge Neural TTS Voices (Zero API Key)
             Surface(
@@ -1936,8 +2000,12 @@ fun NeuralVoiceAccountCard(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        onSelectEdgeVoice(preset.voiceIdOrName)
-                                        onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            onSelectEdgeVoice(preset.voiceIdOrName)
+                                            onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                        }
                                     }
                                     .testTag("account_edge_voice_${preset.id}"),
                             ) {
@@ -1972,8 +2040,12 @@ fun NeuralVoiceAccountCard(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        onSelectEdgeVoice(preset.voiceIdOrName)
-                                        onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            onSelectEdgeVoice(preset.voiceIdOrName)
+                                            onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                        }
                                     }
                                     .testTag("account_edge_voice_${preset.id}"),
                             ) {
@@ -2109,8 +2181,12 @@ fun NeuralVoiceAccountCard(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        onSelectGeminiVoice(preset.voiceIdOrName)
-                                        onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            onSelectGeminiVoice(preset.voiceIdOrName)
+                                            onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
+                                        }
                                     }
                                     .testTag("account_gemini_voice_${preset.id}"),
                             ) {
@@ -2145,8 +2221,12 @@ fun NeuralVoiceAccountCard(
                                     .clip(CircleShape)
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        onSelectGeminiVoice(preset.voiceIdOrName)
-                                        onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
+                                        if (onSelectPresetAndPreview != null) {
+                                            onSelectPresetAndPreview(preset)
+                                        } else {
+                                            onSelectGeminiVoice(preset.voiceIdOrName)
+                                            onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
+                                        }
                                     }
                                     .testTag("account_gemini_voice_${preset.id}"),
                             ) {

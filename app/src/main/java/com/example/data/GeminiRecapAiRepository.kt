@@ -88,6 +88,7 @@ class GeminiRecapAiRepository(
         apiKey: String,
         modelId: String,
         prompt: String,
+        visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
     ): String {
         val activeKey = apiKey.trim()
         require(GeminiApiKeyValidator.isValid(activeKey)) {
@@ -97,7 +98,7 @@ class GeminiRecapAiRepository(
             .ifBlank { GeminiModelOption.FLASH_2_5.modelId }
         val encodedKey = URLEncoder.encode(activeKey, "UTF-8")
         val url = "$GEMINI_REST_BASE/$cleanModel:generateContent?key=$encodedKey"
-        val payloadJson = buildGenerateContentJsonPayload(prompt)
+        val payloadJson = buildMultimodalGenerateContentJsonPayload(prompt, visualFrames)
 
         val request = Request.Builder()
             .url(url)
@@ -232,9 +233,21 @@ class GeminiRecapAiRepository(
         var successfulChunks = 0
         var lastError: Exception? = null
 
+        val quotaSaverOn = quotaSaverEnabledProvider()
+        val framesPerWindow = if (quotaSaverOn) 6 else 8
+        val frameMaxPx = if (quotaSaverOn) 448 else 512
+
         if (totalSteps == 1) {
             val singleWindow = windows.first()
-            onProgressDetail(ProcessingStage.TRANSCRIBING, 0.40f, "Preparing ${singleWindow.label} (${targetLang.label})…")
+            onProgressDetail(
+                ProcessingStage.TRANSCRIBING,
+                0.35f,
+                if (request is RecapRequest.LocalVideo) {
+                    "Watching scenes & analyzing ${singleWindow.label}…"
+                } else {
+                    "Preparing ${singleWindow.label} (${targetLang.label})…"
+                },
+            )
             var localTranscript: String? = null
             if (request is RecapRequest.LocalVideo && hasAnyAssemblyKey && context != null) {
                 val wav = LongFormRecapEngine.extractWindowedMonoWav(
@@ -245,13 +258,33 @@ class GeminiRecapAiRepository(
                 )
                 if (wav != null) {
                     localTranscript = transcribeWindowWithFailover(wav) { switchMsg ->
-                        onProgressDetail(ProcessingStage.TRANSCRIBING, 0.52f, switchMsg)
+                        onProgressDetail(ProcessingStage.TRANSCRIBING, 0.50f, switchMsg)
                     }
                     runCatching { wav.delete() }
                 }
             }
+            val singleWindowFrames = if (request is RecapRequest.LocalVideo && context != null) {
+                LongFormRecapEngine.extractWindowedKeyframesJpeg(
+                    context = context,
+                    videoUri = request.info.uri,
+                    startMs = singleWindow.startMs,
+                    endMs = singleWindow.endMs,
+                    frameCount = framesPerWindow,
+                    maxDimensionPx = frameMaxPx,
+                )
+            } else {
+                emptyList()
+            }
 
-            onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.72f, "Writing ${viralConfig.narrativeTone.shortLabel} script in ${targetLang.label}…")
+            onProgressDetail(
+                ProcessingStage.WRITING_BURMESE_SCRIPT,
+                0.72f,
+                if (singleWindowFrames.isNotEmpty()) {
+                    "Watching ${singleWindowFrames.size} scenes & writing ${viralConfig.narrativeTone.shortLabel} recap in ${targetLang.label}…"
+                } else {
+                    "Writing ${viralConfig.narrativeTone.shortLabel} script in ${targetLang.label}…"
+                },
+            )
             val prompt = buildChunkPrompt(
                 request = request,
                 sourceTitle = sourceTitle,
@@ -261,10 +294,12 @@ class GeminiRecapAiRepository(
                 window = singleWindow,
                 chunkTextOverride = localTranscript ?: textChunks.firstOrNull(),
                 previousContext = "",
+                hasVisualFrames = singleWindowFrames.isNotEmpty(),
             )
             val paragraphs = generateParagraphsWithFailover(
                 prompt = prompt,
                 workerIndex = 0,
+                visualFrames = singleWindowFrames,
             ) { switchMsg ->
                 onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.76f, switchMsg)
             }
@@ -362,6 +397,18 @@ class GeminiRecapAiRepository(
 
             suspend fun writeSingleChunk(idx: Int, continuity: String): List<String> {
                 val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
+                val windowFrames = if (request is RecapRequest.LocalVideo && context != null) {
+                    LongFormRecapEngine.extractWindowedKeyframesJpeg(
+                        context = context,
+                        videoUri = request.info.uri,
+                        startMs = window.startMs,
+                        endMs = window.endMs,
+                        frameCount = if (quotaSaverOn) 5 else 7,
+                        maxDimensionPx = frameMaxPx,
+                    )
+                } else {
+                    emptyList()
+                }
                 val prompt = buildChunkPrompt(
                     request = request,
                     sourceTitle = sourceTitle,
@@ -371,11 +418,13 @@ class GeminiRecapAiRepository(
                     window = window,
                     chunkTextOverride = stageATranscripts[idx],
                     previousContext = continuity,
+                    hasVisualFrames = windowFrames.isNotEmpty(),
                 )
                 return try {
                     generateParagraphsWithFailover(
                         prompt = prompt,
                         workerIndex = idx,
+                        visualFrames = windowFrames,
                     ) { switchMsg ->
                         val stepProgress = startBProgress + ((idx.toFloat() / totalSteps.toFloat()) * spanBProgress)
                         onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, stepProgress.coerceAtMost(0.89f), switchMsg)
@@ -432,6 +481,18 @@ class GeminiRecapAiRepository(
                         async {
                             scriptSemaphore.withPermit {
                                 val window = effectiveWindows.getOrElse(idx) { effectiveWindows.last() }
+                                val windowFrames = if (request is RecapRequest.LocalVideo && context != null) {
+                                    LongFormRecapEngine.extractWindowedKeyframesJpeg(
+                                        context = context,
+                                        videoUri = request.info.uri,
+                                        startMs = window.startMs,
+                                        endMs = window.endMs,
+                                        frameCount = if (quotaSaverOn) 5 else 7,
+                                        maxDimensionPx = frameMaxPx,
+                                    )
+                                } else {
+                                    emptyList()
+                                }
                                 val prompt = buildChunkPrompt(
                                     request = request,
                                     sourceTitle = sourceTitle,
@@ -441,11 +502,13 @@ class GeminiRecapAiRepository(
                                     window = window,
                                     chunkTextOverride = stageATranscripts[idx],
                                     previousContext = anchorContext,
+                                    hasVisualFrames = windowFrames.isNotEmpty(),
                                 )
                                 val chunkParagraphs = try {
                                     generateParagraphsWithFailover(
                                         prompt = prompt,
                                         workerIndex = idx,
+                                        visualFrames = windowFrames,
                                     ) { switchMsg ->
                                         val pct = startBProgress + ((writtenCount.get().toFloat() / totalSteps.toFloat()) * spanBProgress)
                                         onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, pct.coerceAtMost(0.89f), switchMsg)
@@ -535,11 +598,13 @@ class GeminiRecapAiRepository(
     private suspend fun generateParagraphsWithFailover(
         prompt: String,
         workerIndex: Int = 0,
+        visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
         onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): List<String> {
         val text = generateTextWithGeminiFailover(
             prompt = prompt,
             workerIndex = workerIndex,
+            visualFrames = visualFrames,
             onKeySwitchedMessage = onKeySwitchedMessage,
         )
         return parseParagraphs(text)
@@ -548,6 +613,7 @@ class GeminiRecapAiRepository(
     internal suspend fun generateTextWithGeminiFailover(
         prompt: String,
         workerIndex: Int = 0,
+        visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
         onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): String {
         val rawCandidates = geminiFailoverCandidatesProvider()
@@ -559,7 +625,8 @@ class GeminiRecapAiRepository(
 
         val quotaSaverOn = quotaSaverEnabledProvider()
         val preferredModelId = modelProvider().modelId
-        val cacheKey = "$preferredModelId\u0000$prompt"
+        val frameTag = if (visualFrames.isEmpty()) "" else "frames=${visualFrames.size}:${visualFrames.first().timestampMs}-${visualFrames.last().timestampMs}\u0000"
+        val cacheKey = "$preferredModelId\u0000$frameTag$prompt"
         if (quotaSaverOn) {
             synchronized(responseCacheLock) { responseCache[cacheKey] }?.let { cached ->
                 if (cached.isNotBlank()) return cached
@@ -640,6 +707,7 @@ class GeminiRecapAiRepository(
                                 apiKey = apiKey,
                                 modelId = activeModelId,
                                 prompt = prompt,
+                                visualFrames = visualFrames,
                             )
                         }.trim()
                         if (text.isBlank()) {
@@ -787,6 +855,7 @@ class GeminiRecapAiRepository(
         window: RecapTimeWindow,
         chunkTextOverride: String?,
         previousContext: String,
+        hasVisualFrames: Boolean = false,
     ): String {
         val rawInputText = chunkTextOverride?.trim().orEmpty()
             .ifBlank { (request as? RecapRequest.TextInput)?.text?.trim().orEmpty() }
@@ -827,6 +896,11 @@ class GeminiRecapAiRepository(
             if (isMultiPart) {
                 append("You are processing Part ${window.chunkIndex + 1} of ${window.totalChunks} covering timeline window ${window.label}. ")
             }
+            if (hasVisualFrames) {
+                append(
+                    "CHRONOLOGICAL VISUAL FRAMES ARE ATTACHED across ${window.label}. Watch every attached scene frame carefully in order—observe what characters are doing, their expressions, settings, action beats, subtitles/text on screen, and plot progression—and narrate what actually happens on screen accurately without inventing unrelated events. "
+                )
+            }
             if (previousContext.isNotBlank()) {
                 append("Continuity & Character Memory from previous part: \"$previousContext\". Continue smoothly without repeating the intro and keep character names identical. ")
             }
@@ -844,10 +918,10 @@ class GeminiRecapAiRepository(
                     DashboardTool.NEWS_VIDEO -> "Adapt into $paraTarget spoken news-style paragraphs in ${targetLang.promptName}."
                     DashboardTool.RECAP_TO_RECAP -> "Rewrite and remix into $paraTarget punchy narrative paragraphs in ${targetLang.promptName}."
                     DashboardTool.ORIGINAL_TO_RECAP ->
-                        "Transform this raw original video into $paraTarget chronological third-person storytelling recap paragraphs in ${targetLang.promptName}: clearly introduce each character when they appear, turn raw dialogue and scenes into natural voice-over narrative (never literal line-by-line screenplay/subtitles), connect cause-and-effect plot beats smoothly, and build toward key turning points."
+                        "Transform this raw original video into $paraTarget chronological third-person storytelling recap paragraphs in ${targetLang.promptName}: clearly introduce each character when they appear, turn raw dialogue and visual scenes into natural voice-over narrative (never literal line-by-line screenplay/subtitles), connect cause-and-effect plot beats smoothly, and build toward key turning points."
                     DashboardTool.DUBBING -> "Adapt into $paraTarget rhythmic voice-over dubbing lines in ${targetLang.promptName}."
                     DashboardTool.SUBTITLES, DashboardTool.SRT -> "Create $paraTarget concise subtitle-ready paragraphs in ${targetLang.promptName}."
-                    else -> "Summarize and translate into $paraTarget vivid spoken recap paragraphs in ${targetLang.promptName}."
+                    else -> "Summarize and narrate the full scene-by-scene events into $paraTarget vivid spoken recap paragraphs in ${targetLang.promptName}."
                 }
             )
             append(" Output ONLY the paragraphs separated by blank lines (double newlines) without markdown headers or commentary.")
@@ -958,6 +1032,46 @@ class GeminiRecapAiRepository(
         fun buildGenerateContentJsonPayload(prompt: String): String {
             val escaped = NeuralVoiceEngine.escapeJsonString(prompt)
             return """{"contents":[{"parts":[{"text":"$escaped"}]}],"generationConfig":{"temperature":0.7,"topP":0.95,"maxOutputTokens":4096}}"""
+        }
+
+        fun buildMultimodalGenerateContentJsonPayload(
+            prompt: String,
+            visualFrames: List<LongFormRecapEngine.VideoSceneFrame>,
+        ): String {
+            if (visualFrames.isEmpty()) return buildGenerateContentJsonPayload(prompt)
+            val partsBuilder = StringBuilder()
+            partsBuilder.append("""{"text":"${NeuralVoiceEngine.escapeJsonString(prompt)}"}""")
+            visualFrames.forEach { frame ->
+                if (frame.jpegBytes.isNotEmpty()) {
+                    val labelEscaped = NeuralVoiceEngine.escapeJsonString("[Scene Frame @ ${frame.timestampLabel}]")
+                    val b64 = encodeBase64PureKotlin(frame.jpegBytes)
+                    partsBuilder.append(""",{"text":"$labelEscaped"}""")
+                    partsBuilder.append(""",{"inlineData":{"mimeType":"image/jpeg","data":"$b64"}}""")
+                }
+            }
+            return """{"contents":[{"parts":[$partsBuilder]}],"generationConfig":{"temperature":0.65,"topP":0.95,"maxOutputTokens":4096}}"""
+        }
+
+        private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+        fun encodeBase64PureKotlin(bytes: ByteArray): String {
+            if (bytes.isEmpty()) return ""
+            val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
+            var i = 0
+            while (i < bytes.size) {
+                val b0 = bytes[i].toInt() and 0xFF
+                val hasB1 = i + 1 < bytes.size
+                val hasB2 = i + 2 < bytes.size
+                val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+                val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+                val triple = (b0 shl 16) or (b1 shl 8) or b2
+                sb.append(B64_ALPHABET[(triple ushr 18) and 0x3F])
+                sb.append(B64_ALPHABET[(triple ushr 12) and 0x3F])
+                sb.append(if (hasB1) B64_ALPHABET[(triple ushr 6) and 0x3F] else '=')
+                sb.append(if (hasB2) B64_ALPHABET[triple and 0x3F] else '=')
+                i += 3
+            }
+            return sb.toString()
         }
 
         internal fun parseGeminiGenerateContentTextSafely(rawBody: String): String {

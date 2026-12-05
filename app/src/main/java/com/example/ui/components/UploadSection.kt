@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.NaraVoiceDownloadState
 import com.example.data.SrtFormatter
 import com.example.model.AppLanguage
 import com.example.model.BurmeseVoiceProfile
@@ -87,6 +89,7 @@ import com.example.model.GeminiTtsModelOption
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.MAX_RECAP_DURATION_MS
+import com.example.model.ManualGeminiWorkflowState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePreset
@@ -172,6 +175,18 @@ fun UploadSection(
     onPreviewVoiceSample: (String, NeuralVoicePreset?) -> Unit = { _, _ -> },
     onStopVoicePreview: () -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
+    naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
+    onSelectNaraVoice: (String) -> Unit = {},
+    onDownloadNaraVoice: (String) -> Unit = {},
+    onCancelNaraDownload: (String) -> Unit = {},
+    autoVoiceAfterRecap: Boolean = true,
+    onToggleAutoVoiceAfterRecap: (Boolean) -> Unit = {},
+    manualGeminiState: ManualGeminiWorkflowState = ManualGeminiWorkflowState(),
+    onOpenManualGeminiClick: () -> Unit = {},
+    onManualGeminiCopyMarked: (Boolean) -> Unit = {},
+    onManualGeminiPastedChange: (String) -> Unit = {},
+    onManualGeminiContinueClick: () -> Unit = {},
+    onManualGeminiStopClick: () -> Unit = {},
     activeTool: DashboardTool = DashboardTool.RECAP,
     appLanguage: AppLanguage = AppLanguage.MM,
     modifier: Modifier = Modifier,
@@ -325,7 +340,63 @@ fun UploadSection(
                 onStopPreview = onStopVoicePreview,
                 onOpenVoiceSettings = onOpenVoiceSettings,
                 onSelectEdgeVoice = onSelectEdgeVoice,
+                naraDownloadStates = naraDownloadStates,
+                onSelectNaraVoice = onSelectNaraVoice,
+                onDownloadNaraVoice = onDownloadNaraVoice,
+                onCancelNaraDownload = onCancelNaraDownload,
             )
+
+            // Auto-Generate Burmese Voiceover right after full-video recap completes
+            Surface(
+                color = PurpleCardElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (autoVoiceAfterRecap) Gold400.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("auto_voice_recap_card"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = if (autoVoiceAfterRecap) Gold400 else Slate400,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.upload_auto_voice_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.upload_auto_voice_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate200,
+                        )
+                    }
+                    Switch(
+                        checked = autoVoiceAfterRecap,
+                        onCheckedChange = onToggleAutoVoiceAfterRecap,
+                        enabled = !isProcessing,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("auto_voice_recap_switch"),
+                    )
+                }
+            }
 
             AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
                 Surface(
@@ -401,6 +472,45 @@ fun UploadSection(
                     )
                 }
             }
+
+            // Alternative Manual Gemini Flow ("Gemini ဖြင့် ဘာသာပြန်ပါ" — Copy -> Paste -> Line Check -> Continue)
+            OutlinedButton(
+                onClick = onOpenManualGeminiClick,
+                enabled = !isProcessing && !isInspectingVideo,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.2.dp, PurpleAccent400.copy(alpha = 0.75f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = PurpleTintDark.copy(alpha = 0.45f),
+                    contentColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("manual_gemini_open_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Translate,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.manual_gemini_open_btn),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+
+            ManualGeminiTranslateCard(
+                state = manualGeminiState,
+                onCopyAndMark = onManualGeminiCopyMarked,
+                onPastedTextChange = onManualGeminiPastedChange,
+                onContinueClick = onManualGeminiContinueClick,
+                onStopClick = onManualGeminiStopClick,
+            )
         }
     }
 }

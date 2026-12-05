@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.SyncedSegmentPlan
+import com.example.model.VoiceCharacterStyle
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -15,6 +16,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -226,7 +228,7 @@ object PcmWavUtils {
         if (samples.size < 256 || abs(pitchFactor - 1.0f) < 0.015f) {
             return samples.copyOf()
         }
-        val clampedPitch = pitchFactor.coerceIn(0.68f, 1.35f).toDouble()
+        val clampedPitch = pitchFactor.coerceIn(0.64f, 1.38f).toDouble()
         val safeSr = sampleRate.coerceIn(8_000, 96_000)
 
         // Step 1: Smooth 50%-overlap 36ms Hann WSOLA so intermediate duration = N * pitchFactor
@@ -365,6 +367,161 @@ object PcmWavUtils {
         val normScale = if (peak > 31_000.0) 31_000.0 / peak else 1.0
         return ShortArray(samples.size) { i ->
             (floatOut[i] * normScale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    private data class PeakingBand(
+        val freqHz: Double,
+        val q: Double,
+        val gainDb: Float,
+    )
+
+    private class BiquadFilter(
+        private val b0: Double,
+        private val b1: Double,
+        private val b2: Double,
+        private val a1: Double,
+        private val a2: Double,
+    ) {
+        private var z1 = 0.0
+        private var z2 = 0.0
+
+        fun process(x: Double): Double {
+            val y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            return y
+        }
+
+        companion object {
+            fun peaking(sampleRate: Double, freqHz: Double, q: Double, gainDb: Double): BiquadFilter {
+                val safeFreq = freqHz.coerceIn(40.0, sampleRate * 0.44)
+                val safeQ = q.coerceIn(0.4, 4.0)
+                val a = 10.0.pow(gainDb / 40.0)
+                val w0 = 2.0 * PI * safeFreq / sampleRate
+                val alpha = sin(w0) / (2.0 * safeQ)
+                val cosW0 = cos(w0)
+
+                val b0 = 1.0 + alpha * a
+                val b1 = -2.0 * cosW0
+                val b2 = 1.0 - alpha * a
+                val a0 = 1.0 + alpha / a
+                val a1 = -2.0 * cosW0
+                val a2 = 1.0 - alpha / a
+
+                return BiquadFilter(
+                    b0 = b0 / a0,
+                    b1 = b1 / a0,
+                    b2 = b2 / a0,
+                    a1 = a1 / a0,
+                    a2 = a2 / a0,
+                )
+            }
+        }
+    }
+
+    /**
+     * Shapes vocal formant resonances & character tone using cascaded RBJ 2nd-order biquad filters
+     * on top of [shapeVoiceTimbreMono], making every Burmese voice persona distinctly recognizable
+     * (deep trailer bass, dark thriller, mature elder, cozy storyteller, sweet girl, crisp news, etc.).
+     */
+    fun shapeVoiceCharacterMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        characterStyle: VoiceCharacterStyle,
+        warmthDb: Float = 0.0f,
+        clarityDb: Float = 0.0f,
+        isMaleTarget: Boolean = false,
+    ): ShortArray {
+        if (samples.isEmpty()) return ShortArray(0)
+        val baseTimbre = shapeVoiceTimbreMono(
+            samples = samples,
+            sampleRate = sampleRate,
+            warmthDb = warmthDb,
+            clarityDb = clarityDb,
+            isMaleTarget = isMaleTarget,
+        )
+        if (characterStyle == VoiceCharacterStyle.NEUTRAL) {
+            return baseTimbre
+        }
+
+        val bands: List<PeakingBand> = when (characterStyle) {
+            VoiceCharacterStyle.NEUTRAL -> emptyList()
+            VoiceCharacterStyle.STORY_WARM -> listOf(
+                PeakingBand(175.0, 0.85, 3.8f),
+                PeakingBand(1_350.0, 1.1, -2.2f),
+                PeakingBand(4_800.0, 0.9, -2.4f),
+            )
+            VoiceCharacterStyle.CINEMA_BASS -> listOf(
+                PeakingBand(130.0, 0.8, 5.2f),
+                PeakingBand(470.0, 1.2, -2.8f),
+                PeakingBand(2_200.0, 1.0, 2.0f),
+                PeakingBand(5_400.0, 0.9, -2.0f),
+            )
+            VoiceCharacterStyle.VILLAIN_DARK -> listOf(
+                PeakingBand(115.0, 0.85, 4.8f),
+                PeakingBand(920.0, 1.55, 3.8f),
+                PeakingBand(4_100.0, 0.95, -3.5f),
+            )
+            VoiceCharacterStyle.ELDER_WARM -> listOf(
+                PeakingBand(95.0, 0.8, -3.0f),
+                PeakingBand(380.0, 1.3, 4.4f),
+                PeakingBand(3_500.0, 0.9, -3.4f),
+            )
+            VoiceCharacterStyle.YOUTH_HERO -> listOf(
+                PeakingBand(145.0, 0.85, -2.8f),
+                PeakingBand(1_850.0, 1.1, 4.0f),
+                PeakingBand(4_600.0, 1.0, 3.2f),
+            )
+            VoiceCharacterStyle.NEWS_CRISP -> listOf(
+                PeakingBand(135.0, 0.85, -3.5f),
+                PeakingBand(2_650.0, 1.25, 4.4f),
+                PeakingBand(5_200.0, 1.0, 2.8f),
+            )
+            VoiceCharacterStyle.SWEET_BRIGHT -> listOf(
+                PeakingBand(180.0, 0.9, -1.8f),
+                PeakingBand(2_150.0, 1.2, 3.8f),
+                PeakingBand(5_500.0, 1.0, 4.0f),
+            )
+            VoiceCharacterStyle.DRAMA_SOUL -> listOf(
+                PeakingBand(250.0, 0.95, 4.0f),
+                PeakingBand(2_050.0, 1.0, -3.0f),
+                PeakingBand(4_500.0, 0.9, -2.0f),
+            )
+            VoiceCharacterStyle.LIVELY_POP -> listOf(
+                PeakingBand(310.0, 1.1, -2.2f),
+                PeakingBand(2_900.0, 1.1, 4.4f),
+                PeakingBand(5_800.0, 1.0, 4.2f),
+            )
+        }
+
+        val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
+        val filters = bands.map { band ->
+            BiquadFilter.peaking(sr, band.freqHz, band.q, band.gainDb.toDouble())
+        }
+        val addSoftGrit = (characterStyle == VoiceCharacterStyle.VILLAIN_DARK)
+        val buffer = DoubleArray(baseTimbre.size)
+        var peak = 1.0
+
+        for (i in baseTimbre.indices) {
+            var x = baseTimbre[i].toDouble() / 32768.0
+            for (f in filters) {
+                x = f.process(x)
+            }
+            if (addSoftGrit) {
+                x = tanh(x * 1.35) * 0.86
+            }
+            val scaled = x * 32768.0
+            buffer[i] = scaled
+            val mag = abs(scaled)
+            if (mag > peak) peak = mag
+        }
+
+        val normScale = if (peak > 31_000.0) 31_000.0 / peak else 1.0
+        return ShortArray(buffer.size) { i ->
+            (buffer[i] * normScale).roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 .toShort()
         }

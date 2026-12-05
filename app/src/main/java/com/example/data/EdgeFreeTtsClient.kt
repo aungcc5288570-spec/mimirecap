@@ -70,16 +70,20 @@ class EdgeFreeTtsClient(
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
         val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
         val presetTimbre = resolveTimbreForVoice(resolvedVoice)
-        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.80f, 1.20f)
-        val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.75f, 1.45f)
-        val chunks = splitTextForFreeTts(spokenText, maxChars = 420)
+        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.68f, 1.26f)
+        val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.70f, 1.50f)
+        val chunks = splitTextForFreeTts(spokenText, maxChars = 360)
+        require(chunks.isNotEmpty()) { "Text chunks must not be empty" }
         val combinedMp3 = ByteArrayOutputStream()
         var anyGoogleFallback = false
         var lastError: Throwable? = null
 
-        for (chunk in chunks) {
+        for ((chunkIndex, chunk) in chunks.withIndex()) {
             var edgeAudio: ByteArray? = null
-            for (attempt in 1..2) {
+            for (attempt in 1..3) {
+                if (attempt > 1) {
+                    runCatching { Thread.sleep(220L * attempt) }
+                }
                 edgeAudio = runCatching {
                     synthesizeChunkViaEdgeWebSocket(
                         text = chunk,
@@ -89,7 +93,7 @@ class EdgeFreeTtsClient(
                     )
                 }.onFailure { err ->
                     lastError = err
-                    safeLogW("Edge WSS attempt $attempt failed for $resolvedVoice: ${err.message}")
+                    safeLogW("Edge WSS attempt $attempt failed for $resolvedVoice (chunk ${chunkIndex + 1}/${chunks.size}): ${err.message}")
                 }.getOrNull()
                 if (edgeAudio != null && edgeAudio.isNotEmpty()) break
             }
@@ -100,20 +104,32 @@ class EdgeFreeTtsClient(
                 continue
             }
 
-            val googleAudio = runCatching {
-                synthesizeChunkViaGoogleFreeTts(
-                    text = chunk,
-                    voiceName = resolvedVoice,
-                )
-            }.onFailure { err ->
-                lastError = err
-                safeLogW("Google fallback TTS failed: ${err.message}")
-            }.getOrNull()
+            var googleAudio: ByteArray? = null
+            for (attempt in 1..2) {
+                if (attempt > 1) {
+                    runCatching { Thread.sleep(200L) }
+                }
+                googleAudio = runCatching {
+                    synthesizeChunkViaGoogleFreeTts(
+                        text = chunk,
+                        voiceName = resolvedVoice,
+                    )
+                }.onFailure { err ->
+                    lastError = err
+                    safeLogW("Google fallback TTS attempt $attempt failed (chunk ${chunkIndex + 1}/${chunks.size}): ${err.message}")
+                }.getOrNull()
+                if (googleAudio != null && googleAudio.isNotEmpty()) break
+            }
 
             if (googleAudio != null && googleAudio.isNotEmpty()) {
                 anyGoogleFallback = true
                 val cleanGoogle = if (combinedMp3.size() > 0) stripLeadingId3v2Header(googleAudio) else googleAudio
                 combinedMp3.write(cleanGoogle)
+            } else {
+                throw IllegalStateException(
+                    "TTS dropped chunk ${chunkIndex + 1}/${chunks.size}: ${lastError?.message ?: "No audio returned"}",
+                    lastError,
+                )
             }
         }
 
@@ -170,13 +186,13 @@ class EdgeFreeTtsClient(
             pitch = effectiveCachePitch,
             text = spokenText,
         )
-        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v4_$cacheKey.mp3") }
+        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v6_$cacheKey.mp3") }
         if (cachedEdgeWs != null && cachedEdgeWs.exists() && cachedEdgeWs.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedEdgeWs.copyTo(outMp3File, overwrite = true)
             return EdgeSynthesizedFileResult(mp3File = outMp3File, usedGoogleFallback = false)
         }
-        val cachedGoogleFallback = cacheDir?.let { File(it, "edgegf_v4_$cacheKey.mp3") }
+        val cachedGoogleFallback = cacheDir?.let { File(it, "edgegf_v6_$cacheKey.mp3") }
         if (cachedGoogleFallback != null && cachedGoogleFallback.exists() && cachedGoogleFallback.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedGoogleFallback.copyTo(outMp3File, overwrite = true)
@@ -319,35 +335,43 @@ class EdgeFreeTtsClient(
                 "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=$langCode&total=${smallChunks.size}&idx=$idx&textlen=${sub.length}&ttsspeed=0.95&q=$encodedQ",
             )
             var wrote = false
-            for (url in candidateUrls) {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", GOOGLE_TTS_USER_AGENT)
-                    .header("Referer", "https://translate.google.com/")
-                    .get()
-                    .build()
+            retryLoop@ for (round in 1..2) {
+                if (round > 1) {
+                    runCatching { Thread.sleep(180L) }
+                }
+                for (url in candidateUrls) {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", GOOGLE_TTS_USER_AGENT)
+                        .header("Referer", "https://translate.google.com/")
+                        .get()
+                        .build()
 
-                val bytes = runCatching {
-                    httpClient.newCall(req).execute().use { resp ->
-                        val payload = resp.body?.bytes() ?: ByteArray(0)
-                        if (!resp.isSuccessful || payload.isEmpty()) {
-                            error("Free TTS fallback failed (${resp.code})")
+                    val bytes = runCatching {
+                        httpClient.newCall(req).execute().use { resp ->
+                            val payload = resp.body?.bytes() ?: ByteArray(0)
+                            if (!resp.isSuccessful || payload.isEmpty()) {
+                                error("Free TTS fallback failed (${resp.code})")
+                            }
+                            payload
                         }
-                        payload
-                    }
-                }.onFailure { err ->
-                    lastError = err
-                }.getOrNull()
+                    }.onFailure { err ->
+                        lastError = err
+                    }.getOrNull()
 
-                if (bytes != null && bytes.isNotEmpty()) {
-                    val cleanSub = if (combined.size() > 0) stripLeadingId3v2Header(bytes) else bytes
-                    combined.write(cleanSub)
-                    wrote = true
-                    break
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        val cleanSub = if (combined.size() > 0) stripLeadingId3v2Header(bytes) else bytes
+                        combined.write(cleanSub)
+                        wrote = true
+                        break@retryLoop
+                    }
                 }
             }
-            if (!wrote && lastError == null) {
-                lastError = IllegalStateException("Free Google TTS failed for chunk")
+            if (!wrote) {
+                throw IllegalStateException(
+                    "Free Google TTS dropped sub-chunk ${idx + 1}/${smallChunks.size}: ${lastError?.message ?: "Empty response"}",
+                    lastError,
+                )
             }
         }
 
@@ -692,6 +716,7 @@ class EdgeFreeTtsClient(
                 lower.contains("sumyat") ||
                 lower.contains("hninwai") ||
                 lower.contains("zarchi") ||
+                lower.contains("mamachill") ||
                 lower.contains("female") ||
                 lower.contains("ava") ||
                 lower.contains("emma") ||
@@ -785,7 +810,7 @@ class EdgeFreeTtsClient(
             pitch: Float,
             text: String,
         ): String {
-            val raw = "EDGE4|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchPercent(pitch)}|$text"
+            val raw = "EDGE5|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchPercent(pitch)}|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }
