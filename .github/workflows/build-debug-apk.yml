@@ -32,18 +32,21 @@ jobs:
         run: |
           set +e
           set +o pipefail
+          mkdir -p "$ANDROID_HOME/licenses"
           SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDK_MANAGER" ]; then
             SDK_MANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           fi
           if [ -n "$SDK_MANAGER" ] && [ -x "$SDK_MANAGER" ]; then
             yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDK_MANAGER" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" > /dev/null 2>&1 || true
           fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
+          cache-cleanup: on-success
 
       - name: Prepare debug keystore
         run: |
@@ -62,12 +65,18 @@ jobs:
           fi
 
       - name: Build Debug APK
+        env:
+          JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
         run: |
+          GRADLE_CMD="gradle"
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          else
-            gradle assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="./gradlew"
+          fi
+          if ! "$GRADLE_CMD" assembleDebug --no-daemon --no-configuration-cache --stacktrace; then
+            echo "First Gradle build attempt failed; clearing module/configuration caches and retrying..."
+            rm -rf "$HOME/.gradle/caches/modules-2" .gradle/configuration-cache
+            "$GRADLE_CMD" assembleDebug --no-daemon --no-configuration-cache --refresh-dependencies --stacktrace
           fi
 
       - name: Upload Debug APK

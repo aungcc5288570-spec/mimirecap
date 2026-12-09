@@ -16,7 +16,8 @@ android {
     applicationId = "com.aistudio.applet.vxdlrm"
     minSdk = 24
     targetSdk = 36
-    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")
+    val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER")
+      .orNull
       ?.trim()
       ?.toIntOrNull()
       ?.takeIf { it > 0 }
