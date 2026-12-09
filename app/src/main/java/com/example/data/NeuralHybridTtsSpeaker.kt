@@ -137,9 +137,14 @@ class NeuralHybridTtsSpeaker(
             val allSameVoice = validAssignments.all {
                 it.profile == first.profile &&
                     it.devicePitchMultiplier == first.devicePitchMultiplier &&
-                    it.deviceRateMultiplier == first.deviceRateMultiplier
+                    it.deviceRateMultiplier == first.deviceRateMultiplier &&
+                    it.config.effectiveVoiceId(it.profile) == first.config.effectiveVoiceId(first.profile)
             }
-            if (allSameVoice) {
+            val needsOfflineMaleOrPersonaDsp = (first.profile == BurmeseVoiceProfile.THIHA && !fallbackTts.hasDistinctGenderVoice(first.profile)) ||
+                first.config.effectiveVoiceId(first.profile).contains('#') ||
+                kotlin.math.abs(first.devicePitchMultiplier - 1.0f) > 0.015f ||
+                kotlin.math.abs(pitchMultiplier - 1.0f) > 0.015f
+            if (allSameVoice && !needsOfflineMaleOrPersonaDsp) {
                 stopCloudPlaybackOnly()
                 fallbackTts.speakParagraphsTuned(
                     paragraphs = validAssignments.map { it.text },
@@ -196,6 +201,7 @@ class NeuralHybridTtsSpeaker(
                     val seg = segments[idx]
                     _cloudState.value = _cloudState.value.copy(
                         isSpeaking = true,
+                        isLoading = !currentDeferred.isCompleted,
                         activeParagraphIndex = seg.parentParagraphIndex,
                         totalParagraphs = totalParagraphs,
                         hasBurmeseVoice = true,
@@ -209,6 +215,7 @@ class NeuralHybridTtsSpeaker(
                     }
 
                     val prepared = currentDeferred.await()
+                    _cloudState.value = _cloudState.value.copy(isLoading = false)
                     val audioFile = prepared.playableFile
                     if (audioFile != null) {
                         val playedOk = try {
@@ -259,6 +266,120 @@ class NeuralHybridTtsSpeaker(
         }
     }
 
+    /**
+     * Strictly uses Microsoft Edge Read Aloud TTS WebSocket (`my-MM-ThihaNeural` / `my-MM-NilarNeural`)
+     * to generate MP3 streams and play them directly via Android MediaPlayer.
+     * Never falls back to device/system TextToSpeech or non-Edge voices.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun speakStrictEdgeBurmese(
+        paragraphs: List<String>,
+        voiceId: String,
+        speechRateMultiplier: Float = 1.0f,
+        pitchMultiplier: Float = 1.0f,
+    ) {
+        val canonicalVoice = EdgeFreeTtsClient.normalizeStrictEdgeVoiceId(voiceId)
+        val profile = if (canonicalVoice == "my-MM-NilarNeural") {
+            BurmeseVoiceProfile.NILA
+        } else {
+            BurmeseVoiceProfile.THIHA
+        }
+        val chunks = paragraphs
+            .flatMap { it.split(Regex("""\r?\n+""")) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .flatMap { line ->
+                EdgeFreeTtsClient.splitTextForFreeTts(line, maxChars = 360).ifEmpty { listOf(line) }
+            }
+        if (chunks.isEmpty()) return
+
+        stop()
+        cloudJob = playbackScope.launch {
+            val activePrefetches = mutableListOf<Deferred<Result<File>>>()
+            try {
+                fun launchEdgeChunk(idx: Int): Deferred<Result<File>> {
+                    val chunkText = chunks[idx]
+                    val outMp3 = File(cacheDir, "strict_edge_${idx}_${System.nanoTime()}.mp3")
+                    return async(Dispatchers.IO) {
+                        runCatching {
+                            neuralEngine.synthesizeStrictEdgeMp3ToFileBlocking(
+                                text = chunkText,
+                                outMp3File = outMp3,
+                                voiceId = canonicalVoice,
+                                speechRate = speechRateMultiplier,
+                                pitch = pitchMultiplier,
+                                cacheDir = cacheDir,
+                            )
+                        }.onFailure {
+                            runCatching { outMp3.delete() }
+                        }
+                    }
+                }
+
+                var currentDeferred = launchEdgeChunk(0)
+                activePrefetches += currentDeferred
+                var anyErrorMsg: String? = null
+
+                for (idx in chunks.indices) {
+                    _cloudState.value = _cloudState.value.copy(
+                        isSpeaking = true,
+                        isLoading = !currentDeferred.isCompleted,
+                        activeParagraphIndex = idx.coerceAtMost((paragraphs.size - 1).coerceAtLeast(0)),
+                        totalParagraphs = paragraphs.size,
+                        hasBurmeseVoice = true,
+                        statusNotice = "Microsoft Edge TTS • $canonicalVoice (${idx + 1}/${chunks.size})",
+                    )
+
+                    val nextDeferred = if (idx + 1 < chunks.size) {
+                        launchEdgeChunk(idx + 1).also { activePrefetches += it }
+                    } else {
+                        null
+                    }
+
+                    val mp3Result = currentDeferred.await()
+                    _cloudState.value = _cloudState.value.copy(isLoading = false)
+
+                    val mp3File = mp3Result.getOrNull()
+                    if (mp3File != null && mp3File.exists() && mp3File.length() > 128L) {
+                        val playedOk = try {
+                            playWavFileSuspending(mp3File)
+                        } finally {
+                            runCatching { mp3File.delete() }
+                        }
+                        if (!playedOk) {
+                            anyErrorMsg = appContext.getString(R.string.tts_playback_failed)
+                        }
+                    } else {
+                        anyErrorMsg = mp3Result.exceptionOrNull()?.message
+                            ?: "Microsoft Edge TTS ($canonicalVoice) synthesis failed"
+                        Log.w(HYBRID_TTS_TAG, "Strict Edge TTS chunk ${idx + 1}/${chunks.size} failed: $anyErrorMsg")
+                    }
+
+                    if (nextDeferred != null) {
+                        currentDeferred = nextDeferred
+                    }
+                }
+
+                _cloudState.value = TtsPlaybackState(
+                    isReady = true,
+                    isSpeaking = false,
+                    isLoading = false,
+                    activeParagraphIndex = null,
+                    hasBurmeseVoice = true,
+                    statusNotice = anyErrorMsg,
+                )
+            } finally {
+                activePrefetches.forEach { deferred ->
+                    if (deferred.isCompleted && !deferred.isCancelled) {
+                        runCatching { deferred.getCompleted().getOrNull()?.delete() }
+                    } else {
+                        deferred.cancel()
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun prepareSegmentWithRetryAndFallback(
         segmentIndex: Int,
         segment: PlaybackSegment,
@@ -268,7 +389,7 @@ class NeuralHybridTtsSpeaker(
         val tempMp3 = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.mp3")
         val tempWav = File(cacheDir, "live_seg_${segmentIndex}_${System.nanoTime()}.wav")
         val deviceRate = (speechRateMultiplier * segment.deviceRateMultiplier).coerceIn(0.60f, 1.65f)
-        val devicePitch = (pitchMultiplier * segment.devicePitchMultiplier).coerceIn(0.60f, 1.50f)
+        val devicePitch = (pitchMultiplier * segment.devicePitchMultiplier).coerceIn(0.55f, 1.45f)
 
         if (!shouldUseCloud(segment.config)) {
             val deviceWav = runCatching {
@@ -278,10 +399,16 @@ class NeuralHybridTtsSpeaker(
                     outFile = tempWav,
                     profile = segment.profile,
                     speechRateMultiplier = deviceRate,
-                    pitchMultiplier = devicePitch,
+                    pitchMultiplier = 1.0f,
                 )
             }.getOrNull()
-            val mastered = masterDeviceWavIfNeeded(deviceWav, segment.config)
+            val mastered = shapeAndMasterDeviceWav(
+                wavFile = deviceWav,
+                config = segment.config,
+                profile = segment.profile,
+                userPitch = pitchMultiplier,
+                devicePitchMultiplier = segment.devicePitchMultiplier,
+            )
             if (mastered != null && mastered.exists() && mastered.length() > 44L) {
                 return PreparedAudioSegment(tempMp3, tempWav, mastered, null)
             }
@@ -323,10 +450,16 @@ class NeuralHybridTtsSpeaker(
                     outFile = tempWav,
                     profile = segment.profile,
                     speechRateMultiplier = deviceRate,
-                    pitchMultiplier = devicePitch,
+                    pitchMultiplier = 1.0f,
                 )
             }.getOrNull()
-            val mastered = masterDeviceWavIfNeeded(deviceWav, segment.config)
+            val mastered = shapeAndMasterDeviceWav(
+                wavFile = deviceWav,
+                config = segment.config,
+                profile = segment.profile,
+                userPitch = pitchMultiplier,
+                devicePitchMultiplier = segment.devicePitchMultiplier,
+            )
             if (mastered != null && mastered.exists() && mastered.length() > 44L) {
                 return PreparedAudioSegment(tempMp3, tempWav, mastered, null)
             }
@@ -345,13 +478,14 @@ class NeuralHybridTtsSpeaker(
         utteranceId: String,
         profile: BurmeseVoiceProfile,
         speechRateOverride: Float?,
+        pitchMultiplier: Float,
     ) {
         speakCueAlignedWithConfig(
             text = text,
             utteranceId = utteranceId,
             profile = profile,
             speechRateOverride = speechRateOverride,
-            pitchMultiplier = 1.0f,
+            pitchMultiplier = pitchMultiplier,
             configOverride = null,
         )
     }
@@ -368,13 +502,20 @@ class NeuralHybridTtsSpeaker(
         if (cleaned.isEmpty()) return
         val config = configOverride ?: voiceStore.state.value
         if (!shouldUseCloud(config)) {
-            fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
+            fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride, pitchMultiplier)
             return
         }
 
         stopCloudPlaybackOnly()
         fallbackTts.stop()
         cloudJob = playbackScope.launch {
+            _cloudState.value = _cloudState.value.copy(
+                isSpeaking = true,
+                isLoading = true,
+                activeParagraphIndex = null,
+                hasBurmeseVoice = true,
+                statusNotice = "${config.engine.displayName} • ${config.activeVoiceLabel(profile)}",
+            )
             val rate = speechRateOverride ?: 1.0f
             val tempMp3 = File(cacheDir, "cue_${System.nanoTime()}.mp3")
             val tempWav = File(cacheDir, "cue_${System.nanoTime()}.wav")
@@ -387,7 +528,7 @@ class NeuralHybridTtsSpeaker(
                         config = config,
                         profile = profile,
                         speechRate = rate,
-                        pitch = 1.0f,
+                        pitch = pitchMultiplier,
                         cacheDir = cacheDir,
                     )
                     files.wavFile ?: files.mp3File ?: error("No synthesized cue output")
@@ -395,12 +536,16 @@ class NeuralHybridTtsSpeaker(
             }
             val audioFile = synthResult.getOrNull()
             if (audioFile != null) {
+                _cloudState.value = _cloudState.value.copy(isLoading = false)
                 try {
                     val playedOk = playWavFileSuspending(audioFile)
                     if (!playedOk) {
                         _cloudState.value = _cloudState.value.copy(
+                            isSpeaking = false,
                             statusNotice = appContext.getString(R.string.tts_playback_failed),
                         )
+                    } else {
+                        _cloudState.value = _cloudState.value.copy(isSpeaking = false)
                     }
                 } finally {
                     runCatching { audioFile.delete() }
@@ -411,10 +556,13 @@ class NeuralHybridTtsSpeaker(
                 runCatching { tempMp3.delete() }
                 runCatching { tempWav.delete() }
                 val errMsg = synthResult.exceptionOrNull()?.message ?: "Neural TTS error"
+                _cloudState.value = _cloudState.value.copy(
+                    isSpeaking = false,
+                    isLoading = false,
+                    statusNotice = errMsg,
+                )
                 if (config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
-                    fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride)
-                } else {
-                    _cloudState.value = _cloudState.value.copy(statusNotice = errMsg)
+                    fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride, pitchMultiplier)
                 }
             }
         }
@@ -467,7 +615,6 @@ class NeuralHybridTtsSpeaker(
 
         val config = configOverride ?: voiceStore.state.value
         val effectiveDeviceRate = (speechRateMultiplier * deviceRateMultiplier).coerceIn(0.60f, 1.65f)
-        val effectiveDevicePitch = (pitchMultiplier * devicePitchMultiplier).coerceIn(0.60f, 1.50f)
         if (!shouldUseCloud(config)) {
             val deviceWav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
@@ -475,9 +622,15 @@ class NeuralHybridTtsSpeaker(
                 outFile = outFile,
                 profile = profile,
                 speechRateMultiplier = effectiveDeviceRate,
-                pitchMultiplier = effectiveDevicePitch,
+                pitchMultiplier = 1.0f,
             )
-            return masterDeviceWavIfNeeded(deviceWav, config)
+            return shapeAndMasterDeviceWav(
+                wavFile = deviceWav,
+                config = config,
+                profile = profile,
+                userPitch = pitchMultiplier,
+                devicePitchMultiplier = devicePitchMultiplier,
+            )
         }
 
         val cloudResult = withContext(Dispatchers.IO) {
@@ -511,9 +664,15 @@ class NeuralHybridTtsSpeaker(
                 outFile = outFile,
                 profile = profile,
                 speechRateMultiplier = effectiveDeviceRate,
-                pitchMultiplier = effectiveDevicePitch,
+                pitchMultiplier = 1.0f,
             )
-            return masterDeviceWavIfNeeded(fallbackWav, config)
+            return shapeAndMasterDeviceWav(
+                wavFile = fallbackWav,
+                config = config,
+                profile = profile,
+                userPitch = pitchMultiplier,
+                devicePitchMultiplier = devicePitchMultiplier,
+            )
         }
         return null
     }
@@ -535,7 +694,6 @@ class NeuralHybridTtsSpeaker(
 
         val config = configOverride ?: voiceStore.state.value
         val effectiveDeviceRate = (speechRateMultiplier * deviceRateMultiplier).coerceIn(0.60f, 1.65f)
-        val effectiveDevicePitch = (pitchMultiplier * devicePitchMultiplier).coerceIn(0.60f, 1.50f)
         if (!shouldUseCloud(config)) {
             val wav = fallbackTts.synthesizeCueToWavTuned(
                 text = cleaned,
@@ -543,9 +701,18 @@ class NeuralHybridTtsSpeaker(
                 outFile = outWavFile,
                 profile = profile,
                 speechRateMultiplier = effectiveDeviceRate,
-                pitchMultiplier = effectiveDevicePitch,
+                pitchMultiplier = 1.0f,
             )
-            return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
+            return SynthesizedAudioFiles(
+                wavFile = shapeAndMasterDeviceWav(
+                    wavFile = wav,
+                    config = config,
+                    profile = profile,
+                    userPitch = pitchMultiplier,
+                    devicePitchMultiplier = devicePitchMultiplier,
+                ),
+                mp3File = null,
+            )
         }
 
         val cloudResult = withContext(Dispatchers.IO) {
@@ -580,32 +747,87 @@ class NeuralHybridTtsSpeaker(
                 outFile = outWavFile,
                 profile = profile,
                 speechRateMultiplier = effectiveDeviceRate,
-                pitchMultiplier = effectiveDevicePitch,
+                pitchMultiplier = 1.0f,
             )
-            return SynthesizedAudioFiles(wavFile = masterDeviceWavIfNeeded(wav, config), mp3File = null)
+            return SynthesizedAudioFiles(
+                wavFile = shapeAndMasterDeviceWav(
+                    wavFile = wav,
+                    config = config,
+                    profile = profile,
+                    userPitch = pitchMultiplier,
+                    devicePitchMultiplier = devicePitchMultiplier,
+                ),
+                mp3File = null,
+            )
         }
         return SynthesizedAudioFiles(wavFile = null, mp3File = null)
     }
 
-    private fun masterDeviceWavIfNeeded(
+    private fun shapeAndMasterDeviceWav(
         wavFile: File?,
         config: NeuralVoiceConfig,
+        profile: BurmeseVoiceProfile,
+        userPitch: Float,
+        devicePitchMultiplier: Float,
     ): File? {
-        if (wavFile == null || !wavFile.exists() || wavFile.length() <= 44L || !config.isVoiceMasteringEnabled) {
+        if (wavFile == null || !wavFile.exists() || wavFile.length() <= 44L) {
             return wavFile
         }
         runCatching {
             val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
             if (parsed.samplesMono.isNotEmpty()) {
-                val mastered = PcmWavUtils.masterVoicePcmMono(
-                    samples = parsed.samplesMono,
-                    sampleRate = parsed.sampleRate,
-                    enableDeEsser = config.softDeEsserEnabled,
-                    deEsserStrength = config.deEsserStrength,
-                    enableCompressor = config.autoLoudnessCompressorEnabled,
-                    compressorStrength = config.compressorStrength,
-                )
-                PcmWavUtils.writeWavFile(wavFile, mastered, parsed.sampleRate)
+                val personaVoice = config.edgeVoiceName.trim().ifBlank { config.effectiveVoiceId(profile) }
+                val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(personaVoice)
+                val isFemaleTarget = (profile == BurmeseVoiceProfile.NILA)
+                val hasDistinctGender = fallbackTts.hasDistinctGenderVoice(profile)
+                val targetPitch = if (!hasDistinctGender) {
+                    if (personaVoice.contains('#')) {
+                        NeuralVoiceEngine.resolveGoogleFallbackPitch(
+                            voiceId = personaVoice,
+                            timbre = timbre,
+                            userPitch = userPitch,
+                            isFemaleTarget = isFemaleTarget,
+                        )
+                    } else {
+                        val baseline = if (isFemaleTarget) 1.00f else 0.70f
+                        (baseline * devicePitchMultiplier * userPitch).coerceIn(0.55f, 1.38f)
+                    }
+                } else {
+                    (devicePitchMultiplier * userPitch).coerceIn(0.62f, 1.38f)
+                }
+
+                var processed = if (kotlin.math.abs(targetPitch - 1.0f) > 0.015f) {
+                    PcmWavUtils.pitchShiftPreserveDurationMono(
+                        samples = parsed.samplesMono,
+                        sampleRate = parsed.sampleRate,
+                        pitchFactor = targetPitch,
+                    )
+                } else {
+                    parsed.samplesMono
+                }
+
+                if (timbre.hasCustomEq || personaVoice.contains('#') || !isFemaleTarget) {
+                    processed = PcmWavUtils.shapeVoiceCharacterMono(
+                        samples = processed,
+                        sampleRate = parsed.sampleRate,
+                        characterStyle = timbre.characterStyle,
+                        warmthDb = if (!isFemaleTarget) timbre.warmthDb.coerceAtLeast(3.0f) else timbre.warmthDb,
+                        clarityDb = timbre.clarityDb,
+                        isMaleTarget = !isFemaleTarget,
+                    )
+                }
+
+                if (config.isVoiceMasteringEnabled) {
+                    processed = PcmWavUtils.masterVoicePcmMono(
+                        samples = processed,
+                        sampleRate = parsed.sampleRate,
+                        enableDeEsser = config.softDeEsserEnabled,
+                        deEsserStrength = config.deEsserStrength,
+                        enableCompressor = config.autoLoudnessCompressorEnabled,
+                        compressorStrength = config.compressorStrength,
+                    )
+                }
+                PcmWavUtils.writeWavFile(wavFile, processed, parsed.sampleRate)
             }
         }
         return wavFile
@@ -686,6 +908,7 @@ class NeuralHybridTtsSpeaker(
         activeMediaPlayer = null
         _cloudState.value = _cloudState.value.copy(
             isSpeaking = false,
+            isLoading = false,
             activeParagraphIndex = null,
         )
     }

@@ -113,6 +113,7 @@ data class TtsPlaybackState(
     val isReady: Boolean = false,
     val isUnavailable: Boolean = false,
     val isSpeaking: Boolean = false,
+    val isLoading: Boolean = false,
     val activeParagraphIndex: Int? = null,
     val totalParagraphs: Int = 0,
     val hasBurmeseVoice: Boolean = true,
@@ -288,6 +289,11 @@ sealed interface RecapUiState {
         val stage: ProcessingStage,
         val progress: Float,
         val statusDetail: String? = null,
+        val completedChunks: Int = 0,
+        val totalChunks: Int = 0,
+        val currentChunkIndex: Int = 0,
+        val writerLabel: String? = null,
+        val speakerContextSummary: String? = null,
     ) : RecapUiState
 
     data class Success(val result: RecapResult) : RecapUiState

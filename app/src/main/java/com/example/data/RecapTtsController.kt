@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -40,12 +42,19 @@ object TtsVoiceSelector {
     private val maleTokenRegex = Regex("""(^|[^a-z])(male|man|thiha|masculine|m|sbh)([^a-z]|$)""")
     private val femaleTokenRegex = Regex("""(^|[^a-z])(female|woman|nila|feminine|f|sba)([^a-z]|$)""")
 
+    private fun isBurmeseVoice(voice: VoiceDescriptor): Boolean =
+        voice.language.equals("my", ignoreCase = true) ||
+            voice.language.equals("mya", ignoreCase = true) ||
+            voice.language.equals("bur", ignoreCase = true) ||
+            voice.name.startsWith("my-mm", ignoreCase = true) ||
+            voice.name.startsWith("my_mm", ignoreCase = true)
+
     fun selectTuning(
         voices: List<VoiceDescriptor>,
         profile: BurmeseVoiceProfile,
     ): SelectedVoiceTuning {
         val burmeseVoices = voices
-            .filter { it.language.equals("my", ignoreCase = true) || it.language.equals("mya", ignoreCase = true) }
+            .filter(::isBurmeseVoice)
             .sortedWith(
                 compareBy<VoiceDescriptor> { it.isNetworkConnectionRequired }
                     .thenByDescending { it.quality }
@@ -115,6 +124,14 @@ object TtsVoiceSelector {
             targetRegex.containsMatchIn(searchable) && !oppositeRegex.containsMatchIn(searchable)
         }
     }
+
+    fun hasExplicitGenderVoice(
+        voices: List<VoiceDescriptor>,
+        profile: BurmeseVoiceProfile,
+    ): Boolean {
+        val burmeseVoices = voices.filter(::isBurmeseVoice)
+        return findGenderMatch(burmeseVoices, profile) != null
+    }
 }
 
 interface TtsSpeaker {
@@ -133,7 +150,9 @@ interface TtsSpeaker {
         utteranceId: String,
         profile: BurmeseVoiceProfile,
         speechRateOverride: Float? = null,
+        pitchMultiplier: Float = 1.0f,
     ) {}
+    fun hasDistinctGenderVoice(profile: BurmeseVoiceProfile): Boolean = false
     suspend fun synthesizeCueToWav(
         text: String,
         utteranceId: String,
@@ -160,6 +179,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
     private var tts: TextToSpeech? = null
     private var totalParagraphsCount = 0
     private val pendingSyntheses = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val synthMutex = Mutex()
 
     init {
         initializeEngine()
@@ -172,8 +192,12 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                     val engine = tts ?: return@TextToSpeech
                     val myanmarLocale = Locale.Builder().setLanguage("my").setRegion("MM").build()
                     val langResult = runCatching { engine.setLanguage(myanmarLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-                    val availableBurmese = langResult >= TextToSpeech.LANG_AVAILABLE ||
+                    val engineVoices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+                    val availableBurmese = if (engineVoices.isNotEmpty()) {
                         hasAnyBurmeseVoice(engine)
+                    } else {
+                        langResult >= TextToSpeech.LANG_AVAILABLE
+                    }
 
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -323,13 +347,12 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             return
         }
 
+        runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
         if (tuning.voiceName != null) {
             val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
             if (matchedVoice != null) {
                 runCatching { engine.voice = matchedVoice }
             }
-        } else {
-            runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
         }
 
         engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
@@ -372,6 +395,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         utteranceId: String,
         profile: BurmeseVoiceProfile,
         speechRateOverride: Float?,
+        pitchMultiplier: Float,
     ) {
         val rawCleaned = text.trim()
         if (rawCleaned.isEmpty()) return
@@ -393,13 +417,28 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             return
         }
         val rate = (speechRateOverride ?: tuning.speechRate).coerceIn(0.65f, 1.55f)
-        engine.setPitch(tuning.pitch)
+        engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
         engine.setSpeechRate(rate)
 
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
         }
         engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+    }
+
+    override fun hasDistinctGenderVoice(profile: BurmeseVoiceProfile): Boolean {
+        val engine = tts ?: return false
+        val engineVoices: Set<Voice> = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+        val descriptors = engineVoices.map { voice ->
+            VoiceDescriptor(
+                name = voice.name,
+                language = voice.locale?.language.orEmpty(),
+                isNetworkConnectionRequired = voice.isNetworkConnectionRequired,
+                quality = voice.quality,
+                features = voice.features.orEmpty(),
+            )
+        }
+        return TtsVoiceSelector.hasExplicitGenderVoice(descriptors, profile)
     }
 
     override suspend fun synthesizeCueToWav(
@@ -423,13 +462,13 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         profile: BurmeseVoiceProfile,
         speechRateMultiplier: Float,
         pitchMultiplier: Float,
-    ): File? {
+    ): File? = synthMutex.withLock {
         val rawCleaned = text.trim()
-        if (rawCleaned.isEmpty()) return null
+        if (rawCleaned.isEmpty()) return@withLock null
         val cleaned = EdgeFreeTtsClient.normalizeSpeechTextForNaturalPronunciation(rawCleaned)
             .ifBlank { rawCleaned }
-        val engine = tts ?: return null
-        if (!_state.value.isReady || _state.value.isUnavailable) return null
+        val engine = tts ?: return@withLock null
+        if (!_state.value.isReady || _state.value.isUnavailable) return@withLock null
 
         val tuning = applyVoiceProfile(engine, profile)
         if (!tuning.hasBurmeseVoice) {
@@ -439,7 +478,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                     statusNotice = appContext.getString(R.string.tts_no_myanmar_pack),
                 )
             }
-            return null
+            return@withLock null
         }
         engine.setPitch((tuning.pitch * pitchMultiplier).coerceIn(0.50f, 1.60f))
         engine.setSpeechRate((tuning.speechRate * speechRateMultiplier).coerceIn(0.55f, 1.8f))
@@ -451,7 +490,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
             .ifEmpty { listOf(cleaned) }
 
         if (subChunks.size == 1) {
-            return synthesizeSingleUtteranceToWav(
+            return@withLock synthesizeSingleUtteranceToWav(
                 engine = engine,
                 text = subChunks[0],
                 utteranceId = utteranceId,
@@ -471,9 +510,9 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                     text = subText,
                     utteranceId = "${utteranceId}_p$idx",
                     outFile = partFile,
-                ) ?: return null
+                ) ?: return@withLock null
                 val parsed = runCatching { PcmWavUtils.parseWavPcm(okFile.readBytes()) }.getOrNull()
-                    ?.takeIf { it.samplesMono.isNotEmpty() } ?: return null
+                    ?.takeIf { it.samplesMono.isNotEmpty() } ?: return@withLock null
                 val targetRate = lockedRate ?: parsed.sampleRate.also { lockedRate = it }
                 val normalized = if (parsed.sampleRate != targetRate) {
                     PcmWavUtils.resampleAndTimeScaleMono(
@@ -490,7 +529,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                 }
                 partSamplesList += normalized
             }
-            val finalRate = lockedRate ?: return null
+            val finalRate = lockedRate ?: return@withLock null
             val merged = ShortArray(partSamplesList.sumOf { it.size })
             var cursor = 0
             partSamplesList.forEach { block ->
@@ -498,7 +537,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                 cursor += block.size
             }
             PcmWavUtils.writeWavFile(outFile, merged, finalRate)
-            return if (outFile.exists() && outFile.length() > 44L) outFile else null
+            return@withLock if (outFile.exists() && outFile.length() > 44L) outFile else null
         } finally {
             tempParts.forEach { runCatching { it.delete() } }
         }
@@ -547,13 +586,12 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         if (!tuning.hasBurmeseVoice) {
             return tuning
         }
+        runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
         if (tuning.voiceName != null) {
             val matchedVoice = engineVoices.firstOrNull { it.name == tuning.voiceName }
             if (matchedVoice != null) {
                 runCatching { engine.voice = matchedVoice }
             }
-        } else {
-            runCatching { engine.setLanguage(Locale.Builder().setLanguage("my").setRegion("MM").build()) }
         }
         return tuning
     }
@@ -584,7 +622,11 @@ class RecapTtsController(context: Context) : TtsSpeaker {
         val voices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
         return voices.any {
             val lang = it.locale?.language.orEmpty()
-            lang.equals("my", ignoreCase = true) || lang.equals("mya", ignoreCase = true)
+            lang.equals("my", ignoreCase = true) ||
+                lang.equals("mya", ignoreCase = true) ||
+                lang.equals("bur", ignoreCase = true) ||
+                it.name.startsWith("my-mm", ignoreCase = true) ||
+                it.name.startsWith("my_mm", ignoreCase = true)
         }
     }
 

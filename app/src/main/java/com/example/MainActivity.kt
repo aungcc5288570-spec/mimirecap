@@ -13,6 +13,7 @@ import com.example.ui.theme.Obsidian950
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Obsidian950.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(Obsidian950.toArgb()),

@@ -2363,9 +2363,10 @@ fun NeuralVoiceAccountCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = Slate400,
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ElevenLabsModelOption.entries.forEach { option ->
                             val selected = config.elevenLabsModel == option
@@ -2374,20 +2375,29 @@ fun NeuralVoiceAccountCard(
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
                                 modifier = Modifier
-                                    .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .minimumInteractiveComponentSize()
-                                    .clickable { onSelectElevenLabsModel(option) },
+                                    .clickable { onSelectElevenLabsModel(option) }
+                                    .testTag("nv_elevenlabs_model_${option.name}"),
                             ) {
                                 Text(
                                     text = option.displayName,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selected) Gold300 else Slate200,
-                                    modifier = Modifier.padding(8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 )
                             }
                         }
                     }
+                    Text(
+                        text = if (config.elevenLabsModel.supportsBurmese) {
+                            "✓ ဤ Model (${config.elevenLabsModel.modelId}) သည် မြန်မာဘာသာ (my) ကို Support လုပ်ပါသည်"
+                        } else {
+                            "ℹ မြန်မာစာ ဖတ်ရန် Eleven v4 သို့မဟုတ် Eleven v4 Turbo ကို ရွေးချယ်ပါ"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (config.elevenLabsModel.supportsBurmese) EmeraldSuccessDark else Slate400,
+                    )
                 },
             )
 

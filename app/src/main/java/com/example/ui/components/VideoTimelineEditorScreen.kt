@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -121,11 +122,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import com.example.R
 import com.example.data.AndroidAudioCodecHelper
 import com.example.data.AnimatedCaptionEngine
+import com.example.data.AutoHardsubScanState
 import com.example.data.BatchSplitExportPlanner
 import com.example.data.BgmMixerEngine
 import com.example.data.CanvasLayoutMath
 import com.example.data.CopyrightShieldEngine
 import com.example.data.HardsubMaskPreset
+import com.example.data.KenBurnsMotionEngine
 import com.example.data.NormalizedCanvasLayout
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
@@ -138,6 +141,8 @@ import com.example.model.CopyrightShieldConfig
 import com.example.model.CopyrightShieldPreset
 import com.example.model.DeviceSaveState
 import com.example.model.HardsubMaskConfig
+import com.example.model.KenBurnsMotionConfig
+import com.example.model.KenBurnsMotionPreset
 import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.ShieldColorTone
 import com.example.model.SplitExportDurationPreset
@@ -213,12 +218,18 @@ fun VideoTimelineEditorScreen(
     onDragHardsubMask: (Float, Float) -> Unit = { _, _ -> },
     onApplyHardsubMaskPreset: (HardsubMaskPreset) -> Unit = {},
     onResetHardsubMask: () -> Unit = {},
+    autoHardsubScanState: AutoHardsubScanState = AutoHardsubScanState.Idle,
+    onAutoDetectHardsubMask: () -> Unit = {},
     onUpdateBgm: ((BgmMixerConfig) -> BgmMixerConfig) -> Unit = {},
     onPickBgmFile: () -> Unit = {},
     onClearBgmFile: () -> Unit = {},
     onResetBgm: () -> Unit = {},
     onUseCreatorSampleBgm: (() -> Unit)? = null,
     onUpdateOriginalAudioEnvelope: ((OriginalAudioEnvelopeConfig) -> OriginalAudioEnvelopeConfig) -> Unit = {},
+    onUpdateKenBurnsConfig: ((KenBurnsMotionConfig) -> KenBurnsMotionConfig) -> Unit = {},
+    onApplyKenBurnsPreset: (KenBurnsMotionPreset) -> Unit = {},
+    onRefreshKenBurnsBeats: () -> Unit = {},
+    onResetKenBurns: () -> Unit = {},
     onUpdateCopyrightShield: ((CopyrightShieldConfig) -> CopyrightShieldConfig) -> Unit = {},
     onApplyCopyrightShieldPreset: (CopyrightShieldPreset) -> Unit = {},
     onSliceTimelineWithShield: () -> Unit = {},
@@ -792,6 +803,8 @@ fun VideoTimelineEditorScreen(
                         )
                         TimelineToolPanel.MASK -> HardsubMaskToolsPanel(
                             config = state.hardsubMask,
+                            autoScanState = autoHardsubScanState,
+                            onAutoDetectMask = onAutoDetectHardsubMask,
                             onUpdateMask = onUpdateHardsubMask,
                             onApplyPreset = onApplyHardsubMaskPreset,
                             onResetMask = onResetHardsubMask,
@@ -812,6 +825,14 @@ fun VideoTimelineEditorScreen(
                                 onUseCreatorSampleBgm = onUseCreatorSampleBgm,
                             )
                         }
+                        TimelineToolPanel.MOTION -> TimelineKenBurnsPanel(
+                            config = state.kenBurnsConfig,
+                            beatPeakCount = state.kenBurnsBeatPeaksMs.size,
+                            onUpdateConfig = onUpdateKenBurnsConfig,
+                            onApplyPreset = onApplyKenBurnsPreset,
+                            onRefreshBeatPeaks = onRefreshKenBurnsBeats,
+                            onResetConfig = onResetKenBurns,
+                        )
                         TimelineToolPanel.SHIELD -> TimelineCopyrightShieldPanel(
                             config = state.copyrightShield,
                             onUpdateShield = onUpdateCopyrightShield,
@@ -1054,12 +1075,17 @@ private fun TimelinePreviewViewport(
                 }
             }
 
-            // Proportional Foreground Frame matching CanvasLayoutMath exactly
+            // Proportional Foreground Frame matching CanvasLayoutMath + Ken Burns & Shield Motion
             val fgW = targetCanvasW * canvasLayout.dstWidthFraction
             val fgH = targetCanvasH * canvasLayout.dstHeightFraction
             val shieldZoom = if (shield.enabled) CopyrightShieldEngine.computeEffectiveScale(shield) else 1f
             val shieldMirror = if (shield.enabled && shield.mirrorHorizontal) -1f else 1f
             val shieldTiltDeg = if (shield.enabled) shield.subtleRotationDeg else 0f
+            val kbTransform = KenBurnsMotionEngine.evaluateMotionAt(
+                timeMs = state.playheadMs,
+                config = state.kenBurnsConfig,
+                beatPeakTimesMs = state.kenBurnsBeatPeaksMs,
+            )
 
             val latestLayout by rememberUpdatedState(canvasLayout)
 
@@ -1068,8 +1094,12 @@ private fun TimelinePreviewViewport(
                     .size(fgW, fgH)
                     .clipToBounds()
                     .graphicsLayer {
-                        scaleX = shieldZoom * shieldMirror
-                        scaleY = shieldZoom
+                        val combinedScaleX = shieldZoom * kbTransform.scale * shieldMirror
+                        val combinedScaleY = shieldZoom * kbTransform.scale
+                        scaleX = combinedScaleX
+                        scaleY = combinedScaleY
+                        translationX = -kbTransform.panXNormalized * size.width * combinedScaleX
+                        translationY = kbTransform.panYNormalized * size.height * combinedScaleY
                         rotationZ = shieldTiltDeg
                     },
                 contentAlignment = Alignment.Center,
@@ -1577,6 +1607,13 @@ private fun TimelineToolSelectorBar(
             selected = activePanel == TimelineToolPanel.BGM,
             onClick = { onSelectPanel(TimelineToolPanel.BGM) },
             modifier = chipWidthModifier.testTag("timeline_tab_bgm"),
+        )
+        ToolPanelTabChip(
+            label = stringResource(R.string.timeline_tab_motion),
+            icon = Icons.Rounded.AutoAwesomeMotion,
+            selected = activePanel == TimelineToolPanel.MOTION,
+            onClick = { onSelectPanel(TimelineToolPanel.MOTION) },
+            modifier = chipWidthModifier.testTag("timeline_tab_motion"),
         )
         ToolPanelTabChip(
             label = stringResource(R.string.timeline_tab_shield),

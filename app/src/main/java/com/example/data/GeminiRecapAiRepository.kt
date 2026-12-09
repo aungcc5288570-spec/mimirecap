@@ -68,7 +68,16 @@ class GeminiRecapAiRepository(
     private val onGeminiKeySwitched: (fromSlot: Int, toSlot: Int) -> Unit = { _, _ -> },
     private val customTextGenerator: (suspend (apiKey: String, modelId: String, prompt: String) -> String)? = null,
     private val quotaSaverEnabledProvider: () -> Boolean = { true },
+    private val firebaseAiAvailableProvider: () -> Boolean = { false },
+    private val firebaseAiTextGenerator: (suspend (
+        prompt: String,
+        visualFrames: List<LongFormRecapEngine.VideoSceneFrame>,
+        inlineAudioWavBytes: ByteArray?,
+    ) -> String)? = null,
 ) : RecapAiRepository {
+
+    private fun hasFirebaseAiFallback(): Boolean =
+        firebaseAiAvailableProvider() && firebaseAiTextGenerator != null
 
     internal var nowMsProvider: () -> Long = { System.currentTimeMillis() }
     internal var allowPassRetryInTests: Boolean = false
@@ -89,6 +98,7 @@ class GeminiRecapAiRepository(
         modelId: String,
         prompt: String,
         visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
+        inlineAudioWavBytes: ByteArray? = null,
     ): String {
         val activeKey = apiKey.trim()
         require(GeminiApiKeyValidator.isValid(activeKey)) {
@@ -98,7 +108,7 @@ class GeminiRecapAiRepository(
             .ifBlank { GeminiModelOption.FLASH_2_5.modelId }
         val encodedKey = URLEncoder.encode(activeKey, "UTF-8")
         val url = "$GEMINI_REST_BASE/$cleanModel:generateContent?key=$encodedKey"
-        val payloadJson = buildMultimodalGenerateContentJsonPayload(prompt, visualFrames)
+        val payloadJson = buildMultimodalGenerateContentJsonPayload(prompt, visualFrames, inlineAudioWavBytes)
 
         val request = Request.Builder()
             .url(url)
@@ -128,11 +138,11 @@ class GeminiRecapAiRepository(
     ): RecapResult = withContext(Dispatchers.IO) {
         onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.12f, "Analyzing source duration & language…")
 
-        // Ensure at least one valid AIza... or AQ.... Gemini key is available before starting pipeline work
+        // Ensure at least one valid user Gemini key OR Built-in Firebase AI Logic is available
         val initialGeminiCandidates = geminiFailoverCandidatesProvider()
             .map { it.first to it.second.trim() }
             .filter { GeminiApiKeyValidator.isValid(it.second) }
-        if (initialGeminiCandidates.isEmpty()) {
+        if (initialGeminiCandidates.isEmpty() && !hasFirebaseAiFallback()) {
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
 
@@ -276,13 +286,34 @@ class GeminiRecapAiRepository(
                 emptyList()
             }
 
+            val singleWindowAudioBytes = if (
+                request is RecapRequest.LocalVideo &&
+                context != null &&
+                localTranscript.isNullOrBlank()
+            ) {
+                extractBoundedInlineWavBytes(
+                    context = context,
+                    videoUri = request.info.uri,
+                    startMs = singleWindow.startMs,
+                    endMs = singleWindow.endMs,
+                    visualFramesBytes = singleWindowFrames.sumOf { it.jpegBytes.size },
+                )
+            } else {
+                null
+            }
+
             onProgressDetail(
                 ProcessingStage.WRITING_BURMESE_SCRIPT,
                 0.72f,
-                if (singleWindowFrames.isNotEmpty()) {
-                    "Watching ${singleWindowFrames.size} scenes & writing ${viralConfig.narrativeTone.shortLabel} recap in ${targetLang.label}…"
-                } else {
-                    "Writing ${viralConfig.narrativeTone.shortLabel} script in ${targetLang.label}…"
+                when {
+                    singleWindowFrames.isNotEmpty() && singleWindowAudioBytes != null ->
+                        "Watching ${singleWindowFrames.size} scenes & listening to audio (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.label}…"
+                    singleWindowFrames.isNotEmpty() ->
+                        "Watching ${singleWindowFrames.size} scenes & writing ${viralConfig.narrativeTone.shortLabel} recap in ${targetLang.label}…"
+                    singleWindowAudioBytes != null ->
+                        "Listening to audio & writing ${viralConfig.narrativeTone.shortLabel} recap in ${targetLang.label}…"
+                    else ->
+                        "Writing ${viralConfig.narrativeTone.shortLabel} script in ${targetLang.label}…"
                 },
             )
             val prompt = buildChunkPrompt(
@@ -295,11 +326,13 @@ class GeminiRecapAiRepository(
                 chunkTextOverride = localTranscript ?: textChunks.firstOrNull(),
                 previousContext = "",
                 hasVisualFrames = singleWindowFrames.isNotEmpty(),
+                hasInlineAudio = singleWindowAudioBytes != null,
             )
             val paragraphs = generateParagraphsWithFailover(
                 prompt = prompt,
                 workerIndex = 0,
                 visualFrames = singleWindowFrames,
+                inlineAudioWavBytes = singleWindowAudioBytes,
             ) { switchMsg ->
                 onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, 0.76f, switchMsg)
             }
@@ -377,18 +410,23 @@ class GeminiRecapAiRepository(
                                     }
                                     runCatching { wav.delete() }
                                 }
-                                val done = asrCompleted.incrementAndGet()
-                                val pct = 0.20f + ((done.toFloat() / totalSteps.toFloat()) * 0.35f)
-                                onProgressDetail(
-                                    ProcessingStage.TRANSCRIBING,
-                                    pct,
-                                    "Transcribed $done/$totalSteps parts ($speedLabel$vadLabel)…",
-                                )
+                                    val done = asrCompleted.incrementAndGet()
+                                    val pct = 0.20f + ((done.toFloat() / totalSteps.toFloat()) * 0.35f)
+                                    onProgressDetail(
+                                        ProcessingStage.TRANSCRIBING,
+                                        pct,
+                                        ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                                            completedChunks = done,
+                                            totalChunks = totalSteps,
+                                            currentChunkIndex = done.coerceAtMost(totalSteps - 1),
+                                            cleanDetail = "Transcribed $done/$totalSteps parts ($speedLabel$vadLabel)…",
+                                        ),
+                                    )
+                                }
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    }
                 }
-            }
 
             // Stage B: Script Translation & Generation with 7-Key Gemini Round-Robin + Auto-Failover
             val scriptResults = Array<List<String>?>(totalSteps) { null }
@@ -409,6 +447,21 @@ class GeminiRecapAiRepository(
                 } else {
                     emptyList()
                 }
+                val windowAudioBytes = if (
+                    request is RecapRequest.LocalVideo &&
+                    context != null &&
+                    stageATranscripts[idx].isNullOrBlank()
+                ) {
+                    extractBoundedInlineWavBytes(
+                        context = context,
+                        videoUri = request.info.uri,
+                        startMs = window.startMs,
+                        endMs = window.endMs,
+                        visualFramesBytes = windowFrames.sumOf { it.jpegBytes.size },
+                    )
+                } else {
+                    null
+                }
                 val prompt = buildChunkPrompt(
                     request = request,
                     sourceTitle = sourceTitle,
@@ -419,12 +472,14 @@ class GeminiRecapAiRepository(
                     chunkTextOverride = stageATranscripts[idx],
                     previousContext = continuity,
                     hasVisualFrames = windowFrames.isNotEmpty(),
+                    hasInlineAudio = windowAudioBytes != null,
                 )
                 return try {
                     generateParagraphsWithFailover(
                         prompt = prompt,
                         workerIndex = idx,
                         visualFrames = windowFrames,
+                        inlineAudioWavBytes = windowAudioBytes,
                     ) { switchMsg ->
                         val stepProgress = startBProgress + ((idx.toFloat() / totalSteps.toFloat()) * spanBProgress)
                         onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, stepProgress.coerceAtMost(0.89f), switchMsg)
@@ -448,7 +503,12 @@ class GeminiRecapAiRepository(
                     onProgressDetail(
                         ProcessingStage.WRITING_BURMESE_SCRIPT,
                         stepProgress.coerceAtMost(0.89f),
-                        "Writing Part ${idx + 1}/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                        ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                            completedChunks = idx,
+                            totalChunks = totalSteps,
+                            currentChunkIndex = idx,
+                            cleanDetail = "Writing Part ${idx + 1}/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                        ),
                     )
                     val chunkParagraphs = writeSingleChunk(idx, priorSummary)
                     scriptResults[idx] = chunkParagraphs
@@ -458,12 +518,27 @@ class GeminiRecapAiRepository(
                         userBibleNotes = viralConfig.characterBibleNotes,
                     )
                 }
+                onProgressDetail(
+                    ProcessingStage.WRITING_BURMESE_SCRIPT,
+                    0.89f,
+                    ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                        completedChunks = totalSteps,
+                        totalChunks = totalSteps,
+                        currentChunkIndex = totalSteps - 1,
+                        cleanDetail = "Completed $totalSteps/$totalSteps parts → ${targetLang.code}",
+                    ),
+                )
             } else {
                 // Turbo Parallel Stage B: anchor Part 1 for character/tone continuity, then run remaining parts concurrently across Gemini keys
                 onProgressDetail(
                     ProcessingStage.WRITING_BURMESE_SCRIPT,
                     startBProgress,
-                    "Anchoring Part 1/$totalSteps (${workers}x Turbo)…",
+                    ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                        completedChunks = 0,
+                        totalChunks = totalSteps,
+                        currentChunkIndex = 0,
+                        cleanDetail = "Anchoring Part 1/$totalSteps (${workers}x Turbo)…",
+                    ),
                 )
                 val firstParagraphs = writeSingleChunk(0, priorSummary)
                 scriptResults[0] = firstParagraphs
@@ -493,6 +568,21 @@ class GeminiRecapAiRepository(
                                 } else {
                                     emptyList()
                                 }
+                                val windowAudioBytes = if (
+                                    request is RecapRequest.LocalVideo &&
+                                    context != null &&
+                                    stageATranscripts[idx].isNullOrBlank()
+                                ) {
+                                    extractBoundedInlineWavBytes(
+                                        context = context,
+                                        videoUri = request.info.uri,
+                                        startMs = window.startMs,
+                                        endMs = window.endMs,
+                                        visualFramesBytes = windowFrames.sumOf { it.jpegBytes.size },
+                                    )
+                                } else {
+                                    null
+                                }
                                 val prompt = buildChunkPrompt(
                                     request = request,
                                     sourceTitle = sourceTitle,
@@ -503,12 +593,14 @@ class GeminiRecapAiRepository(
                                     chunkTextOverride = stageATranscripts[idx],
                                     previousContext = anchorContext,
                                     hasVisualFrames = windowFrames.isNotEmpty(),
+                                    hasInlineAudio = windowAudioBytes != null,
                                 )
                                 val chunkParagraphs = try {
                                     generateParagraphsWithFailover(
                                         prompt = prompt,
                                         workerIndex = idx,
                                         visualFrames = windowFrames,
+                                        inlineAudioWavBytes = windowAudioBytes,
                                     ) { switchMsg ->
                                         val pct = startBProgress + ((writtenCount.get().toFloat() / totalSteps.toFloat()) * spanBProgress)
                                         onProgressDetail(ProcessingStage.WRITING_BURMESE_SCRIPT, pct.coerceAtMost(0.89f), switchMsg)
@@ -531,7 +623,12 @@ class GeminiRecapAiRepository(
                                 onProgressDetail(
                                     ProcessingStage.WRITING_BURMESE_SCRIPT,
                                     pct.coerceAtMost(0.89f),
-                                    "Turbo Script $done/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                                    ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                                        completedChunks = done,
+                                        totalChunks = totalSteps,
+                                        currentChunkIndex = done.coerceAtMost(totalSteps - 1),
+                                        cleanDetail = "Turbo Script $done/$totalSteps (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.code}…",
+                                    ),
                                 )
                             }
                         }
@@ -599,12 +696,14 @@ class GeminiRecapAiRepository(
         prompt: String,
         workerIndex: Int = 0,
         visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
+        inlineAudioWavBytes: ByteArray? = null,
         onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): List<String> {
         val text = generateTextWithGeminiFailover(
             prompt = prompt,
             workerIndex = workerIndex,
             visualFrames = visualFrames,
+            inlineAudioWavBytes = inlineAudioWavBytes,
             onKeySwitchedMessage = onKeySwitchedMessage,
         )
         return parseParagraphs(text)
@@ -614,20 +713,40 @@ class GeminiRecapAiRepository(
         prompt: String,
         workerIndex: Int = 0,
         visualFrames: List<LongFormRecapEngine.VideoSceneFrame> = emptyList(),
+        inlineAudioWavBytes: ByteArray? = null,
         onKeySwitchedMessage: ((String) -> Unit)? = null,
     ): String {
         val rawCandidates = geminiFailoverCandidatesProvider()
             .map { it.first to it.second.trim() }
             .filter { GeminiApiKeyValidator.isValid(it.second) }
+        val quotaSaverOn = quotaSaverEnabledProvider()
+        val frameTag = if (visualFrames.isEmpty()) "" else "frames=${visualFrames.size}:${visualFrames.first().timestampMs}-${visualFrames.last().timestampMs}\u0000"
+
         if (rawCandidates.isEmpty()) {
+            val firebaseGenerator = firebaseAiTextGenerator
+            if (firebaseAiAvailableProvider() && firebaseGenerator != null) {
+                val firebaseCacheKey = "firebase-ai-logic\u0000$frameTag$prompt"
+                if (quotaSaverOn && inlineAudioWavBytes == null) {
+                    synchronized(responseCacheLock) { responseCache[firebaseCacheKey] }?.let { cached ->
+                        if (cached.isNotBlank()) return cached
+                    }
+                }
+                val generated = firebaseGenerator.invoke(prompt, visualFrames, inlineAudioWavBytes).trim()
+                if (generated.isBlank()) {
+                    throw IllegalStateException("Built-in Gemini AI returned an empty response")
+                }
+                if (quotaSaverOn && inlineAudioWavBytes == null) {
+                    synchronized(responseCacheLock) {
+                        responseCache[firebaseCacheKey] = generated
+                    }
+                }
+                return generated
+            }
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
-
-        val quotaSaverOn = quotaSaverEnabledProvider()
         val preferredModelId = modelProvider().modelId
-        val frameTag = if (visualFrames.isEmpty()) "" else "frames=${visualFrames.size}:${visualFrames.first().timestampMs}-${visualFrames.last().timestampMs}\u0000"
         val cacheKey = "$preferredModelId\u0000$frameTag$prompt"
-        if (quotaSaverOn) {
+        if (quotaSaverOn && inlineAudioWavBytes == null) {
             synchronized(responseCacheLock) { responseCache[cacheKey] }?.let { cached ->
                 if (cached.isNotBlank()) return cached
             }
@@ -708,6 +827,7 @@ class GeminiRecapAiRepository(
                                 modelId = activeModelId,
                                 prompt = prompt,
                                 visualFrames = visualFrames,
+                                inlineAudioWavBytes = inlineAudioWavBytes,
                             )
                         }.trim()
                         if (text.isBlank()) {
@@ -794,6 +914,21 @@ class GeminiRecapAiRepository(
             }
         }
 
+        val firebaseGenerator = firebaseAiTextGenerator
+        if (firebaseAiAvailableProvider() && firebaseGenerator != null) {
+            runCatching {
+                onKeySwitchedMessage?.invoke("User Gemini keys busy — switching to Built-in Gemini AI…")
+                firebaseGenerator.invoke(prompt, visualFrames, inlineAudioWavBytes).trim()
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { recovered ->
+                if (quotaSaverOn && inlineAudioWavBytes == null) {
+                    synchronized(responseCacheLock) {
+                        responseCache[cacheKey] = recovered
+                    }
+                }
+                return recovered
+            }
+        }
+
         throw (lastError ?: IllegalStateException("All configured Gemini API keys failed"))
     }
 
@@ -856,6 +991,7 @@ class GeminiRecapAiRepository(
         chunkTextOverride: String?,
         previousContext: String,
         hasVisualFrames: Boolean = false,
+        hasInlineAudio: Boolean = false,
     ): String {
         val rawInputText = chunkTextOverride?.trim().orEmpty()
             .ifBlank { (request as? RecapRequest.TextInput)?.text?.trim().orEmpty() }
@@ -896,13 +1032,31 @@ class GeminiRecapAiRepository(
             if (isMultiPart) {
                 append("You are processing Part ${window.chunkIndex + 1} of ${window.totalChunks} covering timeline window ${window.label}. ")
             }
-            if (hasVisualFrames) {
+            if (hasVisualFrames && hasInlineAudio) {
                 append(
-                    "CHRONOLOGICAL VISUAL FRAMES ARE ATTACHED across ${window.label}. Watch every attached scene frame carefully in order—observe what characters are doing, their expressions, settings, action beats, subtitles/text on screen, and plot progression—and narrate what actually happens on screen accurately without inventing unrelated events. "
+                    "DUAL MULTIMODAL INPUT (VISUAL SCENE FRAMES + AUDIO CLIP) ARE ATTACHED across ${window.label}. Watch every chronological scene frame for silent action, facial emotions, settings, props, and on-screen cues WHILE listening to the audio clip for spoken dialogue, tone, male/female voices, and dramatic beats—fuse both signals seamlessly into an accurate recap without inventing unseen plot details. "
                 )
+            } else {
+                if (hasVisualFrames) {
+                    append(
+                        "CHRONOLOGICAL VISUAL FRAMES ARE ATTACHED across ${window.label}. Watch every attached scene frame carefully in order—observe what characters are doing, their expressions, settings, action beats, subtitles/text on screen, and plot progression—and narrate what actually happens on screen accurately without inventing unrelated events. "
+                    )
+                }
+                if (hasInlineAudio && rawInputText.isBlank()) {
+                    append(
+                        "AN AUDIO CLIP OF THIS SEGMENT IS ATTACHED. Listen closely to the spoken dialogue, distinct speakers (male vs female dialogue/characters), emotion, and background events, then narrate/translate accurately. "
+                    )
+                }
             }
             if (previousContext.isNotBlank()) {
                 append("Continuity & Character Memory from previous part: \"$previousContext\". Continue smoothly without repeating the intro and keep character names identical. ")
+            }
+            val speakerAnalysis = ChunkProgressAndSpeakerEngine.analyzeSpeakerContext(
+                rawTexts = listOfNotNull(rawInputText.takeIf { it.isNotBlank() }, urlMeta?.description),
+                characterBibleNotes = viralConfig.characterBibleNotes,
+            )
+            if (speakerAnalysis.hasSpeakerContext) {
+                append("${speakerAnalysis.promptDirective} ")
             }
             if (rawInputText.isNotBlank()) {
                 append("\n\nExtracted Transcript / Source text for this part:\n\"\"\"\n${rawInputText.take(9000)}\n\"\"\"\n")
@@ -1034,11 +1188,32 @@ class GeminiRecapAiRepository(
             return """{"contents":[{"parts":[{"text":"$escaped"}]}],"generationConfig":{"temperature":0.7,"topP":0.95,"maxOutputTokens":4096}}"""
         }
 
+        private fun extractBoundedInlineWavBytes(
+            context: Context,
+            videoUri: Uri,
+            startMs: Long,
+            endMs: Long,
+            visualFramesBytes: Int = 0,
+        ): ByteArray? {
+            val remainingInlineBudget = (9_500_000 - visualFramesBytes.coerceAtLeast(0))
+                .coerceIn(1_500_000, 6_000_000)
+            return LongFormRecapEngine.extractCompactBoundedWavBytes(
+                context = context,
+                videoUri = videoUri,
+                startMs = startMs,
+                endMs = endMs,
+                maxInlineBytes = remainingInlineBudget,
+            )
+        }
+
         fun buildMultimodalGenerateContentJsonPayload(
             prompt: String,
             visualFrames: List<LongFormRecapEngine.VideoSceneFrame>,
+            inlineAudioWavBytes: ByteArray? = null,
         ): String {
-            if (visualFrames.isEmpty()) return buildGenerateContentJsonPayload(prompt)
+            if (visualFrames.isEmpty() && (inlineAudioWavBytes == null || inlineAudioWavBytes.isEmpty())) {
+                return buildGenerateContentJsonPayload(prompt)
+            }
             val partsBuilder = StringBuilder()
             partsBuilder.append("""{"text":"${NeuralVoiceEngine.escapeJsonString(prompt)}"}""")
             visualFrames.forEach { frame ->
@@ -1048,6 +1223,10 @@ class GeminiRecapAiRepository(
                     partsBuilder.append(""",{"text":"$labelEscaped"}""")
                     partsBuilder.append(""",{"inlineData":{"mimeType":"image/jpeg","data":"$b64"}}""")
                 }
+            }
+            if (inlineAudioWavBytes != null && inlineAudioWavBytes.isNotEmpty()) {
+                val audioB64 = encodeBase64PureKotlin(inlineAudioWavBytes)
+                partsBuilder.append(""",{"inlineData":{"mimeType":"audio/wav","data":"$audioB64"}}""")
             }
             return """{"contents":[{"parts":[$partsBuilder]}],"generationConfig":{"temperature":0.65,"topP":0.95,"maxOutputTokens":4096}}"""
         }

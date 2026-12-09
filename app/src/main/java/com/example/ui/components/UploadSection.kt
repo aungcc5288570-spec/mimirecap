@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
@@ -35,18 +36,21 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,12 +87,15 @@ import com.example.data.NaraVoiceDownloadState
 import com.example.data.SrtFormatter
 import com.example.model.AppLanguage
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ChannelStylePreset
 import com.example.model.DashboardTool
+import com.example.model.ExternalWebAiTarget
 import com.example.model.ExtractedUrlMetadata
 import com.example.model.GeminiTtsModelOption
 import com.example.model.ImportedSrtDocument
 import com.example.model.InputMode
 import com.example.model.MAX_RECAP_DURATION_MS
+import com.example.model.ManualAiPromptPreset
 import com.example.model.ManualGeminiWorkflowState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -101,6 +108,8 @@ import com.example.model.TtsPlaybackState
 import com.example.model.TurboPipelineConfig
 import com.example.model.UrlInspectionState
 import com.example.model.ViralScriptConfig
+import com.example.model.ZeroKeyAutoPipelineState
+import com.example.model.ZeroKeyAutoPipelineStatus
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
 import com.example.ui.theme.EmeraldSuccessDark
@@ -185,12 +194,30 @@ fun UploadSection(
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     manualGeminiState: ManualGeminiWorkflowState = ManualGeminiWorkflowState(),
     onOpenManualGeminiClick: () -> Unit = {},
+    onSelectManualPromptPreset: (ManualAiPromptPreset) -> Unit = {},
+    onSelectManualWebAiTarget: (ExternalWebAiTarget) -> Unit = {},
     onManualGeminiCopyMarked: (Boolean) -> Unit = {},
     onManualGeminiPastedChange: (String) -> Unit = {},
     onManualGeminiContinueClick: () -> Unit = {},
     onManualGeminiStopClick: () -> Unit = {},
+    onToggleManualChunkMode: (Boolean) -> Unit = {},
+    onSelectManualChunkIndex: (Int) -> Unit = {},
+    onToggleManualSpeakerContext: (Boolean) -> Unit = {},
+    channelPresets: List<ChannelStylePreset> = emptyList(),
+    activeChannelPresetId: String? = null,
+    onApplyChannelPreset: (String) -> Unit = {},
+    onSaveChannelPreset: (String) -> Unit = {},
     activeTool: DashboardTool = DashboardTool.RECAP,
     appLanguage: AppLanguage = AppLanguage.MM,
+    zeroKeyPipelineState: ZeroKeyAutoPipelineState = ZeroKeyAutoPipelineState(),
+    onToggleZeroKeyClimaxIntro: (Boolean) -> Unit = {},
+    onToggleZeroKeyAutoExport: (Boolean) -> Unit = {},
+    onToggleZeroKeyKenBurns: (Boolean) -> Unit = {},
+    onToggleZeroKeyAutoHardsub: (Boolean) -> Unit = {},
+    onStartZeroKeyFullAuto: () -> Unit = {},
+    onCancelZeroKeyFullAuto: () -> Unit = {},
+    onOpenZeroKeyTimeline: () -> Unit = {},
+    onSaveZeroKeyMp4ToGallery: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -348,6 +375,16 @@ fun UploadSection(
                 onCancelNaraDownload = onCancelNaraDownload,
             )
 
+            if (channelPresets.isNotEmpty()) {
+                ChannelPresetQuickBarCard(
+                    presets = channelPresets,
+                    activePresetId = activeChannelPresetId,
+                    enabled = !isProcessing,
+                    onApplyPreset = onApplyChannelPreset,
+                    onSavePreset = onSaveChannelPreset,
+                )
+            }
+
             // Auto-Generate Burmese Voiceover right after full-video recap completes
             Surface(
                 color = PurpleCardElevated,
@@ -461,22 +498,41 @@ fun UploadSection(
                         .fillMaxWidth()
                         .testTag("error_banner"),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        if (!isProcessing) {
+                            TextButton(
+                                onClick = onOpenManualGeminiClick,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("error_banner_manual_gemini_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.open_manual_gemini_fallback_btn),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -560,11 +616,442 @@ fun UploadSection(
 
             ManualGeminiTranslateCard(
                 state = manualGeminiState,
+                onSelectPromptPreset = onSelectManualPromptPreset,
+                onSelectWebAiTarget = onSelectManualWebAiTarget,
                 onCopyAndMark = onManualGeminiCopyMarked,
                 onPastedTextChange = onManualGeminiPastedChange,
                 onContinueClick = onManualGeminiContinueClick,
                 onStopClick = onManualGeminiStopClick,
+                onToggleChunkMode = onToggleManualChunkMode,
+                onSelectChunkIndex = onSelectManualChunkIndex,
+                onToggleSpeakerContext = onToggleManualSpeakerContext,
             )
+
+            ZeroKeyFullAutoPipelineCard(
+                state = zeroKeyPipelineState,
+                hasSelectedVideo = selectedVideo != null,
+                isBusyElsewhere = isProcessing || isInspectingVideo,
+                onToggleClimaxIntro = onToggleZeroKeyClimaxIntro,
+                onToggleAutoExport = onToggleZeroKeyAutoExport,
+                onToggleKenBurns = onToggleZeroKeyKenBurns,
+                onToggleAutoHardsub = onToggleZeroKeyAutoHardsub,
+                onStartPipeline = onStartZeroKeyFullAuto,
+                onCancelPipeline = onCancelZeroKeyFullAuto,
+                onOpenTimeline = onOpenZeroKeyTimeline,
+                onSaveToGallery = onSaveZeroKeyMp4ToGallery,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ZeroKeyFullAutoPipelineCard(
+    state: ZeroKeyAutoPipelineState,
+    hasSelectedVideo: Boolean,
+    isBusyElsewhere: Boolean,
+    onToggleClimaxIntro: (Boolean) -> Unit,
+    onToggleAutoExport: (Boolean) -> Unit,
+    onToggleKenBurns: (Boolean) -> Unit,
+    onToggleAutoHardsub: (Boolean) -> Unit,
+    onStartPipeline: () -> Unit,
+    onCancelPipeline: () -> Unit,
+    onOpenTimeline: () -> Unit,
+    onSaveToGallery: () -> Unit,
+) {
+    val isRunning = state.status is ZeroKeyAutoPipelineStatus.Running
+    val completed = state.status as? ZeroKeyAutoPipelineStatus.Completed
+    val failed = state.status as? ZeroKeyAutoPipelineStatus.Failed
+
+    Surface(
+        color = Obsidian950,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(
+            width = 1.2.dp,
+            color = when {
+                completed != null -> EmeraldSuccessDark.copy(alpha = 0.7f)
+                isRunning -> Gold400
+                else -> Gold400.copy(alpha = 0.55f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("zero_key_full_auto_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.zero_key_pipeline_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    color = GoldTintDark,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                ) {
+                    Text(
+                        text = stringResource(R.string.zero_key_pipeline_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.zero_key_pipeline_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate200,
+            )
+
+            // Compact toggles for Feature #3 (Auto 3s Climax Intro) & Final MP4 Export
+            Surface(
+                color = PurpleCardElevated,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, PurpleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.zero_key_pipeline_toggle_climax),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PureWhite,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = state.config.autoClimaxIntro,
+                            onCheckedChange = onToggleClimaxIntro,
+                            enabled = !isRunning && !isBusyElsewhere,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Obsidian950,
+                                checkedTrackColor = Gold400,
+                            ),
+                            modifier = Modifier.testTag("zero_key_climax_intro_switch"),
+                        )
+                    }
+
+                    if (hasSelectedVideo) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.zero_key_pipeline_toggle_kenburns),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Slate200,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Switch(
+                                checked = state.config.autoKenBurnsZoom,
+                                onCheckedChange = onToggleKenBurns,
+                                enabled = !isRunning && !isBusyElsewhere,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Obsidian950,
+                                    checkedTrackColor = Gold400,
+                                ),
+                                modifier = Modifier.testTag("zero_key_ken_burns_switch"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.zero_key_pipeline_toggle_hardsub),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Slate200,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Switch(
+                                checked = state.config.autoDetectHardsub,
+                                onCheckedChange = onToggleAutoHardsub,
+                                enabled = !isRunning && !isBusyElsewhere,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Obsidian950,
+                                    checkedTrackColor = Gold400,
+                                ),
+                                modifier = Modifier.testTag("zero_key_auto_hardsub_switch"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.zero_key_pipeline_toggle_export),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Slate200,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Switch(
+                                checked = state.config.autoExportMp4,
+                                onCheckedChange = onToggleAutoExport,
+                                enabled = !isRunning && !isBusyElsewhere,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Obsidian950,
+                                    checkedTrackColor = EmeraldSuccessDark,
+                                ),
+                                modifier = Modifier.testTag("zero_key_auto_export_switch"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.status is ZeroKeyAutoPipelineStatus.Running) {
+                val running = state.status
+                Surface(
+                    color = PurpleTintDark,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zero_key_pipeline_progress_box"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${running.stepIndex}/${running.totalSteps} • ${running.stageTitle}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${(running.progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { running.progress.coerceIn(0f, 1f) },
+                            color = Gold400,
+                            trackColor = Obsidian950,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = running.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate200,
+                        )
+                        OutlinedButton(
+                            onClick = onCancelPipeline,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, CrimsonErrorDark),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("zero_key_cancel_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.zero_key_pipeline_cancel_btn),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CrimsonErrorDark,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onStartPipeline,
+                    enabled = !isBusyElsewhere,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PurpleAccent400,
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("zero_key_full_auto_start_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.zero_key_pipeline_start_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (completed != null) {
+                Surface(
+                    color = EmeraldTintDark,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zero_key_pipeline_done_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = EmeraldSuccessDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.zero_key_pipeline_done_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccessDark,
+                            )
+                        }
+                        Text(
+                            text = completed.summaryMm,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PureWhite,
+                        )
+                        if (completed.climaxIntroPlan != null) {
+                            Text(
+                                text = completed.climaxIntroPlan.teaserLabelMm,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold300,
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!completed.exportedMp4Path.isNullOrBlank()) {
+                                Button(
+                                    onClick = onSaveToGallery,
+                                    shape = MaterialTheme.shapes.small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldSuccessDark,
+                                        contentColor = Obsidian950,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("zero_key_save_gallery_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.zero_key_pipeline_save_gallery_btn),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onOpenTimeline,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, Gold400),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("zero_key_open_timeline_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VideoSettings,
+                                    contentDescription = null,
+                                    tint = Gold400,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.zero_key_pipeline_open_timeline_btn),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Gold300,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (failed != null) {
+                Surface(
+                    color = CrimsonTintDark,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = failed.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonErrorDark,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
         }
     }
 }

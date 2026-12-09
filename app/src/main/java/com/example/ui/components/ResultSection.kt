@@ -85,6 +85,7 @@ import com.example.model.AutoHighlightConfig
 import com.example.model.AutoHighlightUiState
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClimaxIntroPlan
 import com.example.model.ContentSegment
 import com.example.model.DeviceSaveState
 import com.example.model.FairUsePlatformTarget
@@ -244,6 +245,8 @@ fun ResultSection(
     neuralVoiceConfig: NeuralVoiceConfig = NeuralVoiceConfig(),
     onSelectNeuralEngine: (NeuralVoiceEngineType) -> Unit = {},
     onSelectEdgeVoice: (String) -> Unit = {},
+    onSelectStrictEdgeVoice: (String) -> Unit = onSelectEdgeVoice,
+    onToggleStrictEdgeListen: () -> Unit = onToggleListen,
     onSelectGeminiVoice: (String) -> Unit = {},
     onSelectAzureVoice: (String) -> Unit = {},
     onSelectElevenLabsVoice: (String) -> Unit = {},
@@ -281,6 +284,8 @@ fun ResultSection(
     onOriginalPitchShiftChange: (Float) -> Unit = {},
     onToggleOriginalAntiFingerprintEq: (Boolean) -> Unit = {},
     onCancelMuxExport: () -> Unit = {},
+    activeClimaxIntroPlan: ClimaxIntroPlan? = null,
+    onToggleAutoClimaxIntro: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -350,6 +355,10 @@ fun ResultSection(
                     includeContext = geminiIncludeContext,
                     hasContextAvailable = segmentSourceDraft.isNotBlank(),
                     state = geminiTextState,
+                    selectedVoice = selectedVoice,
+                    ttsState = ttsState,
+                    onSelectVoice = onSelectVoice,
+                    onSelectEdgeVoice = onSelectStrictEdgeVoice,
                     onPromptChange = onGeminiPromptChange,
                     onSelectStyle = onSelectGeminiStyle,
                     onToggleIncludeContext = onToggleGeminiContext,
@@ -585,6 +594,8 @@ fun ResultSection(
                     onOriginalPitchShiftChange = onOriginalPitchShiftChange,
                     onToggleOriginalAntiFingerprintEq = onToggleOriginalAntiFingerprintEq,
                     onCancelMuxExport = onCancelMuxExport,
+                    activeClimaxIntroPlan = activeClimaxIntroPlan,
+                    onToggleAutoClimaxIntro = onToggleAutoClimaxIntro,
                 )
 
                 // Source summary strip
@@ -623,6 +634,15 @@ fun ResultSection(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                BurmeseTextTtsPlayerBar(
+                    selectedVoice = selectedVoice,
+                    ttsState = ttsState,
+                    enabled = result.paragraphs.any { it.isNotBlank() },
+                    onSelectVoice = onSelectVoice,
+                    onSelectEdgeVoice = onSelectStrictEdgeVoice,
+                    onTogglePlayAudio = onToggleStrictEdgeListen,
+                )
+
                 val displayEditableCues = editableCues.ifEmpty { result.srtCues }
                 InlineScriptEditorToolbar(
                     isEditMode = isInlineEditMode,
@@ -639,8 +659,7 @@ fun ResultSection(
                         ttsState = ttsState,
                         disclaimerConfig = disclaimerConfig,
                         rewritingCueIndex = rewritingCueIndex,
-                        isGeminiConfigured = apiKeyState.readyGeminiSlotCount > 0 ||
-                            apiKeyState.geminiSource != ApiKeySource.NONE,
+                        isGeminiConfigured = true,
                         onUpdateCueText = onUpdateInlineCueText,
                         onNudgeCueTiming = onNudgeInlineCueTiming,
                         onSetExactCueTiming = onSetExactInlineCueTiming,
@@ -740,6 +759,10 @@ fun ResultSection(
                     includeContext = geminiIncludeContext,
                     hasContextAvailable = true,
                     state = geminiTextState,
+                    selectedVoice = selectedVoice,
+                    ttsState = ttsState,
+                    onSelectVoice = onSelectVoice,
+                    onSelectEdgeVoice = onSelectStrictEdgeVoice,
                     onPromptChange = onGeminiPromptChange,
                     onSelectStyle = onSelectGeminiStyle,
                     onToggleIncludeContext = onToggleGeminiContext,
@@ -1333,63 +1356,101 @@ private fun TtsListenPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (ttsState.isSpeaking) {
-                    OutlinedButton(
-                        onClick = onToggleListen,
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(1.2.dp, Gold400),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Obsidian800,
-                            contentColor = Gold300,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("tts_listen_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = null,
-                            tint = Gold400,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.tts_stop_button),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Gold300,
-                            maxLines = 1,
-                        )
+                when {
+                    ttsState.isLoading -> {
+                        OutlinedButton(
+                            onClick = onToggleListen,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.2.dp, Gold400),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Obsidian800,
+                                contentColor = Gold300,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("tts_listen_button"),
+                        ) {
+                            CircularProgressIndicator(
+                                color = Gold400,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("tts_listen_panel_spinner"),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.tts_generating_audio_spinner),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                } else {
-                    Button(
-                        onClick = onToggleListen,
-                        enabled = canPlayOrGenerate,
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Gold400,
-                            contentColor = Obsidian950,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("tts_listen_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.tts_listen_button),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+
+                    ttsState.isSpeaking -> {
+                        OutlinedButton(
+                            onClick = onToggleListen,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.2.dp, Gold400),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Obsidian800,
+                                contentColor = Gold300,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("tts_listen_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.tts_stop_button),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = onToggleListen,
+                            enabled = canPlayOrGenerate,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold400,
+                                contentColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("tts_listen_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.tts_listen_button),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 
@@ -1429,13 +1490,15 @@ private fun TtsListenPanel(
             if (ttsState.isSpeaking) {
                 val currentIdx = (ttsState.activeParagraphIndex ?: 0) + 1
                 val total = ttsState.totalParagraphs.coerceAtLeast(1)
-                Text(
-                    text = stringResource(
+                val liveStatusText = ttsState.statusNotice?.takeIf { it.isNotBlank() }
+                    ?: stringResource(
                         R.string.tts_reading_progress,
                         selectedVoice.shortBurmeseName,
                         currentIdx,
                         total,
-                    ),
+                    )
+                Text(
+                    text = liveStatusText,
                     style = MaterialTheme.typography.bodySmall,
                     color = Gold300,
                     modifier = Modifier.testTag("tts_reading_status"),
@@ -1922,6 +1985,10 @@ private fun GeminiTextStudioPanel(
     includeContext: Boolean,
     hasContextAvailable: Boolean,
     state: GeminiTextUiState,
+    selectedVoice: BurmeseVoiceProfile,
+    ttsState: TtsPlaybackState,
+    onSelectVoice: (BurmeseVoiceProfile) -> Unit,
+    onSelectEdgeVoice: (String) -> Unit,
     onPromptChange: (String) -> Unit,
     onSelectStyle: (GeminiTextGenerationStyle) -> Unit,
     onToggleIncludeContext: (Boolean) -> Unit,
@@ -1933,7 +2000,7 @@ private fun GeminiTextStudioPanel(
 ) {
     val readyGemini = apiKeyState.readyGeminiSlotCount
     val hasGemini = readyGemini > 0 || apiKeyState.geminiSource != ApiKeySource.NONE
-    val aiConfigured = hasGemini
+    val aiConfigured = true
     val activeProviderPill = if (hasGemini) {
         if (readyGemini > 0) {
             "${apiKeyState.geminiModel.displayName} ($readyGemini/7)"
@@ -1941,7 +2008,7 @@ private fun GeminiTextStudioPanel(
             apiKeyState.geminiModel.displayName
         }
     } else {
-        "Set Gemini Key"
+        stringResource(R.string.builtin_ai_pill_label)
     }
     val isGenerating = state is GeminiTextUiState.Generating
 
@@ -2206,6 +2273,18 @@ private fun GeminiTextStudioPanel(
 
                             HorizontalDivider(color = PurpleBorder)
 
+                            BurmeseTextTtsPlayerBar(
+                                selectedVoice = selectedVoice,
+                                ttsState = ttsState,
+                                enabled = state.text.isNotBlank(),
+                                onSelectVoice = onSelectVoice,
+                                onSelectEdgeVoice = onSelectEdgeVoice,
+                                onTogglePlayAudio = onSpeakOutput,
+                                dropdownTestTag = "gemini_text_voice_dropdown",
+                                playButtonTestTag = "gemini_listen_output_button",
+                                spinnerTestTag = "gemini_tts_loading_spinner",
+                            )
+
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2252,28 +2331,6 @@ private fun GeminiTextStudioPanel(
                                         text = stringResource(R.string.gemini_text_send_to_segments),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = PureWhite,
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = onSpeakOutput,
-                                    shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(1.dp, Gold400),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("gemini_listen_output_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = null,
-                                        tint = Gold400,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.gemini_text_read_aloud),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Gold300,
                                     )
                                 }
                             }

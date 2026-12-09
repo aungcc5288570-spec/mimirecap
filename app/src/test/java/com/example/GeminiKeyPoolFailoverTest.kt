@@ -408,4 +408,50 @@ class GeminiKeyPoolFailoverTest {
         assertTrue(recovered.startsWith("Recovered on pass 2"))
         assertTrue(limitedSlots.isEmpty())
     }
+
+    @Test
+    fun repository_routesZeroKeyRequestsToBuiltInAiAndPrioritizesUserKeysWhenPresent() = runTest {
+        var userKeys: List<Pair<Int, String>> = emptyList()
+        val firebaseCalls = mutableListOf<String>()
+        val userKeyCalls = mutableListOf<String>()
+
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.FLASH_2_5 },
+            geminiFailoverCandidatesProvider = { userKeys },
+            customTextGenerator = { apiKey, _, prompt ->
+                userKeyCalls += "$apiKey:$prompt"
+                "UserKeyRecap: $prompt"
+            },
+            firebaseAiAvailableProvider = { true },
+            firebaseAiTextGenerator = { prompt, _, _ ->
+                firebaseCalls += prompt
+                "ပထမစာပိုဒ် (Built-in AI No-Key)။\n\nဒုတိယစာပိုဒ် ဘာသာပြန်ပြီးစီးပါသည်။"
+            },
+        )
+
+        // Zero-key recap & text generation both succeed via Built-in AI
+        val zeroKeyRecap = repo.generateLongFormRecap(
+            request = RecapRequest.TextInput(
+                text = "A mysterious traveler discovers a hidden Burmese manuscript.",
+                toolMode = DashboardTool.RECAP,
+            ),
+            onProgressDetail = { _, _, _ -> },
+        )
+        assertFalse(zeroKeyRecap.isDemoOutput)
+        assertEquals(2, zeroKeyRecap.paragraphs.size)
+        assertEquals(1, firebaseCalls.size)
+        assertTrue(userKeyCalls.isEmpty())
+
+        val zeroKeyText = repo.generateRawText("Zero key studio prompt")
+        assertTrue(zeroKeyText.contains("Built-in AI No-Key"))
+        assertEquals(2, firebaseCalls.size)
+
+        // When user adds a Gemini API key, 7-Key Pool is prioritized over Built-in AI
+        userKeys = listOf(0 to "AIzaSyPriorityUserKey01")
+        val userKeyResult = repo.generateRawText("With user key prompt")
+        assertEquals("UserKeyRecap: With user key prompt", userKeyResult)
+        assertEquals(1, userKeyCalls.size)
+        assertEquals(2, firebaseCalls.size)
+    }
 }

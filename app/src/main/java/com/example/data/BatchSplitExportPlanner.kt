@@ -116,11 +116,20 @@ object BatchSplitExportPlanner {
                 partDurationMs = partActualDurationMs,
             )
 
+            val rebasedBeatPeaks = state.kenBurnsBeatPeaksMs
+                .asSequence()
+                .filter { it in winStart..winEnd }
+                .map { (it - winStart).coerceIn(0L, partActualDurationMs) }
+                .distinct()
+                .sorted()
+                .toList()
+
             val partNum = partIndex + 1
             val partState = state.copy(
                 clips = slicedClips,
                 selectedClipId = slicedClips.firstOrNull()?.id,
                 subtitleCues = rebasedCues,
+                kenBurnsBeatPeaksMs = rebasedBeatPeaks,
                 partBadge = PartBadgeOverlayConfig(
                     enabled = includePartBadge,
                     partNumber = partNum,

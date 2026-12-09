@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -87,6 +88,7 @@ import com.example.data.BgmMixerEngine
 import com.example.data.SrtFormatter
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.BgmMixerConfig
+import com.example.model.ClimaxIntroPlan
 import com.example.model.DeviceSaveState
 import com.example.model.MuxExportState
 import com.example.model.PacingMismatchStrategy
@@ -157,6 +159,8 @@ fun AudioVideoSyncPanel(
     onOriginalPitchShiftChange: (Float) -> Unit = {},
     onToggleOriginalAntiFingerprintEq: (Boolean) -> Unit = {},
     onCancelMuxExport: () -> Unit = {},
+    activeClimaxIntroPlan: ClimaxIntroPlan? = null,
+    onToggleAutoClimaxIntro: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAlignmentInspector by rememberSaveable { mutableStateOf(false) }
@@ -816,6 +820,73 @@ fun AudioVideoSyncPanel(
                         style = MaterialTheme.typography.labelMedium,
                         color = Gold300,
                     )
+                }
+            }
+
+            if (selectedVideo != null) {
+                Surface(
+                    color = if (activeClimaxIntroPlan != null) GoldTintDark else PurpleCardSurface,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeClimaxIntroPlan != null) Gold400 else PurpleBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (activeClimaxIntroPlan != null) {
+                            Text(
+                                text = activeClimaxIntroPlan.teaserLabelMm,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                            Text(
+                                text = "🔥 ${activeClimaxIntroPlan.hookTitle}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onToggleAutoClimaxIntro,
+                            enabled = !isBusy,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeClimaxIntroPlan != null) Gold400 else PurpleAccent300,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("apply_climax_intro_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (activeClimaxIntroPlan != null) {
+                                        R.string.climax_intro_remove_btn
+                                    } else {
+                                        R.string.climax_intro_apply_btn
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (activeClimaxIntroPlan != null) Gold300 else PureWhite,
+                            )
+                        }
+                    }
                 }
             }
 

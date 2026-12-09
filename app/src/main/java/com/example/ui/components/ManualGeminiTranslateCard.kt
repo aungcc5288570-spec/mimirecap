@@ -34,7 +34,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -43,11 +45,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -64,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ManualGeminiTranslateEngine
 import com.example.data.SrtFormatter
+import com.example.model.ExternalWebAiTarget
+import com.example.model.ManualAiPromptPreset
 import com.example.model.ManualGeminiValidationStatus
 import com.example.model.ManualGeminiWorkflowState
 import com.example.ui.theme.CrimsonErrorDark
@@ -84,6 +91,7 @@ import com.example.ui.theme.PurpleCardSurface
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import kotlin.math.max
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,17 +102,22 @@ fun ManualGeminiTranslateCard(
     onContinueClick: () -> Unit,
     onStopClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectPromptPreset: (ManualAiPromptPreset) -> Unit = {},
+    onSelectWebAiTarget: (ExternalWebAiTarget) -> Unit = {},
+    onToggleChunkMode: (Boolean) -> Unit = {},
+    onSelectChunkIndex: (Int) -> Unit = {},
+    onToggleSpeakerContext: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
 
     fun copyToClipboard(payload: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Mini Recap Gemini Prompt", payload))
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Mini Recap AI Prompt", payload))
     }
 
-    fun openGeminiExternal(): Boolean {
+    fun openExternalAi(target: ExternalWebAiTarget): Boolean {
         return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ManualGeminiTranslateEngine.GEMINI_WEB_URL)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target.webUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -283,6 +296,211 @@ fun ManualGeminiTranslateCard(
                 }
 
                 // =====================================================================
+                // CHUNK / SEGMENT PROGRESS & SPEAKER CONTEXT CARD
+                // =====================================================================
+                val possibleChunks = ManualGeminiTranslateEngine.computeTotalChunks(
+                    totalLines = state.sourceLines.size,
+                    chunkSize = state.chunkSizeLines,
+                )
+                val showChunkProgress = state.chunkModeEnabled || state.totalChunks > 1 || possibleChunks > 1
+                if (showChunkProgress || !state.speakerContextSummary.isNullOrBlank()) {
+                    val activeTotalChunks = if (state.chunkModeEnabled) state.totalChunks.coerceAtLeast(1) else 1
+                    val completedCount = if (state.chunkModeEnabled) {
+                        state.completedChunkCount.coerceIn(0, activeTotalChunks)
+                    } else if (state.parsedResult.isPassed) {
+                        1
+                    } else {
+                        0
+                    }
+                    val fraction = (completedCount.toFloat() / activeTotalChunks.toFloat()).coerceIn(0f, 1f)
+                    val displayPercent = max(1, (fraction * 100f).toInt().coerceIn(0, 100))
+
+                    Surface(
+                        color = Obsidian950,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_ai_chunk_progress_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (state.chunkModeEnabled || state.totalChunks > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.processing_writer_running,
+                                            state.selectedWebAiTarget.label,
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("manual_ai_writer_title"),
+                                    )
+                                    Surface(
+                                        color = GoldTintDark,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                                    ) {
+                                        Text(
+                                            text = "$displayPercent%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Gold300,
+                                            modifier = Modifier
+                                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                                .testTag("manual_ai_chunk_percent"),
+                                        )
+                                    }
+                                }
+
+                                LinearProgressIndicator(
+                                    progress = { fraction.coerceAtLeast(0.02f) },
+                                    color = Gold400,
+                                    trackColor = Obsidian900,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(CircleShape)
+                                        .testTag("manual_ai_chunk_progress_bar"),
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.processing_chunk_progress_count,
+                                            activeTotalChunks,
+                                            completedCount,
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Gold300,
+                                        modifier = Modifier.testTag("manual_ai_chunk_counter"),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.processing_current_chunk_badge,
+                                            (state.currentChunkIndex + 1).coerceIn(1, activeTotalChunks),
+                                            activeTotalChunks,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PurpleAccent300,
+                                    )
+                                }
+                            }
+
+                            if (possibleChunks > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.manual_ai_chunk_mode_toggle, possibleChunks),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Slate200,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = state.chunkModeEnabled,
+                                        onCheckedChange = onToggleChunkMode,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Obsidian950,
+                                            checkedTrackColor = Gold400,
+                                        ),
+                                        modifier = Modifier.testTag("manual_ai_chunk_mode_switch"),
+                                    )
+                                }
+                            }
+
+                            if (!state.speakerContextSummary.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("manual_ai_speaker_context_row"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
+                                            contentDescription = null,
+                                            tint = Gold400,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.processing_speaker_context_badge,
+                                                state.speakerContextSummary,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PureWhite,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.includeSpeakerContextInPrompt,
+                                        onCheckedChange = onToggleSpeakerContext,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Obsidian950,
+                                            checkedTrackColor = Gold400,
+                                        ),
+                                        modifier = Modifier.testTag("manual_ai_speaker_context_switch"),
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = CrimsonTintDark.copy(alpha = 0.6f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("manual_ai_keep_open_warning"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = Gold300,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.processing_keep_open_warning),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PureWhite,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =====================================================================
                 // STEP (1) - Transcript Copy & Open Gemini
                 // =====================================================================
                 Surface(
@@ -295,6 +513,15 @@ fun ManualGeminiTranslateCard(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        val previewLines = if (state.chunkModeEnabled && state.totalChunks > 1) {
+                            ManualGeminiTranslateEngine.sliceLinesForChunk(
+                                sourceLines = state.sourceLines,
+                                chunkIndex = state.currentChunkIndex,
+                                chunkSize = state.chunkSizeLines,
+                            )
+                        } else {
+                            state.sourceLines
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +540,11 @@ fun ManualGeminiTranslateCard(
                                 border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
                             ) {
                                 Text(
-                                    text = "${state.sourceLines.size} lines",
+                                    text = if (state.chunkModeEnabled && state.totalChunks > 1) {
+                                        "${previewLines.size}/${state.sourceLines.size} lines"
+                                    } else {
+                                        "${state.sourceLines.size} lines"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Gold300,
@@ -332,14 +563,51 @@ fun ManualGeminiTranslateCard(
                             color = Slate200,
                         )
 
-                        // Preview of transcript lines (timestamps/line numbers preserved)
+                        // Ready-Made Prompt Mode Chips (Recap / ဘာသာပြန် / စာတန်းထိုး / Hook Title ၃ မျိုး)
+                        Text(
+                            text = stringResource(R.string.manual_ai_preset_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PurpleAccent300,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ManualAiPromptPreset.entries.forEach { preset ->
+                                val selected = state.selectedPromptPreset == preset
+                                Surface(
+                                    onClick = { onSelectPromptPreset(preset) },
+                                    color = if (selected) PurpleTintDark else Obsidian900,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.4.dp else 1.dp,
+                                        color = if (selected) Gold400 else PurpleBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("manual_ai_preset_${preset.name}"),
+                                ) {
+                                    Text(
+                                        text = preset.labelMm,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Gold300 else Slate200,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Preview of ready-made prompt header + transcript lines (timestamps/line numbers preserved)
                         Surface(
                             color = Obsidian900,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, PurpleBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 76.dp, max = 148.dp)
+                                .heightIn(min = 96.dp, max = 180.dp)
                                 .testTag("manual_gemini_transcript_preview"),
                         ) {
                             Column(
@@ -348,28 +616,106 @@ fun ManualGeminiTranslateCard(
                                     .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                state.sourceLines.take(25).forEach { line ->
+                                Text(
+                                    text = "Ready-Made Prompt: ${state.selectedPromptPreset.labelMm} (${state.selectedPromptPreset.badgeShort})" +
+                                        (if (state.chunkModeEnabled && state.totalChunks > 1) " • Part ${state.currentChunkIndex + 1}/${state.totalChunks}" else "") +
+                                        (if (state.hasTimestamps) " • Timestamps Included" else "") +
+                                        (if (state.includeSpeakerContextInPrompt && !state.speakerContextSummary.isNullOrBlank()) " • Speakers" else ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                                val promptHeaderPreview = state.copyPayloadText
+                                    .lineSequence()
+                                    .filter { it.startsWith("Task:") || it.startsWith("Preset Mode:") }
+                                    .take(2)
+                                    .joinToString("\n")
+                                if (promptHeaderPreview.isNotBlank()) {
+                                    Text(
+                                        text = promptHeaderPreview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PurpleAccent300,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = PurpleBorder.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                                previewLines.take(25).forEach { line ->
                                     val prefix = if (!line.timestampLabel.isNullOrBlank()) {
                                         "${line.lineNumber}. [${line.timestampLabel}] "
                                     } else {
                                         "${line.lineNumber}. "
                                     }
+                                    val speakerPrefix = line.speakerLabel?.takeIf { state.includeSpeakerContextInPrompt && it.isNotBlank() }
+                                        ?.let { sp ->
+                                            if (line.text.startsWith("[$sp]", ignoreCase = true) || line.text.startsWith("$sp:", ignoreCase = true)) {
+                                                ""
+                                            } else {
+                                                "[$sp] "
+                                            }
+                                        }.orEmpty()
                                     Text(
-                                        text = "$prefix${line.text}",
+                                        text = "$prefix$speakerPrefix${line.text}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Slate200,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (state.sourceLines.size > 25) {
+                                if (previewLines.size > 25) {
                                     Text(
-                                        text = "… (+${state.sourceLines.size - 25} more lines included in Copy payload)",
+                                        text = "… (+${previewLines.size - 25} more lines included in Copy payload)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = PurpleAccent300,
                                     )
                                 }
                             }
+                        }
+
+                        // Target Web AI selector (Gemini / ChatGPT / Web AI)
+                        Text(
+                            text = stringResource(R.string.manual_ai_target_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PurpleAccent300,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            ExternalWebAiTarget.entries.forEach { target ->
+                                val selected = state.selectedWebAiTarget == target
+                                Surface(
+                                    onClick = { onSelectWebAiTarget(target) },
+                                    color = if (selected) GoldTintDark else Obsidian900,
+                                    shape = CircleShape,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.4.dp else 1.dp,
+                                        color = if (selected) Gold400 else PurpleBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("manual_ai_target_${target.name}"),
+                                ) {
+                                    Text(
+                                        text = target.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Gold300 else Slate200,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        val copyAndOpenLabel = if (state.selectedWebAiTarget == ExternalWebAiTarget.GEMINI) {
+                            stringResource(R.string.manual_gemini_copy_and_open_btn)
+                        } else {
+                            stringResource(R.string.manual_ai_copy_and_open_target_btn, state.selectedWebAiTarget.label)
                         }
 
                         Row(
@@ -380,7 +726,7 @@ fun ManualGeminiTranslateCard(
                             Button(
                                 onClick = {
                                     copyToClipboard(state.copyPayloadText)
-                                    val opened = openGeminiExternal()
+                                    val opened = openExternalAi(state.selectedWebAiTarget)
                                     onCopyAndMark(opened)
                                 },
                                 enabled = state.copyPayloadText.isNotBlank(),
@@ -402,7 +748,7 @@ fun ManualGeminiTranslateCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.manual_gemini_copy_and_open_btn),
+                                    text = copyAndOpenLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -592,12 +938,20 @@ fun ManualGeminiTranslateCard(
                                     Column(modifier = Modifier.weight(1f)) {
                                         when (parsed.validationStatus) {
                                             ManualGeminiValidationStatus.EXACT_MATCH -> {
-                                                Text(
-                                                    text = stringResource(
+                                                val matchBadgeText = if (parsed.hookTitlesOnlyAccepted) {
+                                                    stringResource(
+                                                        R.string.manual_ai_hook_titles_passed,
+                                                        parsed.extractedTitles.size,
+                                                    )
+                                                } else {
+                                                    stringResource(
                                                         R.string.manual_gemini_line_match_badge,
                                                         parsed.actualLineCount,
                                                         parsed.expectedLineCount,
-                                                    ),
+                                                    )
+                                                }
+                                                Text(
+                                                    text = matchBadgeText,
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.Bold,
                                                     color = EmeraldSuccessDark,
@@ -637,8 +991,13 @@ fun ManualGeminiTranslateCard(
                                     }
                                 }
 
-                                // Extracted JSON metadata summary pills (Title, Caption, Hashtags)
-                                val hasMeta = !parsed.extractedTitle.isNullOrBlank() ||
+                                // Extracted JSON metadata summary pills (up to 3 Hook Titles, Caption, Hashtags)
+                                val displayTitles = if (parsed.extractedTitles.isNotEmpty()) {
+                                    parsed.extractedTitles
+                                } else {
+                                    listOfNotNull(parsed.extractedTitle?.takeIf { it.isNotBlank() })
+                                }
+                                val hasMeta = displayTitles.isNotEmpty() ||
                                     !parsed.extractedCaption.isNullOrBlank() ||
                                     parsed.extractedHashtags.isNotEmpty()
                                 if (hasMeta) {
@@ -653,8 +1012,13 @@ fun ManualGeminiTranslateCard(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        parsed.extractedTitle?.let { t ->
-                                            MetaPreviewPill(label = "Title: ${t.take(28)}${if (t.length > 28) "…" else ""}")
+                                        displayTitles.forEachIndexed { idx, t ->
+                                            val titleLabel = if (displayTitles.size > 1) {
+                                                "Hook ${idx + 1}: ${t.take(26)}${if (t.length > 26) "…" else ""}"
+                                            } else {
+                                                "Title: ${t.take(28)}${if (t.length > 28) "…" else ""}"
+                                            }
+                                            MetaPreviewPill(label = titleLabel)
                                         }
                                         parsed.extractedCaption?.let { c ->
                                             MetaPreviewPill(label = "Caption: ${c.take(24)}${if (c.length > 24) "…" else ""}")
@@ -670,8 +1034,63 @@ fun ManualGeminiTranslateCard(
                 }
 
                 // =====================================================================
-                // STEP (3) - Continue & Stop Actions
+                // STEP (3) - Chunk Navigation + Continue & Stop Actions
                 // =====================================================================
+                if (state.chunkModeEnabled && state.totalChunks > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSelectChunkIndex(state.currentChunkIndex - 1) },
+                            enabled = state.currentChunkIndex > 0,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, PurpleBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("manual_ai_prev_chunk_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.manual_ai_prev_chunk_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PureWhite,
+                            )
+                        }
+                        if (state.currentChunkIndex < state.totalChunks - 1) {
+                            Text(
+                                text = stringResource(
+                                    R.string.processing_current_chunk_badge,
+                                    state.currentChunkIndex + 1,
+                                    state.totalChunks,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Gold300,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
+                val isLastOrSingleChunk = !state.chunkModeEnabled ||
+                    state.totalChunks <= 1 ||
+                    state.currentChunkIndex >= state.totalChunks - 1
+                val continueLabel = when {
+                    state.chunkModeEnabled && state.totalChunks > 1 && !isLastOrSingleChunk ->
+                        stringResource(
+                            R.string.manual_ai_save_chunk_next_btn,
+                            state.currentChunkIndex + 2,
+                            state.totalChunks,
+                        )
+                    state.chunkModeEnabled && state.totalChunks > 1 && isLastOrSingleChunk ->
+                        stringResource(
+                            R.string.manual_ai_all_chunks_done_btn,
+                            state.completedChunkCount.coerceAtLeast(1),
+                            state.totalChunks,
+                        )
+                    else -> stringResource(R.string.manual_gemini_continue_btn)
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -695,7 +1114,7 @@ fun ManualGeminiTranslateCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.manual_gemini_stop_btn),
+                            text = stringResource(R.string.processing_stop_btn),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = PureWhite,
@@ -705,7 +1124,8 @@ fun ManualGeminiTranslateCard(
 
                     Button(
                         onClick = onContinueClick,
-                        enabled = state.parsedResult.isPassed,
+                        enabled = state.parsedResult.isPassed ||
+                            (state.chunkModeEnabled && state.completedChunkCount >= state.totalChunks),
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Gold400,
@@ -726,10 +1146,11 @@ fun ManualGeminiTranslateCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.manual_gemini_continue_btn),
+                            text = continueLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

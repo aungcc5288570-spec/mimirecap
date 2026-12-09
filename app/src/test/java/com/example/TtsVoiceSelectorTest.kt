@@ -62,4 +62,21 @@ class TtsVoiceSelectorTest {
         assertEquals(null, nila.voiceName)
         assertTrue(thiha.pitch < nila.pitch)
     }
+
+    @Test
+    fun `matches mya bur and my-mm voice names cleanly without picking english voices`() {
+        val voices = listOf(
+            VoiceDescriptor("en-us-x-sfg-local", "en", false, 500, emptySet()),
+            VoiceDescriptor("my-mm-thiha-offline", "mya", false, 400, setOf("male")),
+            VoiceDescriptor("my_mm_nilar_offline", "bur", false, 400, setOf("female")),
+        )
+
+        val thiha = TtsVoiceSelector.selectTuning(voices, BurmeseVoiceProfile.THIHA)
+        val nila = TtsVoiceSelector.selectTuning(voices, BurmeseVoiceProfile.NILA)
+
+        assertTrue(thiha.hasBurmeseVoice)
+        assertTrue(nila.hasBurmeseVoice)
+        assertEquals("my-mm-thiha-offline", thiha.voiceName)
+        assertEquals("my_mm_nilar_offline", nila.voiceName)
+    }
 }

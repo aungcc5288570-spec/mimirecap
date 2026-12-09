@@ -57,8 +57,29 @@ enum class TimelineToolPanel {
     WATERMARK,
     MASK,
     BGM,
+    MOTION,
     SHIELD,
 }
+
+enum class KenBurnsMotionPreset(
+    val label: String,
+    val badge: String,
+) {
+    OFF("Off", "Static"),
+    CINEMA_DRIFT("Cinema Drift", "Smooth"),
+    REELS_DYNAMIC("Reels Dynamic", "Zoom+Beat"),
+    ACTION_PUNCH("Action Punch", "Max Viral"),
+}
+
+data class KenBurnsMotionConfig(
+    val enabled: Boolean = false,
+    val preset: KenBurnsMotionPreset = KenBurnsMotionPreset.OFF,
+    val slowZoomAmount: Float = 0.08f,
+    val panDriftEnabled: Boolean = true,
+    val punchZoomOnBeats: Boolean = true,
+    val punchStrength: Float = 0.07f,
+    val cycleDurationMs: Long = 8_000L,
+)
 
 enum class HardsubMaskMode(
     val label: String,
@@ -240,6 +261,8 @@ data class TimelineEditorState(
     val bgmConfig: BgmMixerConfig = BgmMixerConfig(),
     val originalAudioEnvelope: OriginalAudioEnvelopeConfig = OriginalAudioEnvelopeConfig(),
     val copyrightShield: CopyrightShieldConfig = CopyrightShieldConfig(),
+    val kenBurnsConfig: KenBurnsMotionConfig = KenBurnsMotionConfig(),
+    val kenBurnsBeatPeaksMs: List<Long> = emptyList(),
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,
     val exportedFilePath: String? = null,
@@ -253,6 +276,8 @@ data class TimelineEditorState(
     val isBatchSavingGallery: Boolean = false,
     val batchSaveCompletedCount: Int = 0,
     val disclaimerConfig: AutoDisclaimerConfig = AutoDisclaimerConfig(),
+    val voiceOverWavPath: String? = null,
+    val climaxRiserIntroMs: Long = 0L,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
 ) {
     val totalDurationMs: Long

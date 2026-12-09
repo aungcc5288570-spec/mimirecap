@@ -68,6 +68,26 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         return result.wavFile ?: error("Failed to synthesize WAV file")
     }
 
+    fun synthesizeStrictEdgeMp3ToFileBlocking(
+        text: String,
+        outMp3File: File,
+        voiceId: String,
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+        cacheDir: File? = null,
+    ): File {
+        val canonicalVoice = EdgeFreeTtsClient.normalizeStrictEdgeVoiceId(voiceId)
+        return edgeFreeTts.synthesizeToMp3FileBlocking(
+            text = text,
+            outMp3File = outMp3File,
+            voiceName = canonicalVoice,
+            speechRate = speechRate,
+            pitch = pitch,
+            cacheDir = cacheDir,
+            strictEdgeOnly = true,
+        )
+    }
+
     fun synthesizeToAudioFilesBlocking(
         text: String,
         outWavFile: File?,
@@ -275,8 +295,9 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(edgeVoice)
         val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.70f, 1.50f)
         val hasPersonaOrClone = edgeVoice.contains('#')
-        val baseDefaultPitch = if (targetIsFemale) 1.00f else 0.92f
-        val relativePersonaPitch = (timbre.pitchMultiplier / baseDefaultPitch).coerceIn(0.65f, 1.35f)
+        val desiredTotalPitch = (pitch * timbre.pitchMultiplier).coerceIn(0.56f, 1.38f)
+        val sentEdgeSsmlPitch = EdgeFreeTtsClient.computeEdgeSsmlPitch(edgeVoice, pitch)
+        val residualEdgeDspPitch = (desiredTotalPitch / sentEdgeSsmlPitch).coerceIn(0.58f, 1.38f)
 
         val ctx = context
         val textChunks = EdgeFreeTtsClient.splitTextForFreeTts(text, maxChars = 360)
@@ -337,12 +358,18 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     }
 
                     val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && !targetIsFemale
+                    val googleTargetPitch = resolveGoogleFallbackPitch(
+                        voiceId = edgeVoice,
+                        timbre = timbre,
+                        userPitch = pitch,
+                        isFemaleTarget = targetIsFemale,
+                    )
                     val needsFemaleFallbackPitchShift = edgeResult.usedGoogleFallback && targetIsFemale &&
-                        kotlin.math.abs((timbre.googleFallbackPitch * pitch) - 1.0f) > 0.015f
+                        kotlin.math.abs(googleTargetPitch - 1.0f) > 0.015f
                     val needsFallbackRateScale = edgeResult.usedGoogleFallback &&
                         kotlin.math.abs(effectiveRate - 1.0f) > 0.02f
-                    val edgePersonaDspPitch = if (!edgeResult.usedGoogleFallback && (hasPersonaOrClone || kotlin.math.abs(pitch - 1.0f) > 0.02f || kotlin.math.abs(relativePersonaPitch - 1.0f) > 0.02f)) {
-                        (relativePersonaPitch * pitch).coerceIn(0.64f, 1.36f)
+                    val edgePersonaDspPitch = if (!edgeResult.usedGoogleFallback) {
+                        residualEdgeDspPitch
                     } else {
                         1.0f
                     }
@@ -350,21 +377,11 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                         kotlin.math.abs(edgePersonaDspPitch - 1.0f) > 0.015f
 
                     val pitchProcessedMono = when {
-                        needsMaleFallbackPitchShift -> {
-                            val baseMaleFactor = timbre.googleFallbackPitch.takeIf { it < 0.82f } ?: 0.69f
-                            val malePitchFactor = (baseMaleFactor * pitch).coerceIn(0.64f, 0.76f)
+                        needsMaleFallbackPitchShift || needsFemaleFallbackPitchShift -> {
                             PcmWavUtils.pitchShiftPreserveDurationMono(
                                 samples = rawChunkMono,
                                 sampleRate = NEURAL_PCM_SAMPLE_RATE,
-                                pitchFactor = malePitchFactor,
-                            )
-                        }
-                        needsFemaleFallbackPitchShift -> {
-                            val femalePitchFactor = (timbre.googleFallbackPitch * pitch).coerceIn(0.88f, 1.24f)
-                            PcmWavUtils.pitchShiftPreserveDurationMono(
-                                samples = rawChunkMono,
-                                sampleRate = NEURAL_PCM_SAMPLE_RATE,
-                                pitchFactor = femalePitchFactor,
+                                pitchFactor = googleTargetPitch,
                             )
                         }
                         needsEdgeDspPitch -> {
@@ -386,7 +403,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     } else {
                         pitchProcessedMono
                     }
-                    val shapedMono = if (needsMaleFallbackPitchShift || timbre.hasCustomEq || hasPersonaOrClone) {
+                    val shapedMono = if (needsMaleFallbackPitchShift || timbre.hasCustomEq || hasPersonaOrClone || edgeResult.usedGoogleFallback) {
                         PcmWavUtils.shapeVoiceCharacterMono(
                             samples = rateAdjustedMono,
                             sampleRate = NEURAL_PCM_SAMPLE_RATE,
@@ -946,6 +963,41 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             }
         }
 
+        /**
+         * Computes a wide, distinctly audible pitch target when Edge WebSocket falls back to single-voice
+         * Google Translate TTS (`my`), preserving distinct gender & persona separation across all 14 voices.
+         */
+        fun resolveGoogleFallbackPitch(
+            voiceId: String,
+            timbre: com.example.model.BurmeseVoiceTimbreProfile,
+            userPitch: Float = 1.0f,
+            isFemaleTarget: Boolean = EdgeFreeTtsClient.isLikelyFemaleVoiceName(voiceId),
+        ): Float {
+            val lower = voiceId.trim().lowercase(Locale.US)
+            val baseTarget = when {
+                lower.endsWith("#villain") -> 0.56f
+                lower.endsWith("#minkhant") -> 0.60f
+                lower.endsWith("#elder") -> 0.64f
+                lower.endsWith("#kohtet") -> 0.67f
+                lower.endsWith("#chan") -> 0.73f
+                lower.endsWith("#aungmyo") -> 0.79f
+                lower.endsWith("#kyawzin") -> 0.86f
+                lower.endsWith("#sumyat") -> 0.86f
+                lower.endsWith("#mamachill") -> 0.93f
+                lower.endsWith("#hninwai") -> 1.07f
+                lower.endsWith("#maythu") -> 1.16f
+                lower.endsWith("#zarchi") -> 1.26f
+                !isFemaleTarget -> (0.70f * (timbre.pitchMultiplier / 0.92f)).coerceIn(0.56f, 0.88f)
+                else -> timbre.pitchMultiplier.coerceIn(0.84f, 1.30f)
+            }
+            val scaled = baseTarget * userPitch
+            return if (!isFemaleTarget) {
+                scaled.coerceIn(0.55f, 0.90f)
+            } else {
+                scaled.coerceIn(0.84f, 1.34f)
+            }
+        }
+
         fun escapeXml(raw: String): String {
             return buildString(raw.length + 16) {
                 raw.forEach { ch ->
@@ -1025,14 +1077,33 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         fun buildElevenLabsJsonPayload(
             text: String,
             modelId: String,
-            stability: Float = 0.45f,
-            similarityBoost: Float = 0.80f,
+            stability: Float = 0.50f,
+            similarityBoost: Float = 0.75f,
+            languageCode: String? = if (
+                (modelId.startsWith("eleven_v4", ignoreCase = true) ||
+                    modelId.startsWith("eleven_v3", ignoreCase = true)) &&
+                EdgeFreeTtsClient.containsMyanmarScript(text)
+            ) {
+                "my"
+            } else {
+                null
+            },
         ): String {
             val safeText = escapeJsonString(text.trim())
             val safeModel = escapeJsonString(modelId.trim())
             val st = String.format(Locale.US, "%.2f", stability.coerceIn(0f, 1f))
             val sim = String.format(Locale.US, "%.2f", similarityBoost.coerceIn(0f, 1f))
-            return """{"text":"$safeText","model_id":"$safeModel","voice_settings":{"stability":$st,"similarity_boost":$sim,"use_speaker_boost":true}}"""
+            val isV3OrV4 = modelId.startsWith("eleven_v4", ignoreCase = true) ||
+                modelId.startsWith("eleven_v3", ignoreCase = true)
+            val langField = languageCode?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { ""","language_code":"${escapeJsonString(it)}"""" }
+                .orEmpty()
+            val settingsJson = if (isV3OrV4) {
+                """{"stability":$st,"similarity_boost":$sim}"""
+            } else {
+                """{"stability":$st,"similarity_boost":$sim,"use_speaker_boost":true}"""
+            }
+            return """{"text":"$safeText","model_id":"$safeModel"$langField,"voice_settings":$settingsJson}"""
         }
 
         fun buildFishAudioJsonPayload(

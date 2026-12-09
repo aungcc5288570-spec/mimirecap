@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.AutoSocialKit
 import com.example.model.DashboardTool
+import com.example.model.ManualAiPromptPreset
 import com.example.model.ManualGeminiParsedResult
 import com.example.model.ManualGeminiValidationStatus
 import com.example.model.ManualTranscriptLine
@@ -44,12 +45,14 @@ object ManualGeminiTranslateEngine {
             .mapIndexed { idx, cue ->
                 val startLabel = formatCompactMs(cue.startMs)
                 val endLabel = formatCompactMs(cue.endMs)
+                val (detectedSpeaker, _) = ChunkProgressAndSpeakerEngine.extractSpeakerLabelAndText(cue.text)
                 ManualTranscriptLine(
                     lineNumber = idx + 1,
                     startMs = cue.startMs,
                     endMs = cue.endMs,
                     timestampLabel = "$startLabel - $endLabel",
                     text = cue.text,
+                    speakerLabel = detectedSpeaker?.takeIf { it != "Dialogue" },
                 )
             }
     }
@@ -136,12 +139,14 @@ object ManualGeminiTranslateEngine {
             }
 
             val cleanBody = body.ifBlank { raw }
+            val (detectedSpeaker, _) = ChunkProgressAndSpeakerEngine.extractSpeakerLabelAndText(cleanBody)
             parsedLines += ManualTranscriptLine(
                 lineNumber = parsedLines.size + 1,
                 startMs = startMs,
                 endMs = endMs,
                 timestampLabel = tsLabel,
                 text = cleanBody,
+                speakerLabel = detectedSpeaker?.takeIf { it != "Dialogue" },
             )
         }
 
@@ -191,42 +196,103 @@ object ManualGeminiTranslateEngine {
         return out
     }
 
+    fun defaultPresetForTool(toolUsed: DashboardTool): ManualAiPromptPreset = when (toolUsed) {
+        DashboardTool.SUBTITLES,
+        DashboardTool.SRT -> ManualAiPromptPreset.SUBTITLES
+        DashboardTool.DUBBING -> ManualAiPromptPreset.TRANSLATE
+        else -> ManualAiPromptPreset.RECAP
+    }
+
+    fun computeTotalChunks(totalLines: Int, chunkSize: Int = 18): Int {
+        if (totalLines <= 0) return 1
+        val safeSize = chunkSize.coerceIn(6, 60)
+        return ((totalLines + safeSize - 1) / safeSize).coerceAtLeast(1)
+    }
+
+    fun sliceLinesForChunk(
+        sourceLines: List<ManualTranscriptLine>,
+        chunkIndex: Int,
+        chunkSize: Int = 18,
+    ): List<ManualTranscriptLine> {
+        if (sourceLines.isEmpty()) return emptyList()
+        val total = computeTotalChunks(sourceLines.size, chunkSize)
+        val safeSize = chunkSize.coerceIn(6, 60)
+        val safeIdx = chunkIndex.coerceIn(0, total - 1)
+        val from = safeIdx * safeSize
+        val to = minOf(sourceLines.size, from + safeSize)
+        return sourceLines.subList(from, to)
+    }
+
     fun buildCopyPromptPayload(
         sourceLines: List<ManualTranscriptLine>,
         sourceTitle: String,
         targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
         toolUsed: DashboardTool = DashboardTool.RECAP,
         narrativeTone: ScriptNarrativeTone = ScriptNarrativeTone.VIRAL_SUSPENSE,
+        promptPreset: ManualAiPromptPreset = defaultPresetForTool(toolUsed),
+        includeSpeakerContext: Boolean = true,
+        characterBibleNotes: String = "",
+        chunkIndex: Int = 0,
+        totalChunks: Int = 1,
     ): String {
         val lineCount = sourceLines.size
         val hasTimestamps = sourceLines.any { it.hasTimestamp }
         val langLabel = targetLanguage.promptName
-        val modeDesc = when (toolUsed) {
-            DashboardTool.RECAP,
-            DashboardTool.ORIGINAL_TO_RECAP,
-            DashboardTool.RECAP_TO_RECAP -> "natural storytelling spoken-style ${targetLanguage.promptName} movie recap"
-            DashboardTool.DUBBING -> "natural lip-sync friendly spoken ${targetLanguage.promptName} dubbing lines"
-            DashboardTool.SUBTITLES,
-            DashboardTool.SRT -> "clear concise ${targetLanguage.promptName} subtitle lines"
-            else -> "natural spoken-style $langLabel recap/translation"
+        val speakerAnalysis = if (includeSpeakerContext) {
+            ChunkProgressAndSpeakerEngine.analyzeSpeakerContextFromLines(
+                lines = sourceLines,
+                characterBibleNotes = characterBibleNotes,
+            )
+        } else {
+            SpeakerContextAnalysis()
+        }
+        val modeDesc = when (promptPreset) {
+            ManualAiPromptPreset.RECAP ->
+                "natural storytelling spoken-style $langLabel movie/story recap (${narrativeTone.shortLabel} tone)"
+            ManualAiPromptPreset.TRANSLATE ->
+                "faithful, natural everyday spoken-style $langLabel line-by-line translation keeping original meaning intact"
+            ManualAiPromptPreset.SUBTITLES ->
+                "concise, clear, timing-synced $langLabel .srt subtitle lines (1-2 short clauses per cue)"
+            ManualAiPromptPreset.HOOK_TITLES ->
+                "3 high-CTR viral $langLabel Hook Titles (1. Curiosity/Mystery, 2. High-Stakes Suspense, 3. Punchy Twist) plus social caption, hashtags, and aligned $langLabel recap lines"
         }
 
         return buildString {
-            append("You are an expert ${targetLanguage.promptName} translator and storytelling recap writer (${narrativeTone.shortLabel} tone).\n")
+            append("You are an expert $langLabel translator, subtitle editor, and viral video recap writer (${narrativeTone.shortLabel} tone).\n")
             if (sourceTitle.isNotBlank()) {
                 append("Source Title: \"$sourceTitle\"\n")
             }
-            append("Task: Translate and adapt EVERY single line below into a $modeDesc.\n")
+            if (totalChunks > 1) {
+                append("Batch Segment: Part ${chunkIndex + 1} of $totalChunks\n")
+            }
+            append("Preset Mode: ${promptPreset.labelMm} (${promptPreset.badgeShort})\n")
+            if (speakerAnalysis.hasSpeakerContext) {
+                append("${speakerAnalysis.promptDirective}\n")
+            }
+            append("Task: Process EVERY single transcript line below into a $modeDesc.\n")
             append("STRICT RULES:\n")
-            append("1) Keep the EXACT line count: you MUST output $lineCount translated lines (Line 1 to Line $lineCount) in the same order — do NOT merge, skip, or add lines.\n")
-            if (hasTimestamps) {
-                append("2) Preserve meaning anchored to each line's timestamp/line number.\n")
+            if (promptPreset == ManualAiPromptPreset.HOOK_TITLES) {
+                append("1) Provide 3 strong viral Hook Titles in \"titles\" (distinct angles: curiosity, suspense, twist) and set \"title\" to the #1 best hook title.\n")
+                append("2) Also output $lineCount translated lines (Line 1 to Line $lineCount) in \"lines\" keeping the exact order (or omit \"lines\" if you only want the 3 Hook Titles).\n")
                 append("3) Output clean JSON ONLY (preferred) using this schema:\n")
             } else {
-                append("2) Output clean JSON ONLY (preferred) using this schema:\n")
+                append("1) Keep the EXACT line count: you MUST output $lineCount translated lines (Line 1 to Line $lineCount) in the same order — do NOT merge, skip, or add lines.\n")
+                if (hasTimestamps) {
+                    append("2) Preserve meaning anchored to each line's timestamp/line number.\n")
+                    append("3) Also generate 3 catchy viral Hook Titles in \"titles\" and set \"title\" to the best one.\n")
+                    append("4) Output clean JSON ONLY (preferred) using this schema:\n")
+                } else {
+                    append("2) Also generate 3 catchy viral Hook Titles in \"titles\" and set \"title\" to the best one.\n")
+                    append("3) Output clean JSON ONLY (preferred) using this schema:\n")
+                }
             }
             append("{\n")
-            append("  \"title\": \"Catchy ${targetLanguage.promptName} video/thumbnail title\",\n")
+            append("  \"title\": \"Best main viral $langLabel hook title\",\n")
+            append("  \"titles\": [\n")
+            append("    \"Hook Title 1 (Mystery / Curiosity)\",\n")
+            append("    \"Hook Title 2 (High-Stakes Suspense)\",\n")
+            append("    \"Hook Title 3 (Emotional / Viral Twist)\"\n")
+            append("  ],\n")
             append("  \"caption\": \"Short engaging 1-2 sentence social post caption\",\n")
             append("  \"hashtags\": [\"#MiniRecap\", \"#MovieRecap\", \"#Recap\"],\n")
             append("  \"lines\": [\n")
@@ -235,13 +301,30 @@ object ManualGeminiTranslateEngine {
             append("    /* ... ALL $lineCount lines from 1 to $lineCount ... */\n")
             append("  ]\n")
             append("}\n")
-            append("(Alternative: if not using JSON, output exact $lineCount numbered lines `1. ...` to `$lineCount. ...` matching every line 1-to-1.)\n\n")
+            if (promptPreset == ManualAiPromptPreset.HOOK_TITLES) {
+                append("(Alternative: if not using JSON, output 3 numbered Hook Titles `1. ...` `2. ...` `3. ...` OR exact $lineCount numbered lines matching 1-to-1.)\n\n")
+            } else {
+                append("(Alternative: if not using JSON, output exact $lineCount numbered lines `1. ...` to `$lineCount. ...` matching every line 1-to-1.)\n\n")
+            }
             append("TRANSCRIPT ($lineCount lines):\n")
-            sourceLines.forEach { line ->
+            sourceLines.forEachIndexed { localIdx, line ->
+                val displayIdx = if (totalChunks > 1) localIdx + 1 else line.lineNumber
+                val speakerTag = line.speakerLabel?.takeIf { includeSpeakerContext && it.isNotBlank() }
+                    ?.let { sp ->
+                        // Avoid duplicating if raw text already begins with this speaker name
+                        val trimmed = line.text.trimStart()
+                        if (trimmed.startsWith("[$sp]", ignoreCase = true) ||
+                            trimmed.startsWith("$sp:", ignoreCase = true)
+                        ) {
+                            ""
+                        } else {
+                            "[$sp] "
+                        }
+                    }.orEmpty()
                 if (!line.timestampLabel.isNullOrBlank()) {
-                    append("${line.lineNumber}. [${line.timestampLabel}] ${line.text}\n")
+                    append("$displayIdx. [${line.timestampLabel}] $speakerTag${line.text}\n")
                 } else {
-                    append("${line.lineNumber}. ${line.text}\n")
+                    append("$displayIdx. $speakerTag${line.text}\n")
                 }
             }
         }.trimEnd()
@@ -250,6 +333,7 @@ object ManualGeminiTranslateEngine {
     fun parseAndValidatePastedResult(
         rawPastedText: String,
         sourceLines: List<ManualTranscriptLine>,
+        promptPreset: ManualAiPromptPreset = ManualAiPromptPreset.RECAP,
     ): ManualGeminiParsedResult {
         val expectedCount = sourceLines.size
         val trimmed = rawPastedText.removePrefix("\uFEFF").trim()
@@ -265,6 +349,7 @@ object ManualGeminiTranslateEngine {
         val jsonBlock = extractBalancedJsonObject(unfenced)
 
         var extractedTitle: String? = null
+        var extractedTitles: List<String> = emptyList()
         var extractedCaption: String? = null
         var extractedHashtags: List<String> = emptyList()
         var jsonLines: List<String> = emptyList()
@@ -274,6 +359,7 @@ object ManualGeminiTranslateEngine {
             val jsonParsed = parseJsonFieldsSafely(jsonBlock)
             isJsonDetected = jsonParsed.validJson
             extractedTitle = jsonParsed.title
+            extractedTitles = jsonParsed.titles
             extractedCaption = jsonParsed.caption
             extractedHashtags = jsonParsed.hashtags
             jsonLines = jsonParsed.lines
@@ -291,6 +377,7 @@ object ManualGeminiTranslateEngine {
             remainingTextOutsideJson.isNotBlank() -> {
                 val inlineMeta = extractPlainTextMetadataAndLines(remainingTextOutsideJson)
                 if (extractedTitle.isNullOrBlank()) extractedTitle = inlineMeta.title
+                if (extractedTitles.isEmpty()) extractedTitles = inlineMeta.titles
                 if (extractedCaption.isNullOrBlank()) extractedCaption = inlineMeta.caption
                 if (extractedHashtags.isEmpty()) extractedHashtags = inlineMeta.hashtags
                 inlineMeta.lines
@@ -298,6 +385,7 @@ object ManualGeminiTranslateEngine {
             !isJsonDetected -> {
                 val inlineMeta = extractPlainTextMetadataAndLines(unfenced)
                 if (extractedTitle.isNullOrBlank()) extractedTitle = inlineMeta.title
+                if (extractedTitles.isEmpty()) extractedTitles = inlineMeta.titles
                 if (extractedCaption.isNullOrBlank()) extractedCaption = inlineMeta.caption
                 if (extractedHashtags.isEmpty()) extractedHashtags = inlineMeta.hashtags
                 inlineMeta.lines
@@ -310,12 +398,39 @@ object ManualGeminiTranslateEngine {
             extractedHashtags = hashtagRegex.findAll(extractedCaption).map { it.value }.distinct().toList()
         }
 
-        val cleanedLines = resolvedLines
+        var cleanedLines = resolvedLines
             .map { cleanTranslatedLine(it) }
             .filter { it.isNotEmpty() }
 
+        var finalTitles = buildList<String> {
+            extractedTitles.forEach { t ->
+                val clean = cleanTranslatedLine(t)
+                if (clean.isNotEmpty() && none { it.equals(clean, ignoreCase = true) }) add(clean)
+            }
+            extractedTitle?.takeIf { it.isNotBlank() }?.let { single ->
+                val clean = single.trim()
+                if (none { it.equals(clean, ignoreCase = true) }) add(0, clean)
+            }
+        }.take(3)
+
+        // In HOOK_TITLES preset, if user pasted 1..3 numbered hook titles without transcript lines, recognize them cleanly
+        if (promptPreset == ManualAiPromptPreset.HOOK_TITLES &&
+            finalTitles.isEmpty() &&
+            cleanedLines.size in 1..3 &&
+            expectedCount != cleanedLines.size
+        ) {
+            finalTitles = cleanedLines
+            cleanedLines = emptyList()
+        }
+
+        val finalMainTitle = extractedTitle?.takeIf { it.isNotBlank() } ?: finalTitles.firstOrNull()
         val actualCount = cleanedLines.size
+        val hookTitlesAccepted = promptPreset == ManualAiPromptPreset.HOOK_TITLES &&
+            finalTitles.isNotEmpty() &&
+            cleanedLines.isEmpty()
+
         val status = when {
+            hookTitlesAccepted -> ManualGeminiValidationStatus.EXACT_MATCH
             actualCount == 0 -> ManualGeminiValidationStatus.EMPTY
             expectedCount > 0 && actualCount == expectedCount -> ManualGeminiValidationStatus.EXACT_MATCH
             expectedCount == 0 && actualCount > 0 -> ManualGeminiValidationStatus.EXACT_MATCH
@@ -324,13 +439,15 @@ object ManualGeminiTranslateEngine {
 
         return ManualGeminiParsedResult(
             translatedLines = cleanedLines,
-            extractedTitle = extractedTitle?.takeIf { it.isNotBlank() },
+            extractedTitle = finalMainTitle,
+            extractedTitles = finalTitles,
             extractedCaption = extractedCaption?.takeIf { it.isNotBlank() },
             extractedHashtags = extractedHashtags,
             isJsonDetected = isJsonDetected,
             validationStatus = status,
             expectedLineCount = expectedCount,
             actualLineCount = actualCount,
+            hookTitlesOnlyAccepted = hookTitlesAccepted,
         )
     }
 
@@ -370,25 +487,36 @@ object ManualGeminiTranslateEngine {
     ): AutoSocialKit {
         val baseKit = AutoSocialKitGenerator.buildDemoKit(recapResult, platform)
         val hasCustomMeta = !parsed.extractedTitle.isNullOrBlank() ||
+            parsed.extractedTitles.isNotEmpty() ||
             !parsed.extractedCaption.isNullOrBlank() ||
             parsed.extractedHashtags.isNotEmpty()
         if (!hasCustomMeta) return baseKit
 
-        val mergedTitles = buildList {
-            parsed.extractedTitle?.takeIf { it.isNotBlank() }?.let { add(it.trim()) }
+        val mergedTitles = buildList<String> {
+            parsed.extractedTitles.forEach { t ->
+                val trimmed = t.trim()
+                if (trimmed.isNotEmpty() && none { it.equals(trimmed, ignoreCase = true) }) {
+                    add(trimmed)
+                }
+            }
+            parsed.extractedTitle?.takeIf { it.isNotBlank() }?.let { t ->
+                val trimmed = t.trim()
+                if (none { it.equals(trimmed, ignoreCase = true) }) add(0, trimmed)
+            }
             baseKit.titles.forEach { t ->
                 if (none { it.equals(t, ignoreCase = true) }) add(t)
             }
         }.take(3)
 
-        val mergedThumbTexts = buildList {
-            parsed.extractedTitle?.takeIf { it.isNotBlank() }?.let { title ->
+        val mergedThumbTexts = buildList<String> {
+            mergedTitles.forEach { title ->
                 val shortHeadline = title.trim()
-                if (shortHeadline.length <= 44) {
-                    add(shortHeadline)
+                val fitted = if (shortHeadline.length <= 44) {
+                    shortHeadline
                 } else {
-                    add(shortHeadline.take(38).trimEnd() + "…")
+                    shortHeadline.take(38).trimEnd() + "…"
                 }
+                if (none { it.equals(fitted, ignoreCase = true) }) add(fitted)
             }
             baseKit.thumbnailTexts.forEach { b ->
                 if (none { it.equals(b, ignoreCase = true) }) add(b)
@@ -401,7 +529,7 @@ object ManualGeminiTranslateEngine {
                 rawTags = parsed.extractedHashtags,
                 targetLanguage = recapResult.targetLanguage,
                 platform = platform,
-                sourceTitle = parsed.extractedTitle ?: recapResult.sourceTitle,
+                sourceTitle = parsed.extractedTitle ?: mergedTitles.firstOrNull() ?: recapResult.sourceTitle,
             )
         } else {
             baseKit.hashtags
@@ -446,6 +574,7 @@ object ManualGeminiTranslateEngine {
     private data class JsonExtractionOutput(
         val validJson: Boolean = false,
         val title: String? = null,
+        val titles: List<String> = emptyList(),
         val caption: String? = null,
         val hashtags: List<String> = emptyList(),
         val lines: List<String> = emptyList(),
@@ -454,8 +583,21 @@ object ManualGeminiTranslateEngine {
     private fun parseJsonFieldsSafely(jsonText: String): JsonExtractionOutput {
         val viaOrgJson = runCatching {
             val obj = JSONObject(jsonText)
+            val titlesList = buildList<String> {
+                listOf("titles", "hook_titles", "hooks").forEach { key ->
+                    val arr = obj.optJSONArray(key)
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optString(i, "").trim()
+                            if (item.isNotEmpty() && none { it.equals(item, ignoreCase = true) }) {
+                                add(item)
+                            }
+                        }
+                    }
+                }
+            }.take(3)
             val title = obj.optString("title", "").trim().ifBlank {
-                obj.optJSONArray("titles")?.optString(0, "")?.trim().orEmpty()
+                titlesList.firstOrNull().orEmpty()
             }.ifBlank { null }
 
             val caption = listOf("caption", "captionPost", "description", "post_caption")
@@ -469,6 +611,7 @@ object ManualGeminiTranslateEngine {
             JsonExtractionOutput(
                 validJson = true,
                 title = title,
+                titles = titlesList,
                 caption = caption,
                 hashtags = hashtags,
                 lines = lines,
@@ -477,20 +620,41 @@ object ManualGeminiTranslateEngine {
 
         if (viaOrgJson != null) return viaOrgJson
 
-        // Fallback if malformed trailing comma or non-standard escaping
+        // Fallback if malformed trailing comma, pure-JVM stubbed org.json, or non-standard escaping
+        val titlesList = extractJsonStringArrayFallback(jsonText, listOf("titles", "hook_titles", "hooks")).take(3)
         val title = Regex(""""title"\s*:\s*"((?:\\.|[^"\\])*)"""").find(jsonText)
             ?.groupValues?.getOrNull(1)?.let { unescapeJson(it).trim() }?.takeIf { it.isNotEmpty() }
+            ?: titlesList.firstOrNull()
         val caption = Regex(""""(?:caption|captionPost|description)"\s*:\s*"((?:\\.|[^"\\])*)"""").find(jsonText)
             ?.groupValues?.getOrNull(1)?.let { unescapeJson(it).trim() }?.takeIf { it.isNotEmpty() }
         val tags = hashtagRegex.findAll(jsonText).map { it.value }.distinct().toList()
+        val fallbackLines = extractJsonStringArrayFallback(
+            jsonText,
+            listOf("lines", "translations", "translated_lines", "subtitles", "cues", "recap", "script"),
+        )
 
         return JsonExtractionOutput(
-            validJson = title != null || caption != null || tags.isNotEmpty(),
+            validJson = title != null || titlesList.isNotEmpty() || caption != null || tags.isNotEmpty() || fallbackLines.isNotEmpty(),
             title = title,
+            titles = titlesList.ifEmpty { listOfNotNull(title) },
             caption = caption,
             hashtags = tags,
-            lines = emptyList(),
+            lines = fallbackLines,
         )
+    }
+
+    private fun extractJsonStringArrayFallback(jsonText: String, candidateKeys: List<String>): List<String> {
+        for (key in candidateKeys) {
+            val arrayRegex = Regex(""""$key"\s*:\s*\[([\s\S]*?)\]""")
+            val match = arrayRegex.find(jsonText) ?: continue
+            val inside = match.groupValues[1]
+            val items = Regex(""""((?:\\.|[^"\\])*)"""").findAll(inside)
+                .map { unescapeJson(it.groupValues[1]).trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+            if (items.isNotEmpty()) return items
+        }
+        return emptyList()
     }
 
     private fun extractHashtagsFromJson(obj: JSONObject): List<String> {
@@ -562,6 +726,7 @@ object ManualGeminiTranslateEngine {
 
     private data class PlainMetaAndLines(
         val title: String? = null,
+        val titles: List<String> = emptyList(),
         val caption: String? = null,
         val hashtags: List<String> = emptyList(),
         val lines: List<String> = emptyList(),
@@ -580,11 +745,12 @@ object ManualGeminiTranslateEngine {
         }
 
         var foundTitle: String? = null
+        val foundTitles = mutableListOf<String>()
         var foundCaption: String? = null
         val foundTags = mutableListOf<String>()
         val contentLines = mutableListOf<String>()
 
-        val titlePrefix = Regex("""^(?:Title|ခေါင်းစဉ်)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+        val titlePrefix = Regex("""^(?:Hook\s*Title\s*\d*|Title\s*\d*|ခေါင်းစဉ်\s*\d*)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
         val captionPrefix = Regex("""^(?:Caption|Description|စာသားအကျဉ်း)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
         val tagsPrefix = Regex("""^(?:Hashtags|Tags)\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
 
@@ -599,8 +765,14 @@ object ManualGeminiTranslateEngine {
         for (line in normalizedLines) {
             if (line == "```" || line.startsWith("```")) continue
             val tMatch = titlePrefix.matchEntire(line)
-            if (tMatch != null && foundTitle == null) {
-                foundTitle = tMatch.groupValues[1].trim()
+            if (tMatch != null) {
+                val parsedT = tMatch.groupValues[1].trim()
+                if (parsedT.isNotEmpty()) {
+                    if (foundTitle == null) foundTitle = parsedT
+                    if (foundTitles.none { it.equals(parsedT, ignoreCase = true) }) {
+                        foundTitles += parsedT
+                    }
+                }
                 continue
             }
             val cMatch = captionPrefix.matchEntire(line)
@@ -627,6 +799,7 @@ object ManualGeminiTranslateEngine {
 
         return PlainMetaAndLines(
             title = foundTitle,
+            titles = foundTitles.take(3),
             caption = foundCaption,
             hashtags = foundTags.distinct(),
             lines = contentLines,

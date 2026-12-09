@@ -228,7 +228,7 @@ object PcmWavUtils {
         if (samples.size < 256 || abs(pitchFactor - 1.0f) < 0.015f) {
             return samples.copyOf()
         }
-        val clampedPitch = pitchFactor.coerceIn(0.64f, 1.38f).toDouble()
+        val clampedPitch = pitchFactor.coerceIn(0.55f, 1.42f).toDouble()
         val safeSr = sampleRate.coerceIn(8_000, 96_000)
 
         // Step 1: Smooth 50%-overlap 36ms Hann WSOLA so intermediate duration = N * pitchFactor

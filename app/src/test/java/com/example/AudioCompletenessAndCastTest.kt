@@ -234,4 +234,119 @@ class AudioCompletenessAndCastTest {
         assertTrue(cast.map { it.profile }.toSet().size == 2)
         assertTrue(cast.map { it.devicePitchMultiplier }.toSet().size >= 4)
     }
+
+    @Test
+    fun googleFallbackPitchSpread_andEdgeSsmlNonCompounding_preserveClearCharacterSeparation() {
+        // Base Thiha (-8%) and base Nilar (0%) remain untouched
+        assertEquals(0.92f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-ThihaNeural", 1.0f), 0.001f)
+        assertEquals(1.00f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-NilarNeural", 1.0f), 0.001f)
+
+        // Persona variants keep SSML inside 0.84..1.14 so Edge+WSOLA never double-compounds to mud/chipmunk
+        val villainSsml = EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-ThihaNeural#villain", 1.0f)
+        val zarchiSsml = EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-NilarNeural#zarchi", 1.0f)
+        assertTrue("Villain SSML pitch should clamp >= 0.84f, got $villainSsml", villainSsml in 0.84f..1.14f)
+        assertTrue("Zarchi SSML pitch should clamp <= 1.14f, got $zarchiSsml", zarchiSsml in 0.84f..1.14f)
+
+        // Google Translate fallback must separate all 14 voices widely
+        val villainFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-ThihaNeural#villain",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#villain"),
+        )
+        val thihaFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural"),
+        )
+        val kyawzinFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-ThihaNeural#kyawzin",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-ThihaNeural#kyawzin"),
+        )
+        val sumyatFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-NilarNeural#sumyat",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-NilarNeural#sumyat"),
+        )
+        val nilarFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-NilarNeural"),
+        )
+        val zarchiFallback = NeuralVoiceEngine.resolveGoogleFallbackPitch(
+            "my-MM-NilarNeural#zarchi",
+            EdgeFreeTtsClient.resolveTimbreForVoice("my-MM-NilarNeural#zarchi"),
+        )
+
+        assertTrue(villainFallback < thihaFallback)
+        assertTrue(thihaFallback < kyawzinFallback)
+        assertTrue("Expected wide male fallback spread (>= 0.25), got ${kyawzinFallback - villainFallback}", kyawzinFallback - villainFallback >= 0.25f)
+        assertTrue(sumyatFallback < nilarFallback)
+        assertTrue(nilarFallback < zarchiFallback)
+        assertTrue("Expected wide female fallback spread (>= 0.35), got ${zarchiFallback - sumyatFallback}", zarchiFallback - sumyatFallback >= 0.35f)
+    }
+
+    @Test
+    fun splitIntoCastBeats_splitsLongSingleSentenceBurmeseClausesAndCyclesPaidVoices() {
+        val longClauseParagraph =
+            "ဗီလိန်ကြီးက အမှောင်ထဲကနေ ရုတ်တရက် ထွက်ပေါ်လာပြီး၊ " +
+                "\"ဒီနေ့ညတော့ မင်းတို့အားလုံး ဒီအခန်းထဲကနေ ဘယ်မှထွက်ပြေးနိုင်မှာ မဟုတ်တော့ဘူး\" လို့ ခြိမ်းခြောက်ပြောဆိုလိုက်ချိန်မှာ၊ " +
+                "မင်းသားက ချက်ချင်းဆိုသလို ခုန်တိုက်ခိုက်ပြီး သူမကို ကယ်တင်လိုက်ပါတယ်။"
+
+        val beats = VoiceCastPlanner.splitIntoCastBeats(
+            paragraphs = listOf(longClauseParagraph),
+            varietyCastEnabled = true,
+            maxChars = 360,
+        )
+        assertTrue("Expected long clause/quote paragraph to split into >= 2 beats, got ${beats.size}", beats.size >= 2)
+
+        val elevenConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.ELEVENLABS,
+            elevenLabsKey = "sk_test_dummy_key_123456",
+            elevenLabsVoiceId = "pNInz6obpgDQGcFmaJgB",
+        )
+        val elevenCast = VoiceCastPlanner.planParagraphCast(
+            paragraphs = listOf(
+                "ဇာတ်လမ်းအစပိုင်း မြင်ကွင်းလေးပါ။",
+                "သူမက မျက်ရည်တွေနဲ့ ငိုပြီး ပြောလိုက်တယ်။",
+                "ဗီလိန်ကြီးက အမှောင်ထဲကနေ ခြိမ်းခြောက်လိုက်တယ်။",
+            ),
+            baseConfig = elevenConfig,
+            baseProfile = BurmeseVoiceProfile.THIHA,
+            varietyCastEnabled = true,
+        )
+        assertTrue(
+            "ElevenLabs cast should cycle distinct voice IDs across roles",
+            elevenCast.map { it.config.elevenLabsVoiceId }.toSet().size >= 3,
+        )
+    }
+
+    @Test
+    fun ttsVoiceSelector_detectsUnlabeledSingleSystemVoiceVsExplicitGenderVoice() {
+        val unlabeledOnly = listOf(
+            com.example.data.VoiceDescriptor(
+                name = "my-mm-language-network",
+                language = "my",
+                isNetworkConnectionRequired = false,
+                quality = 400,
+                features = emptySet(),
+            ),
+        )
+        assertFalse(com.example.data.TtsVoiceSelector.hasExplicitGenderVoice(unlabeledOnly, BurmeseVoiceProfile.THIHA))
+        assertFalse(com.example.data.TtsVoiceSelector.hasExplicitGenderVoice(unlabeledOnly, BurmeseVoiceProfile.NILA))
+
+        val explicitVoices = listOf(
+            com.example.data.VoiceDescriptor(
+                name = "my-mm-thiha-male",
+                language = "my",
+                isNetworkConnectionRequired = false,
+                quality = 400,
+                features = setOf("male"),
+            ),
+            com.example.data.VoiceDescriptor(
+                name = "my-mm-nilar-female",
+                language = "my",
+                isNetworkConnectionRequired = false,
+                quality = 400,
+                features = setOf("female"),
+            ),
+        )
+        assertTrue(com.example.data.TtsVoiceSelector.hasExplicitGenderVoice(explicitVoices, BurmeseVoiceProfile.THIHA))
+        assertTrue(com.example.data.TtsVoiceSelector.hasExplicitGenderVoice(explicitVoices, BurmeseVoiceProfile.NILA))
+    }
 }

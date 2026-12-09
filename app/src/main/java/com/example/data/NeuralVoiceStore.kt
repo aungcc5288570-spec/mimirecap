@@ -395,7 +395,7 @@ class SharedPreferencesNeuralVoiceStore(
 
         val elevenModel = prefs.getString(KEY_ELEVENLABS_MODEL, null)
             ?.let { runCatching { ElevenLabsModelOption.valueOf(it) }.getOrNull() }
-            ?: ElevenLabsModelOption.FLASH_V2_5
+            ?: ElevenLabsModelOption.ELEVEN_V4
 
         val savedEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
             .orEmpty().trim()

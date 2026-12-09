@@ -79,8 +79,11 @@ internal fun UploadSectionHost(
     val autoVoiceAfterRecap by viewModel.autoVoiceAfterRecap.collectAsStateWithLifecycle()
     val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
     val manualGeminiState by viewModel.manualGeminiState.collectAsStateWithLifecycle()
+    val channelPresets by viewModel.channelPresets.collectAsStateWithLifecycle()
+    val activeChannelPresetId by viewModel.activeChannelPresetId.collectAsStateWithLifecycle()
     val activeTool by viewModel.activeTool.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val zeroKeyPipelineState by viewModel.zeroKeyPipelineState.collectAsStateWithLifecycle()
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -177,15 +180,36 @@ internal fun UploadSectionHost(
         onToggleVoiceVarietyCast = viewModel::toggleVoiceVarietyCast,
         manualGeminiState = manualGeminiState,
         onOpenManualGeminiClick = { viewModel.openManualGeminiTranslate() },
+        onSelectManualPromptPreset = viewModel::selectManualPromptPreset,
+        onSelectManualWebAiTarget = viewModel::selectManualWebAiTarget,
         onManualGeminiCopyMarked = viewModel::markManualGeminiCopied,
         onManualGeminiPastedChange = viewModel::updateManualGeminiPastedResponse,
         onManualGeminiContinueClick = viewModel::applyManualGeminiTranslationAndContinue,
         onManualGeminiStopClick = viewModel::stopManualGeminiWorkflow,
+        onToggleManualChunkMode = viewModel::toggleManualChunkMode,
+        onSelectManualChunkIndex = viewModel::selectManualChunkIndex,
+        onToggleManualSpeakerContext = viewModel::toggleManualSpeakerContext,
+        channelPresets = channelPresets,
+        activeChannelPresetId = activeChannelPresetId,
+        onApplyChannelPreset = viewModel::applyChannelPreset,
+        onSaveChannelPreset = { name -> viewModel.saveCurrentChannelPreset(name) },
         activeTool = activeTool ?: DashboardTool.RECAP,
         appLanguage = appLanguage,
+        zeroKeyPipelineState = zeroKeyPipelineState,
+        onToggleZeroKeyClimaxIntro = viewModel::toggleZeroKeyAutoClimaxIntro,
+        onToggleZeroKeyAutoExport = viewModel::toggleZeroKeyAutoExportMp4,
+        onToggleZeroKeyKenBurns = viewModel::toggleZeroKeyKenBurnsZoom,
+        onToggleZeroKeyAutoHardsub = viewModel::toggleZeroKeyAutoHardsub,
+        onStartZeroKeyFullAuto = { viewModel.startZeroKeyFullAutoPipeline() },
+        onCancelZeroKeyFullAuto = viewModel::cancelZeroKeyFullAutoPipeline,
+        onOpenZeroKeyTimeline = viewModel::openTimelineEditor,
+        onSaveZeroKeyMp4ToGallery = viewModel::saveMuxedVideoToGallery,
     )
 
-    ProcessingSection(uiState = uiState)
+    ProcessingSection(
+        uiState = uiState,
+        onStopProcessing = viewModel::stopRecapProcessing,
+    )
 }
 
 @Composable
@@ -238,6 +262,7 @@ internal fun ResultSectionHost(
     val autoHighlightConfig by viewModel.autoHighlightConfig.collectAsStateWithLifecycle()
     val autoHighlightState by viewModel.autoHighlightState.collectAsStateWithLifecycle()
     val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
+    val zeroKeyPipelineState by viewModel.zeroKeyPipelineState.collectAsStateWithLifecycle()
 
     val createSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
@@ -402,6 +427,8 @@ internal fun ResultSectionHost(
         neuralVoiceConfig = neuralVoiceConfig,
         onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
         onSelectEdgeVoice = viewModel::selectEdgeNeuralVoice,
+        onSelectStrictEdgeVoice = viewModel::selectStrictEdgeVoice,
+        onToggleStrictEdgeListen = viewModel::toggleStrictEdgeListen,
         onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onSelectAzureVoice = viewModel::selectAzureNeuralVoice,
         onSelectElevenLabsVoice = viewModel::selectElevenLabsVoice,
@@ -439,6 +466,8 @@ internal fun ResultSectionHost(
         onOriginalPitchShiftChange = viewModel::updateOriginalPitchShift,
         onToggleOriginalAntiFingerprintEq = viewModel::toggleOriginalAntiFingerprintEq,
         onCancelMuxExport = viewModel::cancelActiveBackgroundExport,
+        activeClimaxIntroPlan = zeroKeyPipelineState.activeClimaxIntro,
+        onToggleAutoClimaxIntro = viewModel::applyAutoClimaxIntroToCurrentProject,
     )
 }
 
@@ -457,6 +486,8 @@ internal fun AccountTabHost(
     val voiceCloneState by viewModel.voiceCloneState.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val channelPresets by viewModel.channelPresets.collectAsStateWithLifecycle()
+    val activeChannelPresetId by viewModel.activeChannelPresetId.collectAsStateWithLifecycle()
 
     var pendingCloneVoiceName by rememberSaveable { mutableStateOf("My Recap Voice") }
     val pickCloneVoiceSampleLauncher = rememberLauncherForActivityResult(
@@ -538,6 +569,12 @@ internal fun AccountTabHost(
         appUpdateState = appUpdateState,
         isCheckingUpdate = appUpdateState is AppUpdateUiState.Checking,
         onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+        channelPresets = channelPresets,
+        activeChannelPresetId = activeChannelPresetId,
+        onApplyChannelPreset = viewModel::applyChannelPreset,
+        onSaveChannelPreset = { name -> viewModel.saveCurrentChannelPreset(name) },
+        onOverwriteChannelPreset = viewModel::overwriteChannelPresetWithCurrent,
+        onDeleteChannelPreset = viewModel::deleteChannelPreset,
     )
 }
 
@@ -653,6 +690,7 @@ internal fun FullScreenOverlaysHost(
     )
 
     val selectedVideo by viewModel.selectedVideo.collectAsStateWithLifecycle()
+    val autoHardsubScanState by viewModel.autoHardsubScanState.collectAsStateWithLifecycle()
 
     if (timelineEditorState.isOpen) {
         VideoTimelineEditorScreen(
@@ -695,12 +733,18 @@ internal fun FullScreenOverlaysHost(
             onDragHardsubMask = viewModel::dragHardsubMask,
             onApplyHardsubMaskPreset = viewModel::applyHardsubMaskPreset,
             onResetHardsubMask = viewModel::resetHardsubMask,
+            autoHardsubScanState = autoHardsubScanState,
+            onAutoDetectHardsubMask = viewModel::scanAndApplyAutoHardsubMask,
             onUpdateBgm = viewModel::updateBgmConfig,
             onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
             onClearBgmFile = viewModel::clearCustomBgmAudio,
             onResetBgm = viewModel::resetBgmConfig,
             onUseCreatorSampleBgm = viewModel::useCreatorSampleAsBgmAudio,
             onUpdateOriginalAudioEnvelope = viewModel::updateOriginalAudioEnvelope,
+            onUpdateKenBurnsConfig = viewModel::updateKenBurnsConfig,
+            onApplyKenBurnsPreset = viewModel::applyKenBurnsPreset,
+            onRefreshKenBurnsBeats = viewModel::refreshKenBurnsBeatPeaks,
+            onResetKenBurns = viewModel::resetKenBurnsConfig,
             onUpdateCopyrightShield = viewModel::updateCopyrightShield,
             onApplyCopyrightShieldPreset = viewModel::applyCopyrightShieldPreset,
             onSliceTimelineWithShield = viewModel::sliceTimelineClipsWithShield,

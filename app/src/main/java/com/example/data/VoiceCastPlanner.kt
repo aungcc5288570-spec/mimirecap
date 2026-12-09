@@ -128,9 +128,34 @@ object VoiceCastPlanner {
             }
         }
 
-        return sentenceBeats.flatMap { beat ->
+        val clauseExpandedBeats = sentenceBeats.flatMap { beat ->
+            splitLongClauseOrQuoteBeat(beat)
+        }
+
+        return clauseExpandedBeats.flatMap { beat ->
             EdgeFreeTtsClient.splitTextForFreeTts(beat, maxChars = maxChars).ifEmpty { listOf(beat) }
         }
+    }
+
+    private val clauseOrQuoteBreakRegex = Regex("""(?<=၊)\s*|(?<=[\u201D”"])\s+|(?=\s+[\u201C“"])""")
+
+    private fun splitLongClauseOrQuoteBeat(beat: String): List<String> {
+        val trimmed = beat.trim()
+        if (trimmed.length <= 115) return listOf(trimmed)
+        val rawParts = trimmed.split(clauseOrQuoteBreakRegex)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (rawParts.size <= 1) return listOf(trimmed)
+
+        val mergedParts = mutableListOf<String>()
+        rawParts.forEach { part ->
+            if (mergedParts.isNotEmpty() && (mergedParts.last().length < 28 || part.length < 24)) {
+                mergedParts[mergedParts.lastIndex] = "${mergedParts.last()} $part".trim()
+            } else {
+                mergedParts += part
+            }
+        }
+        return if (mergedParts.size >= 2) mergedParts else listOf(trimmed)
     }
 
     fun planParagraphCast(
@@ -411,9 +436,43 @@ object VoiceCastPlanner {
                 }
                 baseConfig.copy(naraVoiceId = naraVoice, edgeVoiceName = targetEdgeVoice)
             }
-            NeuralVoiceEngineType.DEVICE_TTS,
-            NeuralVoiceEngineType.ELEVENLABS,
-            NeuralVoiceEngineType.FISH_AUDIO -> baseConfig.copy(edgeVoiceName = targetEdgeVoice)
+            NeuralVoiceEngineType.ELEVENLABS -> {
+                val elevenVoice = when (role) {
+                    VoiceCastRole.NARRATOR_BASE -> baseConfig.elevenLabsVoiceId
+                    VoiceCastRole.ACTION_HERO,
+                    VoiceCastRole.VILLAIN_DARK,
+                    VoiceCastRole.CINEMA_BASS -> "2EiwWnXFnvU5JabPnv8n"
+                    VoiceCastRole.STORY_WARM,
+                    VoiceCastRole.ELDER_SAGE,
+                    VoiceCastRole.MALE_SOFT,
+                    VoiceCastRole.MALE_NEWS -> "pNInz6obpgDQGcFmaJgB"
+                    VoiceCastRole.FEMALE_SWEET,
+                    VoiceCastRole.FEMALE_LIVELY -> "EXAVITQu4vr4xnSDxMaL"
+                    VoiceCastRole.FEMALE_DRAMA,
+                    VoiceCastRole.FEMALE_CHILL,
+                    VoiceCastRole.FEMALE_NEWS -> "21m00Tcm4TlvDq8ikWAM"
+                }
+                baseConfig.copy(elevenLabsVoiceId = elevenVoice, edgeVoiceName = targetEdgeVoice)
+            }
+            NeuralVoiceEngineType.FISH_AUDIO -> {
+                val fishRef = when (role) {
+                    VoiceCastRole.NARRATOR_BASE -> baseConfig.fishReferenceId
+                    VoiceCastRole.STORY_WARM,
+                    VoiceCastRole.ACTION_HERO,
+                    VoiceCastRole.VILLAIN_DARK,
+                    VoiceCastRole.ELDER_SAGE,
+                    VoiceCastRole.CINEMA_BASS,
+                    VoiceCastRole.MALE_SOFT,
+                    VoiceCastRole.MALE_NEWS -> "7f92f8afb8ec43bf81429cc1c9199cb1"
+                    VoiceCastRole.FEMALE_SWEET,
+                    VoiceCastRole.FEMALE_DRAMA,
+                    VoiceCastRole.FEMALE_LIVELY,
+                    VoiceCastRole.FEMALE_CHILL,
+                    VoiceCastRole.FEMALE_NEWS -> "54e3a85ac9594ffa83264bc8a42f0651"
+                }
+                baseConfig.copy(fishReferenceId = fishRef, edgeVoiceName = targetEdgeVoice)
+            }
+            NeuralVoiceEngineType.DEVICE_TTS -> baseConfig.copy(edgeVoiceName = targetEdgeVoice)
         }
         return updatedConfig to targetProfile
     }

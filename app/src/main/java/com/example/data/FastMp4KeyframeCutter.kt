@@ -37,6 +37,7 @@ object FastMp4KeyframeCutter {
         hasCropOrZoom: Boolean,
         hasCanvasReframe: Boolean = false,
         hasOriginalAudioEnvelope: Boolean = false,
+        kenBurnsEnabled: Boolean = false,
     ): Boolean {
         return clipCount > 0 &&
             allSameUri &&
@@ -49,7 +50,8 @@ object FastMp4KeyframeCutter {
             !shieldEnabled &&
             !hasCropOrZoom &&
             !hasCanvasReframe &&
-            !hasOriginalAudioEnvelope
+            !hasOriginalAudioEnvelope &&
+            !kenBurnsEnabled
     }
 
     fun shouldUseFastCopyCut(state: TimelineEditorState): Boolean {
@@ -78,6 +80,7 @@ object FastMp4KeyframeCutter {
             hasCropOrZoom = hasCropOrZoom,
             hasCanvasReframe = state.canvasRatio != com.example.model.CanvasAspectRatio.ORIGINAL,
             hasOriginalAudioEnvelope = state.originalAudioEnvelope.needsAudioProcessing(),
+            kenBurnsEnabled = state.kenBurnsConfig.enabled,
         )
     }
 

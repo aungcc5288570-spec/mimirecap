@@ -342,4 +342,56 @@ class EdgeFreeTtsClientTest {
         )
         assertTrue(cfg.activeVoiceLabel(BurmeseVoiceProfile.THIHA).contains("Free Clone"))
     }
+
+    @Test
+    fun mapVoiceToGoogleLang_andLocaleTag_neverSwitchThihaOrNilarToEnglish() {
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("my-MM-ThihaNeural", ""))
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("my-MM-NilarNeural", ""))
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("Thiha", ""))
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("Nilar", ""))
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("unknown-voice", ""))
+        assertEquals("my", EdgeFreeTtsClient.mapVoiceToGoogleLang("en-US-AndrewMultilingualNeural", "မင်္ဂလာပါ"))
+        assertEquals("en", EdgeFreeTtsClient.mapVoiceToGoogleLang("en-US-AndrewMultilingualNeural", "Hello world"))
+        assertEquals("my-MM", EdgeFreeTtsClient.extractLocaleTag("thiha"))
+        assertEquals("my-MM", EdgeFreeTtsClient.extractLocaleTag("my-MM-ThihaNeural"))
+        assertEquals("my-MM", EdgeFreeTtsClient.extractLocaleTag("my-MM-NilarNeural"))
+    }
+
+    @Test
+    fun ttsPlaybackState_andBurmeseVoiceDropdownIds_preservePitchAndLoadingState() {
+        val idle = com.example.model.TtsPlaybackState()
+        assertFalse(idle.isSpeaking)
+        assertFalse(idle.isLoading)
+
+        val loading = com.example.model.TtsPlaybackState(isSpeaking = true, isLoading = true)
+        assertTrue(loading.isSpeaking)
+        assertTrue(loading.isLoading)
+
+        assertEquals(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-ThihaNeural", "မင်္ဂလာပါ", preferFemale = false),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.resolveEdgeVoiceForText("my-MM-NilarNeural", "မင်္ဂလာပါ", preferFemale = true),
+        )
+        assertEquals(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.normalizeStrictEdgeVoiceId("my-MM-ThihaNeural"),
+        )
+        assertEquals(
+            "my-MM-ThihaNeural",
+            EdgeFreeTtsClient.normalizeStrictEdgeVoiceId("my-MM-ThihaNeural#minkhant"),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.normalizeStrictEdgeVoiceId("my-MM-NilarNeural"),
+        )
+        assertEquals(
+            "my-MM-NilarNeural",
+            EdgeFreeTtsClient.normalizeStrictEdgeVoiceId("my-MM-NilarNeural#maythu"),
+        )
+        assertEquals(0.92f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-ThihaNeural", 1.0f), 0.001f)
+        assertEquals(1.00f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-NilarNeural", 1.0f), 0.001f)
+    }
 }

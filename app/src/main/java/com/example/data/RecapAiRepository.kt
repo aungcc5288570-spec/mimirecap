@@ -141,7 +141,12 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
             onProgressDetail(
                 ProcessingStage.WRITING_BURMESE_SCRIPT,
                 progress,
-                "Part ${idx + 1}/${windows.size} (${w.label}) • ${targetLang.label}",
+                ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                    completedChunks = idx,
+                    totalChunks = windows.size,
+                    currentChunkIndex = idx,
+                    cleanDetail = "Part ${idx + 1}/${windows.size} (${w.label}) • ${targetLang.label}",
+                ),
             )
             delay(180L)
             perWindowParagraphs += buildWindowDemoParagraphs(sourceTitle, w.chunkIndex + 1, w.totalChunks, w.label, targetLang)
@@ -154,7 +159,16 @@ class PlaceholderRecapAiRepository : RecapAiRepository {
             LongFormRecapEngine.buildWindowedCues(perWindowParagraphs, windows)
         }
         val srtContent = SrtFormatter.renderSrt(cues)
-        onProgressDetail(ProcessingStage.BUILDING_SUBTITLES, 1.0f, "${windows.size} part(s) aligned")
+        onProgressDetail(
+            ProcessingStage.BUILDING_SUBTITLES,
+            1.0f,
+            ChunkProgressAndSpeakerEngine.formatStructuredChunkMarker(
+                completedChunks = windows.size,
+                totalChunks = windows.size,
+                currentChunkIndex = (windows.size - 1).coerceAtLeast(0),
+                cleanDetail = "${windows.size} part(s) aligned",
+            ),
+        )
 
         return RecapResult(
             sourceTitle = sourceTitle,

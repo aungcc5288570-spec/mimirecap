@@ -203,6 +203,9 @@
     <string name="msg_gemini_key_slot_cleared">Gemini Key #%1$d ကို ဖယ်ရှားပြီးပါပြီ</string>
     <string name="msg_gemini_key_auto_switched">Gemini Key #%1$d Limit/Error ဖြစ်၍ Key #%2$d သို့ အလိုအလျောက် ပြောင်းလဲလိုက်ပါပြီ</string>
     <string name="msg_gemini_limits_reset">Gemini Key အားလုံး၏ Limit Status ကို Reset လုပ်ပြီးပါပြီ</string>
+    <string name="builtin_ai_ready_banner">Built-in Gemini AI အသင့်ဖြစ်နေပါပြီ — API Key မထည့်ဘဲ တိုက်ရိုက် Recap / ဘာသာပြန် နှင့် စာသား/အသံ လုပ်ငန်းများ ဆက်လုပ်နိုင်ပါသည် (Key ထည့်လျှင် 7-Key Pool ကို ဦးစားပေးသုံးမည်)</string>
+    <string name="builtin_ai_pill_label">Built-in AI Ready</string>
+    <string name="open_manual_gemini_fallback_btn">Manual Copy &amp; Paste Gemini ဖြင့် ဆက်လုပ်မည်</string>
 
     <!-- Auto Disclaimer -->
     <string name="disclaimer_title">Auto Disclaimer</string>
@@ -836,12 +839,17 @@
     <string name="nv_nara_download_success">Nara Mini "%1$s" Offline Model ဒေါင်းလုဒ် ပြီးဆုံးပါပြီ ✓</string>
     <string name="nv_nara_download_failed">Nara Mini Model ဒေါင်းလုဒ် မအောင်မြင်ပါ (%1$s)</string>
 
-    <!-- Manual Gemini Copy -> Paste -> Line Check -> Continue Flow -->
-    <string name="manual_gemini_open_btn">Gemini ဖြင့် ဘာသာပြန်ပါ</string>
-    <string name="manual_gemini_subtitle">API Key မလို • Copy → Gemini → Paste → Line Check</string>
-    <string name="manual_gemini_step1_title">အဆင့် (၁) — Transcript Copy &amp; Gemini ဖွင့်ခြင်း</string>
+    <!-- Manual Gemini / ChatGPT / Web AI Copy -> Paste -> Line Check -> Continue Flow -->
+    <string name="manual_gemini_open_btn">Copy ပြီး Gemini / ChatGPT / Web AI ဖွင့်မည်</string>
+    <string name="manual_gemini_subtitle">Ready-Made Prompt (Recap • ဘာသာပြန် • စာတန်းထိုး • Hook Title ၃ မျိုး) + Transcript</string>
+    <string name="manual_gemini_step1_title">အဆင့် (၁) — Ready-Made Prompt ရွေးပြီး Copy &amp; AI ဖွင့်ခြင်း</string>
     <string name="manual_gemini_copy_and_open_btn">Copy ပြီး Gemini ဖွင့်မည်</string>
+    <string name="manual_ai_copy_and_open_target_btn">Copy ပြီး %1$s ဖွင့်မည်</string>
     <string name="manual_gemini_copy_only_btn">Copy သာလုပ်မည်</string>
+    <string name="manual_ai_preset_label">Ready-Made Prompt ရွေးချယ်ရန်</string>
+    <string name="manual_ai_target_label">ဖွင့်မည့် Web AI ရွေးရန်</string>
+    <string name="manual_ai_msg_copied_opened_target">Prompt နှင့် Transcript ကို Copy ကူးပြီး %1$s ဖွင့်လိုက်ပါပြီ</string>
+    <string name="manual_ai_hook_titles_passed">Hook Title %1$d မျိုး တွေ့ရှိပါပြီ — ဆက်လုပ်နိုင်ပါပြီ</string>
     <string name="manual_gemini_step2_title">အဆင့် (၂) — ဘာသာပြန်ချက် Paste &amp; စစ်ဆေးခြင်း</string>
     <string name="manual_gemini_paste_hint">Gemini မှ ရလာသော ဘာသာပြန်စာသား သို့မဟုတ် JSON ရလဒ်ကို ဤနေရာတွင် Paste ထည့်ပါ…</string>
     <string name="manual_gemini_paste_btn">Paste</string>
@@ -861,4 +869,94 @@
     <string name="manual_gemini_err_need_assembly_or_srt">ဗီဒီယိုဖိုင်မှ စာသားထုတ်ရန် Account ထဲတွင် AssemblyAI Key ထည့်ပါ (သို့) .srt ဖိုင် Import လုပ်ပါ</string>
     <string name="manual_gemini_err_no_url_captions">ဤ URL တွင် Transcript / စာတန်းထိုး မတွေ့ပါ (စာသား Mode သို့မဟုတ် .srt ဖြင့် သုံးနိုင်ပါသည်)</string>
     <string name="manual_gemini_json_meta_detected">JSON Metadata တွေ့ရှိသည်:</string>
+
+    <!-- Channel Style Preset Profiles -->
+    <string name="channel_preset_card_title">Channel Style Presets</string>
+    <string name="channel_preset_card_subtitle">Voice + BGM + Watermark + Subtitle Style + Copyright Shield ကို Channel Template အဖြစ် ၁ ချက်နှိပ် သုံးနိုင်ရန်</string>
+    <string name="channel_preset_quick_label">Channel Preset</string>
+    <string name="channel_preset_none_active">Custom Setup</string>
+    <string name="channel_preset_save_btn">လက်ရှိ Setting ကို Template သိမ်းမည်</string>
+    <string name="channel_preset_save_short_btn">+ Save Preset</string>
+    <string name="channel_preset_apply_btn">အသုံးပြုမည်</string>
+    <string name="channel_preset_applied_badge">Active ✓</string>
+    <string name="channel_preset_starter_badge">Starter</string>
+    <string name="channel_preset_custom_badge">My Channel</string>
+    <string name="channel_preset_update_cd">လက်ရှိ Setting ဖြင့် Preset ကို Update လုပ်မည်</string>
+    <string name="channel_preset_delete_cd">Channel Preset ဖျက်မည်</string>
+    <string name="channel_preset_dialog_title">Channel Preset အသစ်သိမ်းရန်</string>
+    <string name="channel_preset_dialog_desc">လက်ရှိ Voice, BGM, Watermark, Subtitle Style နှင့် Copyright Shield Setting အားလုံးကို Template အဖြစ် သိမ်းဆည်းပါမည်။</string>
+    <string name="channel_preset_name_label">Channel / Preset နာမည်</string>
+    <string name="channel_preset_name_hint">ဥပမာ — My Mystery Channel</string>
+    <string name="channel_preset_default_name">My Channel Style</string>
+    <string name="channel_preset_confirm_save_btn">သိမ်းဆည်းမည်</string>
+    <string name="channel_preset_cancel_btn">ပယ်ဖျက်</string>
+    <string name="channel_preset_msg_saved">\"%1$s\" Channel Preset ကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="channel_preset_msg_applied">\"%1$s\" Channel Preset Setting အားလုံးကို အသုံးပြုပြီးပါပြီ</string>
+    <string name="channel_preset_msg_deleted">\"%1$s\" Channel Preset ကို ဖျက်ပြီးပါပြီ</string>
+
+    <!-- Zero-Key Full Auto Pipeline & Auto 3s Viral Climax Intro -->
+    <string name="zero_key_pipeline_title">Zero-Key Auto Studio (Key မလိုဘဲ ၁ ချက်တည်း အစ-အဆုံး)</string>
+    <string name="zero_key_pipeline_subtitle">Video ကြည့်+နားထောင် Recap ➔ 🔥 3s Climax Intro ➔ မြန်မာအသံ ➔ Synced MP4 ကို Key မလိုဘဲ အလိုအလျောက် ထုတ်ပေးမည်</string>
+    <string name="zero_key_pipeline_badge">NO KEY AUTO</string>
+    <string name="zero_key_pipeline_start_btn">⚡ Key မလိုဘဲ အစ-အဆုံး ထုတ်မည်</string>
+    <string name="zero_key_pipeline_running_btn">အလိုအလျောက် ထုတ်လုပ်နေသည်…</string>
+    <string name="zero_key_pipeline_cancel_btn">ရပ်မည်</string>
+    <string name="zero_key_pipeline_toggle_climax">🔥 Auto 3s Viral Climax Intro (အစပိုင်း Hook + Whoosh SFX)</string>
+    <string name="zero_key_pipeline_toggle_export">Auto BGM Ducking + Final MP4 ပါ ထုတ်မည်</string>
+    <string name="zero_key_pipeline_done_title">Zero-Key Auto Studio ပြီးဆုံးပါပြီ ✓</string>
+    <string name="zero_key_pipeline_open_timeline_btn">Timeline Studio ဖွင့်မည်</string>
+    <string name="zero_key_pipeline_save_gallery_btn">Gallery သိမ်းမည်</string>
+    <string name="zero_key_pipeline_voice_fallback_msg">Key မလိုသော မြန်မာအသံ (Edge Free Neural — သီဟ/နီလာ) သို့ အလိုအလျောက် ပြောင်းလဲထားပါသည်</string>
+    <string name="zero_key_stage_recap">အဆင့် ၁ — ဗီဒီယို မြင်ကွင်းနှင့် အသံ AI ခွဲခြမ်းစိတ်ဖြာခြင်း</string>
+    <string name="zero_key_stage_climax">အဆင့် ၂ — Auto 3s Viral Climax Intro ရှာဖွေခြင်း</string>
+    <string name="zero_key_stage_voice">အဆင့် ၃ — မြန်မာအသံ (သီဟ / နီလာ) ဖတ်ကြားခြင်း</string>
+    <string name="zero_key_stage_mux">အဆင့် ၄ — Whoosh SFX + Ducking + Final MP4 ပေါင်းစည်းခြင်း</string>
+
+    <string name="climax_intro_apply_btn">🔥 Auto 3s Climax Intro ထည့်မည်</string>
+    <string name="climax_intro_remove_btn">🔥 Climax Intro ဖြုတ်မည်</string>
+    <string name="climax_intro_no_video_msg">3s Climax Intro ထည့်ရန် Video ဖိုင် ဦးစွာ ရွေးချယ်ပါ</string>
+    <string name="climax_intro_applied_msg">🔥 3s Climax Intro (%1$s) နှင့် Whoosh Riser ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="climax_intro_removed_msg">3s Climax Intro ကို ပယ်ဖျက်လိုက်ပါပြီ</string>
+
+    <!-- Feature #1: Auto Ken Burns & Beat Punch-Zoom Sync -->
+    <string name="timeline_tab_motion">Motion</string>
+    <string name="kenburns_panel_title">Auto Ken Burns &amp; Punch-Zoom</string>
+    <string name="kenburns_panel_subtitle">API Key မလိုဘဲ Video ကို ဖြည်းညင်းစွာ Zoom/Pan ရွှေ့ပေးပြီး Audio Beat များတွင် Punch-Zoom ထည့်ပေးသည်</string>
+    <string name="kenburns_presets_label">1-Tap Motion Styles</string>
+    <string name="kenburns_slow_zoom_label">Ken Burns Zoom (စဉ်ဆက်မပြတ် Zoom)</string>
+    <string name="kenburns_pan_drift_label">Subtle Camera Pan Drift (ဘေးတိုက်ညင်သာရွှေ့မည်)</string>
+    <string name="kenburns_punch_beats_label">Beat Punch-Zoom Sync (အသံ/Climax Beat တွင် Zoom ဆွဲမည်)</string>
+    <string name="kenburns_punch_strength_label">Punch-Zoom အရှိန် (Beat Impact)</string>
+    <string name="kenburns_cycle_sec_label">Ken Burns Cycle အချိန် (%1$ds)</string>
+    <string name="kenburns_peaks_badge">%1$d Beat Peaks Ready</string>
+    <string name="kenburns_refresh_beats_btn">Audio Beats ပြန်ရှာမည်</string>
+    <string name="kenburns_reset_btn">မူလအတိုင်း</string>
+    <string name="kenburns_beats_refreshed_msg">Punch-Zoom Audio Beat %1$d ခု ရှာဖွေသတ်မှတ်ပြီးပါပြီ ✓</string>
+    <string name="zero_key_pipeline_toggle_kenburns">🎥 Auto Ken Burns + Beat Punch-Zoom (Retention + Anti-Copyright)</string>
+    <string name="zero_key_pipeline_toggle_hardsub">🔍 Auto Hardsub Spotter (မူရင်းစာတန်း ရှာပြီး Blur အုပ်)</string>
+
+    <!-- Feature #2: On-Device Auto Hardsub Spotter -->
+    <string name="mask_auto_spotter_btn">🔍 Auto ရှာပြီး Blur အုပ်မည် (No Key)</string>
+    <string name="mask_auto_spotter_scanning">မူရင်းစာတန်း နေရာ စကင်န်ဖတ်နေသည်…</string>
+    <string name="mask_auto_spotter_found_badge">တွေ့ရှိ: %1$s ✓</string>
+    <string name="mask_auto_spotter_not_found">မူရင်း Hardsub စာတန်းအသေ မတွေ့ပါ (သို့) Slider ဖြင့် ကိုယ်တိုင်ချိန်ညှိနိုင်ပါသည်</string>
+    <string name="mask_auto_spotter_no_video">စကင်န်ဖတ်ရန် Video ဖိုင် ဦးစွာ ရွေးချယ်ပါ</string>
+
+    <!-- Chunk Progress Bar, Speaker Context & Stop Control -->
+    <string name="processing_writer_running">%1$s က အပိုင်းများကို ရေးနေသည်…</string>
+    <string name="processing_chunk_progress_count">အပိုင်း %1$d ခုအနက် %2$d ခု ရပြီ</string>
+    <string name="processing_current_chunk_badge">အပိုင်း %1$d/%2$d</string>
+    <string name="processing_speaker_context_badge">ပြောသူ/ဇာတ်ကောင် ခွဲခြားမှု (%1$s)</string>
+    <string name="processing_keep_open_warning">ပြီးဆုံးသည်အထိ ဤစာမျက်နှာကို ဖွင့်ထားပေးပါ (App မပိတ်ပါနှင့်)</string>
+    <string name="processing_stop_btn">ရပ်ရန်</string>
+    <string name="processing_stopped_msg">လုပ်ဆောင်မှုကို ရပ်တန့်လိုက်ပါပြီ</string>
+    <string name="manual_ai_chunk_mode_toggle">အပိုင်းလိုက် (Chunk %1$d ခု) ရေးမည်</string>
+    <string name="manual_ai_speaker_context_toggle">Speaker / ဇာတ်ကောင် ခွဲခြားမှု Prompt ထည့်မည်</string>
+    <string name="manual_ai_save_chunk_next_btn">ဤအပိုင်း သိမ်းပြီး နောက်အပိုင်း (%1$d/%2$d) သွားမည်</string>
+    <string name="manual_ai_prev_chunk_btn">ရှေ့အပိုင်း</string>
+    <string name="manual_ai_all_chunks_done_btn">အပိုင်းအားလုံး (%1$d/%2$d) ပေါင်းပြီး ဆက်လုပ်မည်</string>
+    <string name="tts_voice_dropdown_thiha">Thiha (Male)</string>
+    <string name="tts_voice_dropdown_nilar">Nilar (Female)</string>
+    <string name="tts_listen_play_audio_btn">Listen / Play Audio</string>
+    <string name="tts_generating_audio_spinner">Generating Audio…</string>
 </resources>

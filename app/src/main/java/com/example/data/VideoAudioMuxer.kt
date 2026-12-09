@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.example.model.AudioVideoSyncConfig
+import com.example.model.ClimaxIntroPlan
 import com.example.model.NeuralVoiceConfig
 import com.example.model.RecapResult
 import com.example.model.SyncTimelineReport
@@ -222,10 +223,26 @@ class VideoAudioMuxer @JvmOverloads constructor(
         allowParallelSynthesis: Boolean = false,
         varietyCastEnabled: Boolean = false,
         baseVoiceConfig: NeuralVoiceConfig? = null,
+        climaxIntroPlan: ClimaxIntroPlan? = null,
+        includeImpactSfx: Boolean = true,
         onProgress: (String, Float) -> Unit,
     ): MuxOutputResult = withContext(ioDispatcher) {
+        val effectiveResult = if (climaxIntroPlan != null) {
+            val rebasedCues = ViralClimaxIntroEngine.buildRebasedCuesWithClimaxIntro(
+                mainCues = result.srtCues,
+                introPlan = climaxIntroPlan,
+            )
+            result.copy(
+                srtCues = rebasedCues,
+                srtContent = SrtFormatter.renderSrt(rebasedCues),
+                durationMs = result.durationMs + climaxIntroPlan.durationMs,
+            )
+        } else {
+            result
+        }
+
         val prepared = prepareVoiceTimeline(
-            result = result,
+            result = effectiveResult,
             config = config,
             ttsSpeaker = ttsSpeaker,
             allowParallelSynthesis = allowParallelSynthesis,
@@ -235,7 +252,21 @@ class VideoAudioMuxer @JvmOverloads constructor(
         )
 
         onProgress("Decoding original video audio track", 0.58f)
-        val originalDecoded = extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
+        val decodedMainAudio = extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
+        val originalDecoded = if (climaxIntroPlan != null && decodedMainAudio != null) {
+            val introPad = ((climaxIntroPlan.durationMs / 1000.0) * prepared.sampleRate).toInt().coerceAtLeast(0)
+            ShortArray(introPad + decodedMainAudio.size).also { shifted ->
+                val startSample = ((climaxIntroPlan.sourceStartMs / 1000.0) * prepared.sampleRate).toInt()
+                    .coerceIn(0, decodedMainAudio.size)
+                val copyIntro = minOf(introPad, decodedMainAudio.size - startSample)
+                if (copyIntro > 0) {
+                    System.arraycopy(decodedMainAudio, startSample, shifted, 0, copyIntro)
+                }
+                System.arraycopy(decodedMainAudio, 0, shifted, introPad, decodedMainAudio.size)
+            }
+        } else {
+            decodedMainAudio
+        }
 
         val bgmPcm = if (config.bgmConfig.enabled) {
             onProgress("Loading background music & preparing Auto-Ducking", 0.66f)
@@ -250,7 +281,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
 
         onProgress("Mixing synced voice-over, BGM & auto-ducking", 0.74f)
         val activeWindows = prepared.report.segments.map { it.syncedStartMs..it.syncedEndMs }
-        val mixedPcm = if (config.bgmConfig.enabled && bgmPcm != null && bgmPcm.isNotEmpty()) {
+        val baseMixed = if (config.bgmConfig.enabled && bgmPcm != null && bgmPcm.isNotEmpty()) {
             BgmMixerEngine.mixAudioTracksWithBgm(
                 primaryAudioPcm = originalDecoded,
                 voiceOverPcm = prepared.voiceTrackPcm,
@@ -274,6 +305,16 @@ class VideoAudioMuxer @JvmOverloads constructor(
             )
         }
 
+        val mixedPcm = if (climaxIntroPlan != null && includeImpactSfx) {
+            ViralClimaxIntroEngine.overlayWhooshRiserAtStart(
+                trackPcm = baseMixed,
+                sampleRate = prepared.sampleRate,
+                introDurationMs = climaxIntroPlan.durationMs,
+            )
+        } else {
+            baseMixed
+        }
+
         onProgress("Encoding synced AAC audio & muxing MP4", 0.85f)
         val outDir = File(appContext.cacheDir, "synced_exports").apply { mkdirs() }
         val outFile = File(outDir, "mini_recap_synced_${System.currentTimeMillis()}.mp4")
@@ -286,6 +327,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
             report = prepared.report,
             includeSubtitleTrack = config.includeSubtitleTrack,
             outputFile = outFile,
+            climaxIntroPlan = climaxIntroPlan,
         )
 
         onProgress("Mux complete", 1.0f)
@@ -414,6 +456,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
         report: SyncTimelineReport,
         includeSubtitleTrack: Boolean,
         outputFile: File,
+        climaxIntroPlan: ClimaxIntroPlan? = null,
     ): Boolean {
         val extractor = MediaExtractor()
         extractor.setDataSource(appContext, sourceVideoUri, null)
@@ -480,7 +523,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
             muxer.start()
             muxerStarted = true
 
-            // 1. Copy original video samples losslessly
+            // 1. Copy optional 3s Climax Intro video samples + main original video samples losslessly
             extractor.selectTrack(videoTrackIdx)
             val maxSampleSize = if (sourceVideoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 sourceVideoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceAtLeast(256 * 1024)
@@ -489,13 +532,45 @@ class VideoAudioMuxer @JvmOverloads constructor(
             }
             val videoBuf = ByteBuffer.allocate(maxSampleSize)
             val videoInfo = MediaCodec.BufferInfo()
+            var mainOffsetUs = 0L
+            var lastWrittenPtsUs = -1L
+
+            if (climaxIntroPlan != null) {
+                val introStartUs = climaxIntroPlan.sourceStartMs.coerceAtLeast(0L) * 1_000L
+                val introEndUs = introStartUs + climaxIntroPlan.durationMs * 1_000L
+                extractor.seekTo(introStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                val firstIntroSampleUs = extractor.sampleTime.coerceAtLeast(0L)
+                val maxIntroTargetUs = firstIntroSampleUs + (climaxIntroPlan.durationMs * 1_000L)
+                while (true) {
+                    val sz = extractor.readSampleData(videoBuf, 0)
+                    if (sz < 0) break
+                    val rawPtsUs = extractor.sampleTime
+                    if (rawPtsUs > maxIntroTargetUs && lastWrittenPtsUs >= 0L) break
+                    val rebasedPtsUs = (rawPtsUs - firstIntroSampleUs).coerceAtLeast(0L)
+                    val safePts = if (rebasedPtsUs > lastWrittenPtsUs) rebasedPtsUs else lastWrittenPtsUs + 33_333L
+                    videoInfo.offset = 0
+                    videoInfo.size = sz
+                    videoInfo.presentationTimeUs = safePts
+                    videoInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
+                    muxer.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
+                    lastWrittenPtsUs = safePts
+                    if (!extractor.advance()) break
+                    if (rawPtsUs >= introEndUs && lastWrittenPtsUs >= 1_000_000L) break
+                }
+                mainOffsetUs = max(climaxIntroPlan.durationMs * 1_000L, lastWrittenPtsUs + 33_333L)
+                extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+
             while (true) {
                 videoInfo.offset = 0
                 videoInfo.size = extractor.readSampleData(videoBuf, 0)
                 if (videoInfo.size < 0) break
-                videoInfo.presentationTimeUs = extractor.sampleTime
+                val shiftedPts = extractor.sampleTime.coerceAtLeast(0L) + mainOffsetUs
+                val safePts = if (shiftedPts > lastWrittenPtsUs) shiftedPts else lastWrittenPtsUs + 33_333L
+                videoInfo.presentationTimeUs = safePts
                 videoInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                 muxer.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
+                lastWrittenPtsUs = safePts
                 extractor.advance()
             }
 

@@ -150,7 +150,44 @@ class TimelineVideoExporter(
                 .build()
         }
 
+        val effectiveCues = AutoDisclaimerFormatter.appendToCues(
+            cues = state.subtitleCues,
+            totalDurationMs = effectiveTotalDurationMs,
+            config = state.disclaimerConfig,
+        )
+
         val compositionVideoEffects = mutableListOf<Effect>()
+
+        if (state.kenBurnsConfig.enabled) {
+            val beatPeaksMs = if (state.kenBurnsBeatPeaksMs.isNotEmpty()) {
+                state.kenBurnsBeatPeaksMs
+            } else {
+                val primaryUri = validClips.firstOrNull()?.sourceUri
+                val audioBuckets = if (primaryUri != null && state.kenBurnsConfig.punchZoomOnBeats) {
+                    withContext(Dispatchers.IO) {
+                        AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                            context = context,
+                            videoUri = primaryUri,
+                            durationMsHint = effectiveTotalDurationMs,
+                            bucketCount = 48,
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                KenBurnsMotionEngine.extractBeatPeaks(
+                    audioBuckets = audioBuckets,
+                    cues = effectiveCues,
+                    totalDurationMs = effectiveTotalDurationMs,
+                )
+            }
+            compositionVideoEffects.add(
+                KenBurnsMotionGlEffect(
+                    config = state.kenBurnsConfig,
+                    beatPeakTimesMs = beatPeaksMs,
+                )
+            )
+        }
 
         if (shield.enabled) {
             compositionVideoEffects.add(CopyrightShieldGlEffect(shield))
@@ -160,12 +197,6 @@ class TimelineVideoExporter(
         if (mask.enabled && (mask.mode == HardsubMaskMode.BLUR_MASK || mask.mode == HardsubMaskMode.MOSAIC_PIXEL)) {
             compositionVideoEffects.add(HardsubBlurGlEffect(mask))
         }
-
-        val effectiveCues = AutoDisclaimerFormatter.appendToCues(
-            cues = state.subtitleCues,
-            totalDurationMs = effectiveTotalDurationMs,
-            config = state.disclaimerConfig,
-        )
 
         val initialExportSize = CanvasLayoutMath.computeExportDimensions(
             canvasRatio = state.canvasRatio,
@@ -225,7 +256,12 @@ class TimelineVideoExporter(
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
 
-        val needsAudioEnvelopePass = state.bgmConfig.enabled || state.originalAudioEnvelope.needsAudioProcessing()
+        val voiceOverFile = state.voiceOverWavPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() && it.length() > 44L }
+        val needsAudioEnvelopePass = state.bgmConfig.enabled ||
+            state.originalAudioEnvelope.needsAudioProcessing() ||
+            voiceOverFile != null ||
+            state.climaxRiserIntroMs > 0L
         if (!needsAudioEnvelopePass) {
             runTransformer(composition, outputFile, onProgress)
             outputFile
@@ -240,11 +276,13 @@ class TimelineVideoExporter(
                 val didMix = AndroidAudioCodecHelper.mixBgmIntoRenderedMp4(
                     context = context,
                     renderedVideoFile = renderedTemp,
-                    subtitleCues = state.subtitleCues,
+                    subtitleCues = effectiveCues,
                     timelineDurationMs = effectiveTotalDurationMs,
                     bgmConfig = state.bgmConfig,
                     outputFile = outputFile,
                     originalAudioEnvelope = state.originalAudioEnvelope,
+                    voiceOverWavFile = voiceOverFile,
+                    climaxRiserIntroMs = state.climaxRiserIntroMs,
                 )
                 if (!didMix) {
                     renderedTemp.copyTo(outputFile, overwrite = true)

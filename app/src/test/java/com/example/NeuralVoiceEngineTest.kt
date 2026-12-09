@@ -54,6 +54,19 @@ class NeuralVoiceEngineTest {
         )
         assertTrue(jsonPayload.contains("\"model_id\":\"eleven_flash_v2_5\""))
         assertTrue(jsonPayload.contains("\"text\":\"Suspense \\\"twist\\\"\\nin Part 2\""))
+        assertTrue(jsonPayload.contains("\"use_speaker_boost\":true"))
+        assertFalse(jsonPayload.contains("\"language_code\""))
+
+        val v4BurmesePayload = NeuralVoiceEngine.buildElevenLabsJsonPayload(
+            text = "သန်းခေါင်ယံ ဘူတာရုံ လျှို့ဝှက်ချက်",
+            modelId = com.example.model.ElevenLabsModelOption.ELEVEN_V4.modelId,
+        )
+        assertTrue(v4BurmesePayload.contains("\"model_id\":\"eleven_v4\""))
+        assertTrue(v4BurmesePayload.contains("\"language_code\":\"my\""))
+        assertFalse(v4BurmesePayload.contains("use_speaker_boost"))
+        assertTrue(com.example.model.ElevenLabsModelOption.ELEVEN_V4.supportsBurmese)
+        assertTrue(com.example.model.ElevenLabsModelOption.ELEVEN_V4_TURBO.supportsBurmese)
+        assertFalse(com.example.model.ElevenLabsModelOption.FLASH_V2_5.supportsBurmese)
 
         val responseJson = """{"voice_id":"cln_9x8y7z6w","requires_verification":false}"""
         val extractedId = NeuralVoiceEngine.parseElevenLabsClonedVoiceId(responseJson)

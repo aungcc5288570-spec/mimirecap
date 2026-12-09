@@ -429,6 +429,87 @@ object LongFormRecapEngine {
         }.getOrNull()
     }
 
+    /**
+     * Extracts a compact 8 kHz mono VAD-trimmed WAV byte payload bounded safely under [maxInlineBytes]
+     * so multimodal Gemini / Firebase AI Logic can hear spoken dialogue *alongside* chronological scene frames
+     * even when no AssemblyAI speech-to-text key is configured.
+     */
+    fun extractCompactBoundedWavBytes(
+        context: Context,
+        videoUri: Uri,
+        startMs: Long,
+        endMs: Long,
+        maxInlineBytes: Int = 5_500_000,
+    ): ByteArray? {
+        val wavFile = extractWindowedMonoWav(
+            context = context,
+            videoUri = videoUri,
+            startMs = startMs,
+            endMs = endMs,
+            targetSampleRate = 8_000,
+            applyVadSilenceTrim = true,
+        ) ?: return null
+        return try {
+            if (!wavFile.exists() || wavFile.length() <= 128L) return null
+            val rawBytes = wavFile.readBytes()
+            fitWavBytesToBudget(rawBytes, maxInlineBytes)
+        } catch (e: Throwable) {
+            Log.w(LONG_FORM_TAG, "Compact inline WAV extraction failed $startMs..$endMs", e)
+            null
+        } finally {
+            runCatching { wavFile.delete() }
+        }
+    }
+
+    /**
+     * If a WAV exceeds [maxBytes], evenly preserves chronological speech windows across the timeline
+     * (opening, midpoint, climax, ending) and rewrites a clean PCM WAV header so audio stays under budget.
+     */
+    internal fun fitWavBytesToBudget(
+        rawWavBytes: ByteArray,
+        maxBytes: Int = 5_500_000,
+    ): ByteArray? {
+        if (rawWavBytes.size <= 44 || maxBytes <= 1024) return null
+        if (rawWavBytes.size <= maxBytes) return rawWavBytes
+
+        val parsed = runCatching { PcmWavUtils.parseWavPcm(rawWavBytes) }.getOrNull() ?: return null
+        val samples = parsed.samplesMono
+        if (samples.isEmpty()) return null
+
+        val maxSampleCount = ((maxBytes - 44) / 2).coerceAtLeast(800)
+        if (samples.size <= maxSampleCount) return rawWavBytes
+
+        val bucketCount = 6
+        val perBucketSamples = (maxSampleCount / bucketCount).coerceAtLeast(256)
+        val trimmed = ShortArray(perBucketSamples * bucketCount)
+        val stride = samples.size.toDouble() / bucketCount.toDouble()
+        for (b in 0 until bucketCount) {
+            val srcStart = (b * stride).roundToInt().coerceIn(0, max(0, samples.size - perBucketSamples))
+            val dstStart = b * perBucketSamples
+            System.arraycopy(samples, srcStart, trimmed, dstStart, perBucketSamples)
+        }
+
+        val dataBytes = trimmed.size * 2
+        val totalSize = 36 + dataBytes
+        val out = ByteArray(44 + dataBytes)
+        val bb = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+        bb.putInt(totalSize)
+        bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+        bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+        bb.putInt(16)
+        bb.putShort(1)
+        bb.putShort(1)
+        bb.putInt(parsed.sampleRate)
+        bb.putInt(parsed.sampleRate * 2)
+        bb.putShort(2)
+        bb.putShort(16)
+        bb.put("data".toByteArray(Charsets.US_ASCII))
+        bb.putInt(dataBytes)
+        trimmed.forEach { bb.putShort(it) }
+        return out
+    }
+
     data class VideoSceneFrame(
         val timestampLabel: String,
         val timestampMs: Long,

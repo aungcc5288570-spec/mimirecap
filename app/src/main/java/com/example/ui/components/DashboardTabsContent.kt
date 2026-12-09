@@ -91,6 +91,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ChannelStylePreset
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
 import com.example.model.ElevenLabsModelOption
@@ -625,18 +626,18 @@ private fun WalletGeminiPoolCard(
 
             if (apiKeyState.readyGeminiSlotCount == 0 && apiKeyState.geminiSource == ApiKeySource.NONE) {
                 Surface(
-                    color = GoldTintDark,
+                    color = EmeraldTintDark,
                     shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("wallet_gemini_missing_banner"),
                 ) {
                     Text(
-                        text = stringResource(R.string.err_gemini_key_required),
+                        text = stringResource(R.string.builtin_ai_ready_banner),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Gold300,
+                        color = EmeraldSuccessDark,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     )
                 }
@@ -838,6 +839,12 @@ fun AccountTab(
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
+    channelPresets: List<ChannelStylePreset> = emptyList(),
+    activeChannelPresetId: String? = null,
+    onApplyChannelPreset: (String) -> Unit = {},
+    onSaveChannelPreset: (String) -> Unit = {},
+    onOverwriteChannelPreset: (String) -> Unit = {},
+    onDeleteChannelPreset: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val servers = listOf(
@@ -1206,6 +1213,16 @@ fun AccountTab(
             onDeleteNaraVoice = onDeleteNaraVoice,
         )
 
+        // Channel Style Preset Profiles (1-Tap Voice + BGM + Watermark + Subtitle + Shield)
+        ChannelPresetManagerCard(
+            presets = channelPresets,
+            activePresetId = activeChannelPresetId,
+            onApplyPreset = onApplyChannelPreset,
+            onSavePreset = onSaveChannelPreset,
+            onOverwritePreset = onOverwriteChannelPreset,
+            onDeletePreset = onDeleteChannelPreset,
+        )
+
         // Persistent Auto Disclaimer settings
         AutoDisclaimerCard(
             config = disclaimerConfig,
@@ -1272,12 +1289,12 @@ private fun MultiProviderApiKeyCard(
     val statusText = when {
         readyGeminiCount > 0 -> "Gemini $readyGeminiCount/7 Ready"
         apiKeyState.geminiSource == ApiKeySource.BUILD_CONFIG -> "Gemini Env (${apiKeyState.geminiMaskedPreview})"
-        else -> "Gemini Key Needed"
+        else -> stringResource(R.string.builtin_ai_pill_label)
     }
     val statusColor = when {
         readyGeminiCount > 0 -> EmeraldSuccessDark
         apiKeyState.geminiSource == ApiKeySource.BUILD_CONFIG -> Gold300
-        else -> Gold300
+        else -> EmeraldSuccessDark
     }
 
     Surface(
@@ -1372,18 +1389,18 @@ private fun MultiProviderApiKeyCard(
 
             if (readyGeminiCount == 0 && apiKeyState.geminiSource == ApiKeySource.NONE) {
                 Surface(
-                    color = GoldTintDark,
+                    color = EmeraldTintDark,
                     shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("account_gemini_missing_banner"),
                 ) {
                     Text(
-                        text = stringResource(R.string.err_gemini_key_required),
+                        text = stringResource(R.string.builtin_ai_ready_banner),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Gold300,
+                        color = EmeraldSuccessDark,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     )
                 }

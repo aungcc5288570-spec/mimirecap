@@ -64,14 +64,27 @@ enum class GeminiTtsModelOption(
 enum class ElevenLabsModelOption(
     val modelId: String,
     val displayName: String,
+    val supportsBurmese: Boolean = false,
 ) {
+    ELEVEN_V4(
+        modelId = "eleven_v4",
+        displayName = "Eleven v4 (Burmese • 90+ Langs)",
+        supportsBurmese = true,
+    ),
+    ELEVEN_V4_TURBO(
+        modelId = "eleven_v4_turbo",
+        displayName = "Eleven v4 Turbo (Fast Burmese)",
+        supportsBurmese = true,
+    ),
     FLASH_V2_5(
         modelId = "eleven_flash_v2_5",
         displayName = "Flash v2.5 (~75ms Fast)",
+        supportsBurmese = false,
     ),
     MULTILINGUAL_V2(
         modelId = "eleven_multilingual_v2",
         displayName = "Multilingual v2 (Rich)",
+        supportsBurmese = false,
     ),
 }
 
@@ -998,7 +1011,7 @@ data class NeuralVoiceConfig(
     val azureRegion: String = DEFAULT_AZURE_REGION,
     val azureVoiceName: String = DEFAULT_AZURE_VOICE_MALE,
     val elevenLabsKey: String = "",
-    val elevenLabsModel: ElevenLabsModelOption = ElevenLabsModelOption.FLASH_V2_5,
+    val elevenLabsModel: ElevenLabsModelOption = ElevenLabsModelOption.ELEVEN_V4,
     val elevenLabsVoiceId: String = DEFAULT_ELEVENLABS_VOICE_ID,
     val fishAudioKey: String = "",
     val fishReferenceId: String = DEFAULT_FISH_VOICE_ID,

@@ -210,6 +210,16 @@ class ManualGeminiTranslateTest {
         assertEquals(2, openedState.sourceLines.size)
         assertTrue(openedState.copyPayloadText.contains("2 translated lines"))
 
+        viewModel.selectManualPromptPreset(com.example.model.ManualAiPromptPreset.SUBTITLES)
+        assertEquals(com.example.model.ManualAiPromptPreset.SUBTITLES, viewModel.manualGeminiState.value.selectedPromptPreset)
+        assertTrue(viewModel.manualGeminiState.value.copyPayloadText.contains(".srt subtitle lines"))
+
+        viewModel.selectManualWebAiTarget(com.example.model.ExternalWebAiTarget.CHATGPT)
+        assertEquals(com.example.model.ExternalWebAiTarget.CHATGPT, viewModel.manualGeminiState.value.selectedWebAiTarget)
+
+        viewModel.selectManualPromptPreset(com.example.model.ManualAiPromptPreset.RECAP)
+        viewModel.selectManualWebAiTarget(com.example.model.ExternalWebAiTarget.GEMINI)
+
         viewModel.markManualGeminiCopied(openedExternal = true)
         assertTrue(viewModel.manualGeminiState.value.hasCopiedToGemini)
 

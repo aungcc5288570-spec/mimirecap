@@ -133,19 +133,16 @@ fun DashboardHomeSection(
             }
 
             val readyGemini = apiKeyState.readyGeminiSlotCount
-            val isKeyReady = readyGemini > 0 || apiKeyState.activeProviderConfigured
-            val badgeLabel = if (isKeyReady) {
+            val hasUserKey = readyGemini > 0 || apiKeyState.activeProviderConfigured
+            val badgeLabel = if (hasUserKey) {
                 if (readyGemini > 0) "Gemini ($readyGemini/7)" else "Gemini • Ready"
             } else {
-                "Gemini • Set Key"
+                stringResource(R.string.builtin_ai_pill_label)
             }
             Surface(
-                color = if (isKeyReady) EmeraldTintDark else GoldTintDark,
+                color = EmeraldTintDark,
                 shape = CircleShape,
-                border = BorderStroke(
-                    1.dp,
-                    if (isKeyReady) EmeraldSuccessDark.copy(alpha = 0.55f) else Gold400.copy(alpha = 0.55f),
-                ),
+                border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .clip(CircleShape)
                     .minimumInteractiveComponentSize()
@@ -158,16 +155,16 @@ fun DashboardHomeSection(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = if (isKeyReady) Icons.Rounded.AutoAwesome else Icons.Rounded.Key,
+                        imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = stringResource(R.string.ai_provider_title),
-                        tint = if (isKeyReady) EmeraldSuccessDark else Gold400,
+                        tint = EmeraldSuccessDark,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isKeyReady) EmeraldSuccessDark else Gold300,
+                        color = EmeraldSuccessDark,
                     )
                 }
             }

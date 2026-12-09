@@ -49,12 +49,14 @@ class EdgeFreeTtsClient(
         voiceName: String = "my-MM-ThihaNeural",
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
+        strictEdgeOnly: Boolean = false,
     ): ByteArray {
         return synthesizeWithSourceBlocking(
             text = text,
             voiceName = voiceName,
             speechRate = speechRate,
             pitch = pitch,
+            strictEdgeOnly = strictEdgeOnly,
         ).mp3Bytes
     }
 
@@ -63,14 +65,19 @@ class EdgeFreeTtsClient(
         voiceName: String = "my-MM-ThihaNeural",
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
+        strictEdgeOnly: Boolean = false,
     ): EdgeSynthesisResult {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
-        val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
+        val resolvedVoice = if (strictEdgeOnly) {
+            normalizeStrictEdgeVoiceId(voiceName)
+        } else {
+            resolveEdgeVoiceForText(voiceName, spokenText)
+        }
         val presetTimbre = resolveTimbreForVoice(resolvedVoice)
-        val basePitch = (pitch * presetTimbre.pitchMultiplier).coerceIn(0.68f, 1.26f)
+        val basePitch = computeEdgeSsmlPitch(resolvedVoice, pitch)
         val effectiveRate = (speechRate * presetTimbre.rateMultiplier).coerceIn(0.70f, 1.50f)
         val chunks = splitTextForFreeTts(spokenText, maxChars = 360)
         require(chunks.isNotEmpty()) { "Text chunks must not be empty" }
@@ -102,6 +109,13 @@ class EdgeFreeTtsClient(
                 val cleanEdge = if (combinedMp3.size() > 0) stripLeadingId3v2Header(edgeAudio) else edgeAudio
                 combinedMp3.write(cleanEdge)
                 continue
+            }
+
+            if (strictEdgeOnly) {
+                throw IllegalStateException(
+                    "Microsoft Edge TTS ($resolvedVoice) failed on chunk ${chunkIndex + 1}/${chunks.size}: ${lastError?.message ?: "Connection failed"}",
+                    lastError,
+                )
             }
 
             var googleAudio: ByteArray? = null
@@ -153,6 +167,7 @@ class EdgeFreeTtsClient(
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
         cacheDir: File? = null,
+        strictEdgeOnly: Boolean = false,
     ): File {
         return synthesizeFileWithSourceBlocking(
             text = text,
@@ -161,6 +176,7 @@ class EdgeFreeTtsClient(
             speechRate = speechRate,
             pitch = pitch,
             cacheDir = cacheDir,
+            strictEdgeOnly = strictEdgeOnly,
         ).mp3File
     }
 
@@ -171,14 +187,19 @@ class EdgeFreeTtsClient(
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
         cacheDir: File? = null,
+        strictEdgeOnly: Boolean = false,
     ): EdgeSynthesizedFileResult {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
         val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
-        val resolvedVoice = resolveEdgeVoiceForText(voiceName, spokenText)
+        val resolvedVoice = if (strictEdgeOnly) {
+            normalizeStrictEdgeVoiceId(voiceName)
+        } else {
+            resolveEdgeVoiceForText(voiceName, spokenText)
+        }
         val timbre = resolveTimbreForVoice(resolvedVoice)
-        val effectiveCachePitch = (pitch * timbre.pitchMultiplier).coerceIn(0.55f, 1.45f)
+        val effectiveCachePitch = computeEdgeSsmlPitch(resolvedVoice, pitch)
         val effectiveCacheRate = (speechRate * timbre.rateMultiplier).coerceIn(0.60f, 1.60f)
         val cacheKey = computeEdgeCacheKey(
             voiceId = resolvedVoice,
@@ -186,13 +207,17 @@ class EdgeFreeTtsClient(
             pitch = effectiveCachePitch,
             text = spokenText,
         )
-        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v6_$cacheKey.mp3") }
+        val cachedEdgeWs = cacheDir?.let { File(it, "edgews_v7_$cacheKey.mp3") }
         if (cachedEdgeWs != null && cachedEdgeWs.exists() && cachedEdgeWs.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedEdgeWs.copyTo(outMp3File, overwrite = true)
             return EdgeSynthesizedFileResult(mp3File = outMp3File, usedGoogleFallback = false)
         }
-        val cachedGoogleFallback = cacheDir?.let { File(it, "edgegf_v6_$cacheKey.mp3") }
+        val cachedGoogleFallback = if (strictEdgeOnly) {
+            null
+        } else {
+            cacheDir?.let { File(it, "edgegf_v7_$cacheKey.mp3") }
+        }
         if (cachedGoogleFallback != null && cachedGoogleFallback.exists() && cachedGoogleFallback.length() > 128L) {
             outMp3File.parentFile?.mkdirs()
             cachedGoogleFallback.copyTo(outMp3File, overwrite = true)
@@ -204,6 +229,7 @@ class EdgeFreeTtsClient(
             voiceName = resolvedVoice,
             speechRate = speechRate,
             pitch = pitch,
+            strictEdgeOnly = strictEdgeOnly,
         )
         outMp3File.parentFile?.mkdirs()
         outMp3File.writeBytes(result.mp3Bytes)
@@ -489,6 +515,23 @@ class EdgeFreeTtsClient(
             return com.example.model.BurmeseVoiceTimbreProfile.NEUTRAL
         }
 
+        /**
+         * Computes the SSML pitch multiplier sent to Edge Read-Aloud WebSocket.
+         * Base presets (`my-MM-ThihaNeural` at `-8%`, `my-MM-NilarNeural` at `+0%`) keep exact untouched
+         * prosody, while `#` character variants stay within natural neural prosody bounds (`0.84f..1.14f`)
+         * so [NeuralVoiceEngine] can apply exact residual WSOLA shaping without double-compounding.
+         */
+        fun computeEdgeSsmlPitch(voiceId: String, userPitch: Float = 1.0f): Float {
+            val cleaned = voiceId.trim()
+            val timbre = resolveTimbreForVoice(cleaned)
+            val rawTarget = (userPitch * timbre.pitchMultiplier)
+            return if (!cleaned.contains('#')) {
+                rawTarget.coerceIn(0.68f, 1.26f)
+            } else {
+                rawTarget.coerceIn(0.84f, 1.14f)
+            }
+        }
+
         fun formatEdgeRatePercent(speechRate: Float): String {
             val pct = ((speechRate.coerceIn(0.6f, 1.6f) - 1.0f) * 100f).roundToInt()
             return if (pct >= 0) "+$pct%" else "$pct%"
@@ -751,6 +794,14 @@ class EdgeFreeTtsClient(
                 lower.contains("sage")
         }
 
+        fun normalizeStrictEdgeVoiceId(requestedVoice: String): String {
+            val base = baseVoiceId(requestedVoice).lowercase(Locale.US)
+            return when {
+                base == "my-mm-nilarneural" || isLikelyFemaleVoiceName(requestedVoice) -> "my-MM-NilarNeural"
+                else -> "my-MM-ThihaNeural"
+            }
+        }
+
         fun resolveEdgeVoiceForText(
             requestedVoice: String,
             text: String,
@@ -773,20 +824,20 @@ class EdgeFreeTtsClient(
         fun mapVoiceToGoogleLang(voiceId: String, textSample: String = ""): String {
             val lower = baseVoiceId(voiceId).lowercase(Locale.US)
             return when {
-                lower.startsWith("my-") -> "my"
+                lower.startsWith("my-") || lower.contains("thiha") || lower.contains("nilar") -> "my"
                 lower.startsWith("th-") -> "th"
                 lower.startsWith("ja-") -> "ja"
                 lower.startsWith("ko-") -> "ko"
                 lower.startsWith("zh-") -> "zh-CN"
                 containsMyanmarScript(textSample) -> "my"
                 lower.startsWith("en-") -> "en"
-                else -> "en"
+                else -> "my"
             }
         }
 
         fun extractLocaleTag(voiceName: String): String {
             val parts = baseVoiceId(voiceName).split('-')
-            return if (parts.size >= 2) "${parts[0]}-${parts[1]}" else "en-US"
+            return if (parts.size >= 2) "${parts[0]}-${parts[1]}" else "my-MM"
         }
 
         private fun escapeXml(raw: String): String {

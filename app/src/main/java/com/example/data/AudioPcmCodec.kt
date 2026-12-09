@@ -253,13 +253,43 @@ object AndroidAudioCodecHelper {
             duckOriginalAudio = false,
             backgroundBoostEnabled = false,
         ),
+        voiceOverWavFile: File? = null,
+        climaxRiserIntroMs: Long = 0L,
     ): Boolean = withContext(Dispatchers.IO) {
         val needsBgm = bgmConfig.enabled
         val needsOrigEnvelope = originalAudioEnvelope.needsAudioProcessing()
-        if (!needsBgm && !needsOrigEnvelope) return@withContext false
+        val hasVoiceFile = voiceOverWavFile != null && voiceOverWavFile.exists() && voiceOverWavFile.length() > 44L
+        val hasClimaxRiser = climaxRiserIntroMs > 0L
+        if (!needsBgm && !needsOrigEnvelope && !hasVoiceFile && !hasClimaxRiser) return@withContext false
 
         val targetRate = PcmWavUtils.TARGET_SAMPLE_RATE
         val bgmPcm = if (needsBgm) loadBgmMonoPcm(context, bgmConfig, targetRate) else null
+
+        val voiceOverPcm = if (hasVoiceFile) {
+            runCatching {
+                val parsed = PcmWavUtils.parseWavPcm(voiceOverWavFile!!.readBytes())
+                val rawMono = if (parsed.sampleRate != targetRate) {
+                    PcmWavUtils.resampleAndTimeScaleMono(
+                        samples = parsed.samplesMono,
+                        srcRate = parsed.sampleRate,
+                        dstRate = targetRate,
+                        speedFactor = 1.0f,
+                    )
+                } else {
+                    parsed.samplesMono
+                }
+                if (climaxRiserIntroMs > 0L) {
+                    val introPadSamples = ((climaxRiserIntroMs / 1000.0) * targetRate).toInt().coerceAtLeast(0)
+                    ShortArray(introPadSamples + rawMono.size).also { padded ->
+                        System.arraycopy(rawMono, 0, padded, introPadSamples, rawMono.size)
+                    }
+                } else {
+                    rawMono
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
 
         val originalPcm = extractAndDecodeAudioToMono(
             context = context,
@@ -269,7 +299,8 @@ object AndroidAudioCodecHelper {
 
         val hasOriginalAudio = originalPcm != null && originalPcm.isNotEmpty()
         val hasBgmAudio = bgmPcm != null && bgmPcm.isNotEmpty()
-        if (!hasOriginalAudio && !hasBgmAudio) return@withContext false
+        val hasVoiceAudio = voiceOverPcm != null && voiceOverPcm.isNotEmpty()
+        if (!hasOriginalAudio && !hasBgmAudio && !hasVoiceAudio && !hasClimaxRiser) return@withContext false
 
         val fallbackOriginalSamples = ((timelineDurationMs.coerceAtLeast(1_000L) / 1000.0) * targetRate)
             .toInt()
@@ -285,9 +316,9 @@ object AndroidAudioCodecHelper {
             emptyList()
         }
 
-        val mixedPcm = BgmMixerEngine.mixAudioTracksWithBgm(
+        val baseMixed = BgmMixerEngine.mixAudioTracksWithBgm(
             primaryAudioPcm = normalizedOrig,
-            voiceOverPcm = null,
+            voiceOverPcm = voiceOverPcm,
             bgmMonoPcm = bgmPcm,
             sampleRate = targetRate,
             activeSpeechWindowsMs = activeSpeechWindows,
@@ -297,10 +328,19 @@ object AndroidAudioCodecHelper {
             } else {
                 1.0f
             },
-            duckPrimaryOnVoice = originalAudioEnvelope.duckOriginalAudio,
+            duckPrimaryOnVoice = originalAudioEnvelope.duckOriginalAudio || hasVoiceAudio,
             primaryDuckedGain = originalAudioEnvelope.duckedOriginalGain,
             originalEnvelopeConfig = originalAudioEnvelope,
         )
+        val mixedPcm = if (hasClimaxRiser) {
+            ViralClimaxIntroEngine.overlayWhooshRiserAtStart(
+                trackPcm = baseMixed,
+                sampleRate = targetRate,
+                introDurationMs = climaxRiserIntroMs,
+            )
+        } else {
+            baseMixed
+        }
 
         muxLosslessVideoWithMixedPcm(
             sourceVideoFile = renderedVideoFile,

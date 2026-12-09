@@ -24,8 +24,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -55,10 +59,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.AutoHardsubScanState
 import com.example.data.HardsubMaskEngine
 import com.example.data.HardsubMaskPreset
 import com.example.model.HardsubMaskConfig
 import com.example.model.HardsubMaskMode
+import com.example.ui.theme.CrimsonErrorDark
+import com.example.ui.theme.EmeraldSuccessDark
+import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold400
 import com.example.ui.theme.GoldTintDark
@@ -223,6 +231,8 @@ fun LiveHardsubMaskOverlay(
 @Composable
 fun HardsubMaskToolsPanel(
     config: HardsubMaskConfig,
+    autoScanState: AutoHardsubScanState = AutoHardsubScanState.Idle,
+    onAutoDetectMask: () -> Unit = {},
     onUpdateMask: ((HardsubMaskConfig) -> HardsubMaskConfig) -> Unit,
     onApplyPreset: (HardsubMaskPreset) -> Unit,
     onResetMask: () -> Unit,
@@ -267,6 +277,111 @@ fun HardsubMaskToolsPanel(
             ),
             modifier = Modifier.testTag("timeline_mask_switch"),
         )
+    }
+
+    // One-Tap Offline Multi-Language Auto Hardsub Spotter
+    val isScanning = autoScanState is AutoHardsubScanState.Scanning
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            1.dp,
+            when (autoScanState) {
+                is AutoHardsubScanState.Detected -> EmeraldSuccessDark.copy(alpha = 0.7f)
+                is AutoHardsubScanState.Failed -> CrimsonErrorDark.copy(alpha = 0.6f)
+                else -> PurpleAccent400.copy(alpha = 0.65f)
+            },
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_mask_auto_spotter_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onAutoDetectMask,
+                enabled = !isScanning,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PurpleAccent400,
+                    contentColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("timeline_mask_auto_spotter_button"),
+            ) {
+                if (isScanning) {
+                    CircularProgressIndicator(
+                        color = Gold300,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.mask_auto_spotter_scanning),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoFixHigh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.mask_auto_spotter_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            when (autoScanState) {
+                is AutoHardsubScanState.Detected -> {
+                    Surface(
+                        color = EmeraldTintDark,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.mask_auto_spotter_found_badge,
+                                autoScanState.result.summaryMm,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccessDark,
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("timeline_mask_auto_spotter_result"),
+                        )
+                    }
+                }
+                is AutoHardsubScanState.NotFound -> {
+                    Text(
+                        text = stringResource(R.string.mask_auto_spotter_not_found),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Gold300,
+                    )
+                }
+                is AutoHardsubScanState.Failed -> {
+                    Text(
+                        text = autoScanState.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonErrorDark,
+                    )
+                }
+                else -> Unit
+            }
+        }
     }
 
     if (config.enabled) {
