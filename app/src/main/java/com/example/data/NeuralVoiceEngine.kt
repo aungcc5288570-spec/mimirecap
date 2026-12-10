@@ -139,7 +139,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             extraVariant = extraVariant,
         )
 
-        val cachedWav = cacheDir?.let { File(it, "nv5_$cacheKey.wav") }
+        val cachedWav = cacheDir?.let { File(it, "nv6_$cacheKey.wav") }
         if (outWavFile != null && cachedWav != null && cachedWav.exists() && cachedWav.length() > 44L) {
             outWavFile.parentFile?.mkdirs()
             cachedWav.copyTo(outWavFile, overwrite = true)
@@ -432,14 +432,19 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 block.copyInto(stitchedMono, destinationOffset = cursor)
                 cursor += block.size
             }
-            val masteredMono = PcmWavUtils.masterVoicePcmMono(
-                samples = stitchedMono,
-                sampleRate = NEURAL_PCM_SAMPLE_RATE,
-                enableDeEsser = config.softDeEsserEnabled,
-                deEsserStrength = config.deEsserStrength,
-                enableCompressor = config.autoLoudnessCompressorEnabled,
-                compressorStrength = config.compressorStrength,
-            )
+            val needsDspMastering = anyGoogleFallback || timbre.hasCustomEq || hasPersonaOrClone
+            val masteredMono = if (needsDspMastering && config.isVoiceMasteringEnabled) {
+                PcmWavUtils.masterVoicePcmMono(
+                    samples = stitchedMono,
+                    sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                    enableDeEsser = config.softDeEsserEnabled,
+                    deEsserStrength = config.deEsserStrength,
+                    enableCompressor = config.autoLoudnessCompressorEnabled,
+                    compressorStrength = config.compressorStrength,
+                )
+            } else {
+                stitchedMono
+            }
             val leBytes = ByteArray(masteredMono.size * 2)
             for (i in masteredMono.indices) {
                 val s = masteredMono[i].toInt()
@@ -1283,7 +1288,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             text: String,
             extraVariant: String = "",
         ): String {
-            val raw = "NV5|${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
+            val raw = "NV6|${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }

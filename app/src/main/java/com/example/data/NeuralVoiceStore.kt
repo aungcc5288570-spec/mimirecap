@@ -132,7 +132,8 @@ class SharedPreferencesNeuralVoiceStore(
         }
 
         val currentEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
-        if (currentEdge.isBlank() || isVoiceFemale(NeuralVoiceEngineType.EDGE_TTS, currentEdge) != targetFemale) {
+        val isLegacyPersona = currentEdge.contains('#') && !currentEdge.contains("#freeclone_", ignoreCase = true)
+        if (currentEdge.isBlank() || isLegacyPersona || isVoiceFemale(NeuralVoiceEngineType.EDGE_TTS, currentEdge) != targetFemale) {
             val mappedEdge = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.EDGE_TTS, profile)
             editor.putString(KEY_EDGE_VOICE, mappedEdge)
             changed = true
@@ -385,7 +386,7 @@ class SharedPreferencesNeuralVoiceStore(
     }
 
     private fun loadConfig(): NeuralVoiceConfig {
-        val engine = prefs.getString(KEY_ENGINE, null)
+        val rawEngine = prefs.getString(KEY_ENGINE, null)
             ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
             ?: NeuralVoiceEngineType.EDGE_TTS
 
@@ -399,7 +400,10 @@ class SharedPreferencesNeuralVoiceStore(
 
         val savedEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
             .orEmpty().trim()
-        val cleanEdge = if (savedEdge.startsWith("my-MM", ignoreCase = true)) {
+        val cleanEdge = if (savedEdge.equals(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE, ignoreCase = true) ||
+            savedEdge.equals(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE, ignoreCase = true) ||
+            (savedEdge.startsWith("my-MM", ignoreCase = true) && savedEdge.contains("#freeclone_", ignoreCase = true))
+        ) {
             savedEdge
         } else if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(savedEdge)) {
             NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
@@ -432,6 +436,24 @@ class SharedPreferencesNeuralVoiceStore(
         val savedNara = prefs.getString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE)
             .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE }
 
+        val azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim()
+        val azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
+            .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION }
+        val elevenKey = prefs.getString(KEY_ELEVENLABS_KEY, "").orEmpty().trim()
+        val fishKey = prefs.getString(KEY_FISH_KEY, "").orEmpty().trim()
+        val openAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().trim()
+
+        val engine = when (rawEngine) {
+            NeuralVoiceEngineType.EDGE_TTS -> NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.GEMINI_TTS,
+            NeuralVoiceEngineType.DEVICE_TTS -> NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.NARA_MINI -> if (syncedReadyNaraVoices.isNotEmpty()) rawEngine else NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.AZURE_NEURAL_MM -> if (azureKey.isNotBlank() && azureRegion.isNotBlank()) rawEngine else NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.ELEVENLABS -> if (elevenKey.isNotBlank()) rawEngine else NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.FISH_AUDIO -> if (fishKey.isNotBlank()) rawEngine else NeuralVoiceEngineType.EDGE_TTS
+            NeuralVoiceEngineType.OPENAI_TTS -> if (openAiKey.isNotBlank()) rawEngine else NeuralVoiceEngineType.EDGE_TTS
+        }
+
         return NeuralVoiceConfig(
             engine = engine,
             edgeVoiceName = cleanEdge,
@@ -442,18 +464,17 @@ class SharedPreferencesNeuralVoiceStore(
             geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE },
             geminiActingStyle = cleanGeminiStyle,
-            azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim(),
-            azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
-                .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION },
+            azureKey = azureKey,
+            azureRegion = azureRegion,
             azureVoiceName = cleanAzure,
-            elevenLabsKey = prefs.getString(KEY_ELEVENLABS_KEY, "").orEmpty().trim(),
+            elevenLabsKey = elevenKey,
             elevenLabsModel = elevenModel,
             elevenLabsVoiceId = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID },
-            fishAudioKey = prefs.getString(KEY_FISH_KEY, "").orEmpty().trim(),
+            fishAudioKey = fishKey,
             fishReferenceId = prefs.getString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID },
-            openAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().trim(),
+            openAiKey = openAiKey,
             openAiVoice = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_VOICE },
             openAiActingStyle = prefs.getString(KEY_OPENAI_STYLE, NeuralVoiceConfig.DEFAULT_OPENAI_STYLE)

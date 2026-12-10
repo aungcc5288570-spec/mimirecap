@@ -489,6 +489,9 @@ class GeminiRecapAiRepository(
                 } catch (e: Exception) {
                     lastError = e
                     logWarn("Gemini chunk generation failed for ${window.label}", e)
+                    if (isGeoLocationBlockedError(e)) {
+                        throw e
+                    }
                     if (successfulChunks == 0 && (idx >= 1 || isGeminiKeyLimitOrAuthError(e))) {
                         throw e
                     }
@@ -612,6 +615,9 @@ class GeminiRecapAiRepository(
                                 } catch (e: Exception) {
                                     lastError = e
                                     logWarn("Gemini parallel chunk generation failed for ${window.label}", e)
+                                    if (isGeoLocationBlockedError(e)) {
+                                        throw e
+                                    }
                                     if (isGeminiKeyLimitOrAuthError(e) && successCounter.get() == 0) {
                                         throw e
                                     }
@@ -848,6 +854,13 @@ class GeminiRecapAiRepository(
                         throw e
                     } catch (e: Exception) {
                         lastError = e
+                        if (isGeoLocationBlockedError(e)) {
+                            logWarn(
+                                "Gemini API rejected request due to unsupported user location/region ($activeModelId); aborting failover cleanly without penalizing keys",
+                                e,
+                            )
+                            throw e
+                        }
                         if (isModelNotFoundError(e) && mIdx < modelChain.lastIndex) {
                             saw404BeforeSuccess = true
                             logWarn(
@@ -1370,7 +1383,32 @@ class GeminiRecapAiRepository(
             return sb.toString()
         }
 
+        internal fun isGeoLocationBlockedError(e: Throwable): Boolean {
+            val sequence = generateSequence(e) { it.cause }.toList()
+            val msg = sequence.mapNotNull { it.message }
+                .joinToString(" | ")
+                .lowercase()
+            val hasGeoKeywords = msg.contains("location is not supported") ||
+                msg.contains("not supported for the api use") ||
+                msg.contains("user location") ||
+                msg.contains("unsupported region") ||
+                msg.contains("country is not supported") ||
+                msg.contains("region is not supported")
+            if (hasGeoKeywords) return true
+            val hasHttpPrecondition = sequence.any {
+                it is GeminiApiHttpException &&
+                    it.httpCode in setOf(400, 403) &&
+                    it.apiStatus.equals("FAILED_PRECONDITION", ignoreCase = true)
+            }
+            return hasHttpPrecondition && (
+                msg.contains("location") ||
+                    msg.contains("country") ||
+                    msg.contains("region")
+                )
+        }
+
         internal fun isModelNotFoundError(e: Throwable): Boolean {
+            if (isGeoLocationBlockedError(e)) return false
             val sequence = generateSequence(e) { it.cause }.toList()
             if (sequence.any { it is GeminiApiHttpException && (it.httpCode == 404 || it.apiStatus.equals("NOT_FOUND", ignoreCase = true)) }) {
                 return true
@@ -1388,7 +1426,7 @@ class GeminiRecapAiRepository(
         }
 
         internal fun isModelOverloadedOrUnavailableError(e: Throwable): Boolean {
-            if (isModelNotFoundError(e)) return false
+            if (isGeoLocationBlockedError(e) || isModelNotFoundError(e)) return false
             val sequence = generateSequence(e) { it.cause }.toList()
             val msg = sequence.mapNotNull { it.message }
                 .joinToString(" | ")
@@ -1428,7 +1466,7 @@ class GeminiRecapAiRepository(
         }
 
         internal fun isTransientRateLimitError(e: Throwable): Boolean {
-            if (isModelNotFoundError(e) || isModelOverloadedOrUnavailableError(e)) return false
+            if (isGeoLocationBlockedError(e) || isModelNotFoundError(e) || isModelOverloadedOrUnavailableError(e)) return false
             val msg = generateSequence(e) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" | ")
@@ -1457,7 +1495,7 @@ class GeminiRecapAiRepository(
         }
 
         internal fun isGeminiKeyLimitOrAuthError(e: Throwable): Boolean {
-            if (isModelNotFoundError(e)) return false
+            if (isGeoLocationBlockedError(e) || isModelNotFoundError(e)) return false
             val msg = generateSequence(e) { it.cause }
                 .mapNotNull { it.message }
                 .joinToString(" | ")

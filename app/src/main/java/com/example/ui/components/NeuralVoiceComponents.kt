@@ -175,12 +175,15 @@ fun NeuralVoiceQuickBar(
                 }
             }
 
+            val selectableEngines = remember(config) {
+                NeuralVoicePresets.selectableEnginesFor(config)
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                NeuralVoiceEngineType.entries.forEach { engine ->
+                selectableEngines.forEach { engine ->
                     val selected = config.engine == engine
                     val ready = config.isEngineReady(engine)
                     Surface(
@@ -229,7 +232,7 @@ fun NeuralVoiceQuickBar(
             if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) {
                 val activeId = config.effectiveVoiceId(selectedProfile)
                 val presets = remember(config.engine) {
-                    NeuralVoicePresets.presetsFor(config.engine)
+                    NeuralVoicePresets.uiSelectablePresetsFor(config.engine)
                 }
                 val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
                 val activePresets = remember(presets, burmesePresets) { burmesePresets.ifEmpty { presets } }
@@ -681,13 +684,16 @@ fun PreRecapVoicePreviewCard(
                         }
                     }
 
-                    // Engine Selector Chips
+                    // Engine Selector Chips (only working ready voices shown)
+                    val preRecapEngines = remember(config) {
+                        NeuralVoicePresets.selectableEnginesFor(config)
+                    }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        NeuralVoiceEngineType.entries.forEach { engine ->
+                        preRecapEngines.forEach { engine ->
                             val selected = config.engine == engine
                             val ready = config.isEngineReady(engine)
                             Surface(
@@ -767,7 +773,7 @@ fun PreRecapVoicePreviewCard(
                     if (config.engine != NeuralVoiceEngineType.DEVICE_TTS) {
                         val currentId = config.effectiveVoiceId(selectedProfile)
                         val presets = remember(config.engine) {
-                            NeuralVoicePresets.presetsFor(config.engine)
+                            NeuralVoicePresets.uiSelectablePresetsFor(config.engine)
                         }
                         val burmesePresets = remember(presets) { presets.filter { it.isBurmeseNative } }
                         val activePresets = remember(presets, burmesePresets) { burmesePresets.ifEmpty { presets } }
@@ -1255,13 +1261,16 @@ fun NeuralVoiceAccountCard(
                 color = Slate400,
             )
 
-            // Engine Selector Tabs inside Account
+            // Engine Selector Tabs inside Account (only working ready voices shown)
+            val accountEngines = remember(config) {
+                NeuralVoicePresets.selectableEnginesFor(config)
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                NeuralVoiceEngineType.entries.forEach { engine ->
+                accountEngines.forEach { engine ->
                     val active = config.engine == engine
                     val ready = config.isEngineReady(engine)
                     Surface(
@@ -1965,19 +1974,14 @@ fun NeuralVoiceAccountCard(
                         color = EmeraldSuccessDark,
                     )
 
-                    val edgeBurmeseMale = remember {
-                        NeuralVoicePresets.presetsForGender(
-                            NeuralVoiceEngineType.EDGE_TTS,
-                            com.example.model.VoiceGender.MALE,
-                            burmeseOnly = true,
-                        )
+                    val cleanEdgePresets = remember {
+                        NeuralVoicePresets.uiSelectablePresetsFor(NeuralVoiceEngineType.EDGE_TTS)
                     }
-                    val edgeBurmeseFemale = remember {
-                        NeuralVoicePresets.presetsForGender(
-                            NeuralVoiceEngineType.EDGE_TTS,
-                            com.example.model.VoiceGender.FEMALE,
-                            burmeseOnly = true,
-                        )
+                    val edgeBurmeseMale = remember(cleanEdgePresets) {
+                        cleanEdgePresets.filter { !it.isFemale && it.isBurmeseNative }
+                    }
+                    val edgeBurmeseFemale = remember(cleanEdgePresets) {
+                        cleanEdgePresets.filter { it.isFemale && it.isBurmeseNative }
                     }
 
                     Text(
@@ -2059,212 +2063,6 @@ fun NeuralVoiceAccountCard(
                             }
                         }
                     }
-                }
-            }
-
-            // 0) Gemini Native AI Voices (Zero extra key required when Gemini Key exists)
-            Surface(
-                color = Obsidian950,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (config.hasGeminiKey) EmeraldSuccessDark.copy(alpha = 0.55f) else PurpleBorder,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("nv_gemini_studio_box"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = Gold400,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.nv_gemini_box_title),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PureWhite,
-                            )
-                        }
-                        Text(
-                            text = if (config.hasGeminiKey) "Linked ✓" else "Key Needed",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (config.hasGeminiKey) EmeraldSuccessDark else Gold300,
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(
-                            if (config.hasGeminiKey) R.string.nv_gemini_key_linked_hint else R.string.nv_gemini_key_missing_hint
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (config.hasGeminiKey) EmeraldSuccessDark else Slate400,
-                    )
-
-                    Text(
-                        text = stringResource(R.string.nv_gemini_model_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Slate400,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GeminiTtsModelOption.entries.forEach { option ->
-                            val picked = config.geminiTtsModel == option
-                            Surface(
-                                color = if (picked) GoldTintDark else PurpleCardElevated,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .minimumInteractiveComponentSize()
-                                    .clickable { onSelectGeminiTtsModel(option) },
-                            ) {
-                                Text(
-                                    text = option.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (picked) Gold300 else Slate200,
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    val geminiMaleVoices = remember {
-                        NeuralVoicePresets.presetsForGender(
-                            NeuralVoiceEngineType.GEMINI_TTS,
-                            com.example.model.VoiceGender.MALE,
-                        )
-                    }
-                    val geminiFemaleVoices = remember {
-                        NeuralVoicePresets.presetsForGender(
-                            NeuralVoiceEngineType.GEMINI_TTS,
-                            com.example.model.VoiceGender.FEMALE,
-                        )
-                    }
-
-                    Text(
-                        text = "♂ AI Studio Male Voices (မြန်မာ အမျိုးသား)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        geminiMaleVoices.forEach { preset ->
-                            val picked = config.geminiVoiceName == preset.voiceIdOrName
-                            Surface(
-                                color = if (picked) GoldTintDark else PurpleCardElevated,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, if (picked) Gold400 else PurpleBorder),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .minimumInteractiveComponentSize()
-                                    .clickable {
-                                        if (onSelectPresetAndPreview != null) {
-                                            onSelectPresetAndPreview(preset)
-                                        } else {
-                                            onSelectGeminiVoice(preset.voiceIdOrName)
-                                            onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
-                                        }
-                                    }
-                                    .testTag("account_gemini_voice_${preset.id}"),
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (picked) Gold300 else Slate200,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "♀ AI Studio Female Voices (မြန်မာ အမျိုးသမီး)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = PurpleAccent300,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        geminiFemaleVoices.forEach { preset ->
-                            val picked = config.geminiVoiceName == preset.voiceIdOrName
-                            Surface(
-                                color = if (picked) PurpleTintDark else PurpleCardElevated,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, if (picked) PurpleAccent300 else PurpleBorder),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .minimumInteractiveComponentSize()
-                                    .clickable {
-                                        if (onSelectPresetAndPreview != null) {
-                                            onSelectPresetAndPreview(preset)
-                                        } else {
-                                            onSelectGeminiVoice(preset.voiceIdOrName)
-                                            onSelectEngine(NeuralVoiceEngineType.GEMINI_TTS)
-                                        }
-                                    }
-                                    .testTag("account_gemini_voice_${preset.id}"),
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (picked) PureWhite else Slate200,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = geminiStyleDraft,
-                        onValueChange = {
-                            geminiStyleDraft = it
-                            onUpdateGeminiActingStyle(it)
-                        },
-                        minLines = 2,
-                        maxLines = 3,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.nv_gemini_style_label),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold400,
-                            unfocusedBorderColor = PurpleBorder,
-                            focusedTextColor = PureWhite,
-                            unfocusedTextColor = PureWhite,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("nv_gemini_style_input"),
-                    )
                 }
             }
 

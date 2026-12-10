@@ -471,7 +471,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private val _autoVoiceAfterRecap = MutableStateFlow(true)
     val autoVoiceAfterRecap: StateFlow<Boolean> = _autoVoiceAfterRecap.asStateFlow()
 
-    private val _voiceVarietyCastEnabled = MutableStateFlow(true)
+    private val _voiceVarietyCastEnabled = MutableStateFlow(false)
     val voiceVarietyCastEnabled: StateFlow<Boolean> = _voiceVarietyCastEnabled.asStateFlow()
 
     private val _audioOutputState = MutableStateFlow<AudioOutputUiState>(AudioOutputUiState.Idle)
@@ -1335,7 +1335,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
             }.onFailure { e ->
                 Log.e(TAG, "Inline cue AI polish failed", e)
-                _snackbarEvents.tryEmit(e.message ?: app.getString(R.string.err_processing_failed))
+                val msg = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                    app.getString(R.string.err_gemini_geo_blocked)
+                } else {
+                    e.message ?: app.getString(R.string.err_processing_failed)
+                }
+                _snackbarEvents.tryEmit(msg)
             }
             _rewritingCueIndex.value = null
         }
@@ -1642,14 +1647,19 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 _initialRawSuccessResult = null
                 _editableCues.value = emptyList()
                 val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-                val baseMsg = if (GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(e)) {
-                    app.getString(R.string.err_gemini_server_busy)
-                } else {
-                    app.getString(R.string.err_processing_failed)
+                val uiError = when {
+                    GeminiRecapAiRepository.isGeoLocationBlockedError(e) ->
+                        app.getString(R.string.err_gemini_geo_blocked)
+                    GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(e) -> {
+                        val baseMsg = app.getString(R.string.err_gemini_server_busy)
+                        if (detail != null) "$baseMsg\n($detail)" else baseMsg
+                    }
+                    else -> {
+                        val baseMsg = app.getString(R.string.err_processing_failed)
+                        if (detail != null) "$baseMsg\n($detail)" else baseMsg
+                    }
                 }
-                _uiState.value = RecapUiState.Error(
-                    if (detail != null) "$baseMsg\n($detail)" else baseMsg
-                )
+                _uiState.value = RecapUiState.Error(uiError)
             }
         }
     }
@@ -1760,7 +1770,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun selectVoice(profile: BurmeseVoiceProfile) {
-        if (_selectedVoice.value == profile) return
+        val voiceConfig = neuralVoiceStore.state.value
+        val canonicalEdge = if (profile == BurmeseVoiceProfile.NILA) {
+            "my-MM-NilarNeural"
+        } else {
+            "my-MM-ThihaNeural"
+        }
+        val currentEdge = voiceConfig.edgeVoiceName.trim()
+        val isFreeClone = currentEdge.contains("#freeclone_", ignoreCase = true)
+        val needsEdgeSnap = voiceConfig.engine == NeuralVoiceEngineType.EDGE_TTS &&
+            !isFreeClone &&
+            !currentEdge.equals(canonicalEdge, ignoreCase = true)
+        if (_selectedVoice.value == profile && !needsEdgeSnap) return
         _selectedVoice.value = profile
         neuralVoiceStore.syncFromProfile(profile)
         _syncConfig.update { it.copy(voiceProfile = profile) }
@@ -1801,9 +1822,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun selectEdgeNeuralVoice(voiceName: String) {
+        val cleanName = voiceName.trim()
+        val prev = neuralVoiceStore.state.value
+        val isSame = prev.engine == NeuralVoiceEngineType.EDGE_TTS &&
+            prev.edgeVoiceName.equals(cleanName, ignoreCase = true)
         neuralVoiceStore.selectEngine(NeuralVoiceEngineType.EDGE_TTS)
-        neuralVoiceStore.selectEdgeVoice(voiceName)
-        syncProfileFromPresetOrName(NeuralVoiceEngineType.EDGE_TTS, voiceName)
+        neuralVoiceStore.selectEdgeVoice(cleanName)
+        syncProfileFromPresetOrName(NeuralVoiceEngineType.EDGE_TTS, cleanName)
+        if (isSame) return
         invalidateVoiceOutputs()
         restartActiveSpeechIfPlaying()
     }
@@ -1815,6 +1841,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
         } else {
             BurmeseVoiceProfile.THIHA
         }
+        val prev = neuralVoiceStore.state.value
+        val isSame = prev.engine == NeuralVoiceEngineType.EDGE_TTS &&
+            prev.edgeVoiceName.equals(canonicalVoice, ignoreCase = true) &&
+            _selectedVoice.value == profile
+        if (isSame) return
         val wasSpeaking = ttsState.value.isSpeaking
         _selectedVoice.value = profile
         _syncConfig.update { it.copy(voiceProfile = profile) }
@@ -2810,9 +2841,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 )
             }.onFailure { e ->
                 Log.e(TAG, "AI text generation failed", e)
-                _geminiTextState.value = GeminiTextUiState.Error(
+                val msg = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                    app.getString(R.string.err_gemini_geo_blocked)
+                } else {
                     e.message ?: app.getString(R.string.err_processing_failed)
-                )
+                }
+                _geminiTextState.value = GeminiTextUiState.Error(msg)
             }
         }
     }
@@ -2903,9 +2937,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 scheduleDraftAutoSave()
             }.onFailure { e ->
                 Log.e(TAG, "Auto Social Kit generation failed", e)
-                _socialKitState.value = SocialKitUiState.Error(
+                val msg = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                    app.getString(R.string.err_gemini_geo_blocked)
+                } else {
                     e.message ?: app.getString(R.string.err_processing_failed)
-                )
+                }
+                _socialKitState.value = SocialKitUiState.Error(msg)
             }
         }
     }
@@ -3065,7 +3102,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }.onFailure { e ->
                 Log.e(TAG, "Full script tone rewrite failed", e)
                 _isRewritingFullScript.value = false
-                _snackbarEvents.tryEmit(e.message ?: app.getString(R.string.err_processing_failed))
+                val msg = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                    app.getString(R.string.err_gemini_geo_blocked)
+                } else {
+                    e.message ?: app.getString(R.string.err_processing_failed)
+                }
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }
@@ -4849,7 +4891,12 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         isGeneratingSuggestions = false,
                     )
                 }
-                _snackbarEvents.tryEmit(e.message ?: app.getString(R.string.err_processing_failed))
+                val msg = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                    app.getString(R.string.err_gemini_geo_blocked)
+                } else {
+                    e.message ?: app.getString(R.string.err_processing_failed)
+                }
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }
@@ -6600,8 +6647,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
 
         val hookCandidate = (_socialKitState.value as? SocialKitUiState.Ready)?.kit?.openingHook
+            ?.takeIf { it.isNotBlank() }
             ?: _manualGeminiState.value.parsedResult.extractedTitles.firstOrNull()
-            ?: result.paragraphs.firstOrNull().orEmpty()
+                ?.takeIf { it.isNotBlank() }
+            ?: ""
 
         return withContext(Dispatchers.Default) {
             ViralClimaxIntroEngine.selectBestClimaxIntroMoment(
@@ -7082,8 +7131,14 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Zero-Key Full Auto Pipeline failed", e)
-                val msg = e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: app.getString(R.string.err_processing_failed)
+                val msg = when {
+                    GeminiRecapAiRepository.isGeoLocationBlockedError(e) ->
+                        app.getString(R.string.err_gemini_geo_blocked)
+                    GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(e) ->
+                        app.getString(R.string.err_gemini_server_busy)
+                    else -> e.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: app.getString(R.string.err_processing_failed)
+                }
                 if (_uiState.value is RecapUiState.Processing) {
                     _uiState.value = RecapUiState.Error(msg)
                 }

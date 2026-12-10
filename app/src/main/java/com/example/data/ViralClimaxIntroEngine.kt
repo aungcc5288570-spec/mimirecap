@@ -76,11 +76,27 @@ object ViralClimaxIntroEngine {
         val endMs = (startMs + targetIntroMs).coerceAtMost(safeTotalMs)
         val actualDurationMs = (endMs - startMs).coerceAtLeast(1_200L)
 
-        val cleanHook = hookTitle.trim()
-            .ifBlank { chosen?.matchedCueText?.trim().orEmpty() }
-            .ifBlank { paragraphs.firstOrNull()?.trim().orEmpty() }
-            .ifBlank { "မထင်မှတ်ထားတဲ့ အလှည့်အပြောင်း!" }
-            .take(58)
+        val openingParagraph = paragraphs.firstOrNull()?.trim().orEmpty()
+        val openingCueText = cues.firstOrNull()?.text?.trim().orEmpty()
+        val providedHook = hookTitle.trim()
+        val isDuplicateOpener = providedHook.isNotEmpty() && (
+            providedHook == openingParagraph ||
+                providedHook == openingCueText ||
+                (openingParagraph.length >= 16 && openingParagraph.startsWith(providedHook.take(24)))
+            )
+        val distinctClimaxCue = chosen?.matchedCueText?.trim()?.takeIf { candidate ->
+            candidate.isNotEmpty() &&
+                candidate != openingParagraph &&
+                candidate != openingCueText
+        } ?: cues.lastOrNull()?.text?.trim()?.takeIf { candidate ->
+            cues.size > 1 && candidate.isNotEmpty() && candidate != openingParagraph && candidate != openingCueText
+        }
+
+        val cleanHook = when {
+            providedHook.isNotEmpty() && !isDuplicateOpener -> providedHook
+            !distinctClimaxCue.isNullOrEmpty() -> distinctClimaxCue
+            else -> "မထင်မှတ်ထားတဲ့ အလှည့်အပြောင်း!"
+        }.take(58)
 
         val timeRangeLabel = "${SrtFormatter.formatDurationReadable(startMs)} – ${SrtFormatter.formatDurationReadable(endMs)}"
         val score = chosen?.score ?: 80

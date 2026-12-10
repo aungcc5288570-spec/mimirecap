@@ -190,7 +190,7 @@ fun UploadSection(
     onCancelNaraDownload: (String) -> Unit = {},
     autoVoiceAfterRecap: Boolean = true,
     onToggleAutoVoiceAfterRecap: (Boolean) -> Unit = {},
-    voiceVarietyCastEnabled: Boolean = true,
+    voiceVarietyCastEnabled: Boolean = false,
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     manualGeminiState: ManualGeminiWorkflowState = ManualGeminiWorkflowState(),
     onOpenManualGeminiClick: () -> Unit = {},
@@ -639,6 +639,7 @@ fun UploadSection(
                 onCancelPipeline = onCancelZeroKeyFullAuto,
                 onOpenTimeline = onOpenZeroKeyTimeline,
                 onSaveToGallery = onSaveZeroKeyMp4ToGallery,
+                onOpenManualGeminiClick = onOpenManualGeminiClick,
             )
         }
     }
@@ -658,6 +659,7 @@ private fun ZeroKeyFullAutoPipelineCard(
     onCancelPipeline: () -> Unit,
     onOpenTimeline: () -> Unit,
     onSaveToGallery: () -> Unit,
+    onOpenManualGeminiClick: () -> Unit,
 ) {
     val isRunning = state.status is ZeroKeyAutoPipelineStatus.Running
     val completed = state.status as? ZeroKeyAutoPipelineStatus.Completed
@@ -1044,12 +1046,29 @@ private fun ZeroKeyFullAutoPipelineCard(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = failed.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonErrorDark,
+                    Column(
                         modifier = Modifier.padding(10.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = failed.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrimsonErrorDark,
+                        )
+                        TextButton(
+                            onClick = onOpenManualGeminiClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("zero_key_failed_manual_gemini_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.open_manual_gemini_fallback_btn),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                        }
+                    }
                 }
             }
         }

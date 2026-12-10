@@ -454,4 +454,64 @@ class GeminiKeyPoolFailoverTest {
         assertEquals(1, userKeyCalls.size)
         assertEquals(2, firebaseCalls.size)
     }
+
+    @Test
+    fun repository_shortCircuitsGeoLocationBlockedErrorImmediatelyWithoutPenalizingKeys() = runTest {
+        val pool = (1..7).map { idx -> (idx - 1) to "AIzaSyGeoPoolKey0000$idx" }
+        val limitedSlots = mutableListOf<Int>()
+        val attemptedCalls = mutableListOf<Pair<String, String>>()
+        var firebaseCalled = false
+
+        val geoJson = """
+            {
+              "error": {
+                "code": 400,
+                "message": "User location is not supported for the API use.",
+                "status": "FAILED_PRECONDITION"
+              }
+            }
+        """.trimIndent()
+        val parsedGeoError = GeminiRecapAiRepository.parseGeminiErrorResponseSafely(400, geoJson)
+
+        assertTrue(GeminiRecapAiRepository.isGeoLocationBlockedError(parsedGeoError))
+        assertFalse(GeminiRecapAiRepository.isModelNotFoundError(parsedGeoError))
+        assertFalse(GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(parsedGeoError))
+        assertFalse(GeminiRecapAiRepository.isTransientRateLimitError(parsedGeoError))
+        assertFalse(GeminiRecapAiRepository.isGeminiKeyLimitOrAuthError(parsedGeoError))
+
+        val repo = GeminiRecapAiRepository(
+            context = null,
+            modelProvider = { GeminiModelOption.FLASH_2_5 },
+            geminiFailoverCandidatesProvider = { pool },
+            onGeminiSlotLimitReached = { slot -> limitedSlots += slot },
+            customTextGenerator = { apiKey, modelId, _ ->
+                attemptedCalls += apiKey to modelId
+                throw parsedGeoError
+            },
+            firebaseAiAvailableProvider = { true },
+            firebaseAiTextGenerator = { _, _, _ ->
+                firebaseCalled = true
+                "should not be called"
+            },
+        ).apply {
+            allowPassRetryInTests = true
+        }
+
+        try {
+            repo.generateLongFormRecap(
+                request = RecapRequest.TextInput(
+                    text = "A mysterious traveler discovers a hidden Burmese manuscript.",
+                    toolMode = DashboardTool.RECAP,
+                ),
+                onProgressDetail = { _, _, _ -> },
+            )
+            fail("Expected geo-location error to short-circuit and throw")
+        } catch (expected: Exception) {
+            assertTrue(GeminiRecapAiRepository.isGeoLocationBlockedError(expected))
+        }
+
+        assertEquals(1, attemptedCalls.size)
+        assertTrue(limitedSlots.isEmpty())
+        assertFalse(firebaseCalled)
+    }
 }

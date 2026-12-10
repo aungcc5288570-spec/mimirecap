@@ -214,7 +214,7 @@ object ChannelPresetJsonCodec {
             selectedVoiceId = selectedVoice,
             speechRate = ((map["speechRate"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.6f, 1.8f),
             pitch = ((map["pitch"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.6f, 1.5f),
-            voiceVarietyCastEnabled = (map["voiceVarietyCastEnabled"] as? Boolean) ?: true,
+            voiceVarietyCastEnabled = (map["voiceVarietyCastEnabled"] as? Boolean) ?: false,
             autoLoudnessCompressorEnabled = (map["autoLoudnessCompressorEnabled"] as? Boolean) ?: true,
             compressorStrength = ((map["compressorStrength"] as? Number)?.toFloat() ?: 0.65f).coerceIn(0.15f, 1.0f),
             softDeEsserEnabled = (map["softDeEsserEnabled"] as? Boolean) ?: true,

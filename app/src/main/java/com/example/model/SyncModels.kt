@@ -16,7 +16,7 @@ enum class SegmentSyncStatus {
 
 data class OriginalAudioEnvelopeConfig(
     val duckOriginalAudio: Boolean = true,
-    val duckedOriginalGain: Float = 0.18f,
+    val duckedOriginalGain: Float = 0.10f,
     val backgroundBoostEnabled: Boolean = true,
     val backgroundBoostGain: Float = 1.0f,
     val fadeTransitionMs: Long = 320L,
@@ -40,7 +40,7 @@ data class AudioVideoSyncConfig(
     val pacingStrategy: PacingMismatchStrategy = PacingMismatchStrategy.FIT_TO_TIMELINE,
     val duckOriginalAudio: Boolean = true,
     val originalAudioGain: Float = 1.0f,
-    val duckedOriginalGain: Float = 0.18f,
+    val duckedOriginalGain: Float = 0.10f,
     val voiceOverGain: Float = 1.0f,
     val timelineOffsetMs: Long = 0L,
     val includeSubtitleTrack: Boolean = true,

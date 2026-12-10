@@ -206,6 +206,7 @@
     <string name="builtin_ai_ready_banner">Built-in Gemini AI အသင့်ဖြစ်နေပါပြီ — API Key မထည့်ဘဲ တိုက်ရိုက် Recap / ဘာသာပြန် နှင့် စာသား/အသံ လုပ်ငန်းများ ဆက်လုပ်နိုင်ပါသည် (Key ထည့်လျှင် 7-Key Pool ကို ဦးစားပေးသုံးမည်)</string>
     <string name="builtin_ai_pill_label">Built-in AI Ready</string>
     <string name="open_manual_gemini_fallback_btn">Manual Copy &amp; Paste Gemini ဖြင့် ဆက်လုပ်မည်</string>
+    <string name="err_gemini_geo_blocked">လက်ရှိ VPN / နိုင်ငံ IP တွင် Gemini API ကို Google မှ ကန့်သတ်ထားပါသည်။ VPN ကို US / Singapore / Japan သို့ ပြောင်း၍ ထပ်စမ်းပါ — သို့မဟုတ် အောက်ပါ Manual Copy &amp; Paste Gemini ဖြင့် ဆက်လုပ်နိုင်ပါသည်။</string>
 
     <!-- Auto Disclaimer -->
     <string name="disclaimer_title">Auto Disclaimer</string>

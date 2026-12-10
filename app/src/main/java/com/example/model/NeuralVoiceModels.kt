@@ -252,10 +252,10 @@ object NeuralVoicePresets {
             isBurmeseNative = true,
             timbre = BurmeseVoiceTimbreProfile(
                 pitchMultiplier = 0.92f,
-                rateMultiplier = 0.99f,
+                rateMultiplier = 1.00f,
                 googleFallbackPitch = 0.69f,
-                warmthDb = 1.6f,
-                clarityDb = 1.2f,
+                warmthDb = 0.0f,
+                clarityDb = 0.0f,
                 characterStyle = VoiceCharacterStyle.NEUTRAL,
             ),
         ),
@@ -394,8 +394,8 @@ object NeuralVoicePresets {
                 pitchMultiplier = 1.00f,
                 rateMultiplier = 1.00f,
                 googleFallbackPitch = 1.00f,
-                warmthDb = 1.0f,
-                clarityDb = 1.2f,
+                warmthDb = 0.0f,
+                clarityDb = 0.0f,
                 characterStyle = VoiceCharacterStyle.NEUTRAL,
             ),
         ),
@@ -910,6 +910,49 @@ object NeuralVoicePresets {
 
     fun presetsFor(engine: NeuralVoiceEngineType): List<NeuralVoicePreset> {
         return all.filter { it.engine == engine }
+    }
+
+    /**
+     * Engines that actually work reliably right now for the current configuration.
+     * Excludes geo-blocked [NeuralVoiceEngineType.GEMINI_TTS], robotic [NeuralVoiceEngineType.DEVICE_TTS],
+     * un-downloaded offline packs, and paid engines without a configured key.
+     */
+    fun selectableEnginesFor(config: NeuralVoiceConfig): List<NeuralVoiceEngineType> {
+        return buildList {
+            add(NeuralVoiceEngineType.EDGE_TTS)
+            if (config.readyNaraVoices.isNotEmpty()) {
+                add(NeuralVoiceEngineType.NARA_MINI)
+            }
+            if (config.hasElevenLabsKey) {
+                add(NeuralVoiceEngineType.ELEVENLABS)
+            }
+            if (config.hasAzureKey) {
+                add(NeuralVoiceEngineType.AZURE_NEURAL_MM)
+            }
+            if (config.hasFishKey) {
+                add(NeuralVoiceEngineType.FISH_AUDIO)
+            }
+            if (config.hasOpenAiKey) {
+                add(NeuralVoiceEngineType.OPENAI_TTS)
+            }
+        }
+    }
+
+    /**
+     * Clean, high-clarity voices for UI pickers. For [NeuralVoiceEngineType.EDGE_TTS], exposes
+     * only the authentic native Microsoft Burmese voices (`my-MM-ThihaNeural` & `my-MM-NilarNeural`)
+     * without heavy WSOLA pitch-shifted clones.
+     */
+    fun uiSelectablePresetsFor(engine: NeuralVoiceEngineType): List<NeuralVoicePreset> {
+        return when (engine) {
+            NeuralVoiceEngineType.EDGE_TTS -> all.filter {
+                it.engine == NeuralVoiceEngineType.EDGE_TTS &&
+                    (it.voiceIdOrName == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE ||
+                        it.voiceIdOrName == NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE)
+            }
+            NeuralVoiceEngineType.GEMINI_TTS -> emptyList()
+            else -> presetsFor(engine)
+        }
     }
 
     fun presetsForGender(

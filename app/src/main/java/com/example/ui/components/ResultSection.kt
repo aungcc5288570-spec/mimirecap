@@ -262,7 +262,7 @@ fun ResultSection(
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
     onCancelNaraDownload: (String) -> Unit = {},
-    voiceVarietyCastEnabled: Boolean = true,
+    voiceVarietyCastEnabled: Boolean = false,
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     smartFairUseConfig: SmartFairUseConfig = SmartFairUseConfig(),
     smartFairUseReport: SmartFairUseReport = SmartFairUseReport(),
@@ -1101,7 +1101,7 @@ private fun TtsListenPanel(
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
     onCancelNaraDownload: (String) -> Unit = {},
-    voiceVarietyCastEnabled: Boolean = true,
+    voiceVarietyCastEnabled: Boolean = false,
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
 ) {

@@ -14,7 +14,7 @@ import org.junit.Test
 class EdgeFreeTtsClientTest {
 
     @Test
-    fun generateSecMsGec_produces64HexUppercaseAndIsRoundedTo5MinuteWindow() {
+    fun generateSecMsGec_producesV2TokenAndMatchesReferenceVectors() {
         val t1 = 1_700_000_110L
         val t2 = 1_700_000_350L
         val t3 = 1_700_000_450L
@@ -22,10 +22,26 @@ class EdgeFreeTtsClientTest {
         val gec2 = EdgeFreeTtsClient.generateSecMsGec(t2)
         val gec3 = EdgeFreeTtsClient.generateSecMsGec(t3)
 
-        assertEquals(64, gec1.length)
-        assertTrue(gec1.all { it in '0'..'9' || it in 'A'..'F' })
+        assertEquals(81, gec1.length)
+        assertEquals('-', gec1[16])
+        val hexOnly = gec1.substring(0, 16) + gec1.substring(17)
+        assertTrue(hexOnly.all { it in '0'..'9' || it in 'A'..'F' })
         assertEquals(gec1, gec2)
         assertFalse(gec1 == gec3)
+
+        // Exact reference vectors from rany2/edge-tts drm.generate_sec_ms_gec_v2
+        assertEquals(
+            "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2",
+            EdgeFreeTtsClient.generateSecMsGec(1_700_000_000L),
+        )
+        assertEquals(
+            "13A529BB85FC8743-1CE99A58621D0639270013A2E9793B897036D350CA6FBDD39B0384CB38E5FD02",
+            EdgeFreeTtsClient.generateSecMsGec(1_733_800_000L),
+        )
+        assertEquals(
+            "96C96E3524F5675B-5F3A5AF3F4E0D558A6A28AB0CF66DE29935A1FF2D637D1E59EEFF140CE938F5C",
+            EdgeFreeTtsClient.generateSecMsGec(1_796_895_856L),
+        )
     }
 
     @Test
