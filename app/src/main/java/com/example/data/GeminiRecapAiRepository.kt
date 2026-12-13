@@ -190,8 +190,32 @@ class GeminiRecapAiRepository(
             selectedWindows = customWindows,
             maxRecapDurationMs = MAX_RECAP_DURATION_MS,
         )
-        val windows = cappedPlan.windows
+        val baseWindows = cappedPlan.windows
         val effectiveDurationMs = cappedPlan.effectiveDurationMs
+        val turboConfig = VadAudioTrimmer.extractConfig(request)
+        val windows = if (
+            customWindows.isEmpty() &&
+            baseWindows.size <= 1 &&
+            effectiveDurationMs >= 165_000L &&
+            turboConfig.isParallelEnabled
+        ) {
+            val autoWindowCount = kotlin.math.ceil(effectiveDurationMs.toDouble() / 105_000.0)
+                .toInt()
+                .coerceIn(2, 5)
+            (0 until autoWindowCount).map { idx ->
+                val start = (effectiveDurationMs * idx) / autoWindowCount
+                val end = (effectiveDurationMs * (idx + 1)) / autoWindowCount
+                RecapTimeWindow(
+                    chunkIndex = idx,
+                    totalChunks = autoWindowCount,
+                    startMs = start,
+                    endMs = kotlin.math.max(start + 1_000L, end),
+                    label = "${SrtFormatter.formatDurationReadable(start)} – ${SrtFormatter.formatDurationReadable(end)}",
+                )
+            }
+        } else {
+            baseWindows
+        }
         val wasTruncatedTo15Min = cappedPlan.wasTruncatedTo15Min
         val limitNotice = if (wasTruncatedTo15Min) RECAP_15_MIN_LIMIT_WARNING_MM else null
 
@@ -244,7 +268,11 @@ class GeminiRecapAiRepository(
         var lastError: Exception? = null
 
         val quotaSaverOn = quotaSaverEnabledProvider()
-        val framesPerWindow = if (quotaSaverOn) 6 else 8
+        val framesPerWindow = if (totalSteps == 1 && effectiveDurationMs >= 150_000L) {
+            (effectiveDurationMs / 28_000L).toInt().coerceIn(if (quotaSaverOn) 6 else 8, 11)
+        } else {
+            if (quotaSaverOn) 6 else 8
+        }
         val frameMaxPx = if (quotaSaverOn) 448 else 512
 
         if (totalSteps == 1) {
@@ -361,7 +389,6 @@ class GeminiRecapAiRepository(
                 }
             }
 
-            val turboConfig = VadAudioTrimmer.extractConfig(request)
             val workers = if (totalSteps > 1) {
                 turboConfig.speedPreset.maxParallelWorkers.coerceIn(1, totalSteps)
             } else {
@@ -1079,7 +1106,14 @@ class GeminiRecapAiRepository(
                     append("Extracted description/context:\n\"\"\"\n${urlMeta?.description?.take(2500)}\n\"\"\"\n")
                 }
             }
-            val paraTarget = if (isMultiPart) "3 to 4 crisp" else "5 to 8"
+            val windowSpanMs = (window.endMs - window.startMs).coerceAtLeast(15_000L)
+            val paraTarget = when {
+                isMultiPart && windowSpanMs >= 150_000L -> "5 to 7 crisp"
+                isMultiPart -> "4 to 5 crisp"
+                windowSpanMs >= 240_000L -> "10 to 14"
+                windowSpanMs >= 150_000L -> "7 to 10"
+                else -> "5 to 8"
+            }
             append(
                 when (toolUsed) {
                     DashboardTool.NEWS_VIDEO -> "Adapt into $paraTarget spoken news-style paragraphs in ${targetLang.promptName}."

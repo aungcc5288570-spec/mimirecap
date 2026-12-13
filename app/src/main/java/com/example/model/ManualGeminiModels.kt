@@ -52,6 +52,9 @@ data class ManualGeminiParsedResult(
     val isPassed: Boolean
         get() = (validationStatus == ManualGeminiValidationStatus.EXACT_MATCH && actualLineCount > 0) ||
             (hookTitlesOnlyAccepted && extractedTitles.isNotEmpty())
+
+    val canApplyAutoTimedFallback: Boolean
+        get() = !isPassed && actualLineCount > 0
 }
 
 data class ManualGeminiWorkflowState(

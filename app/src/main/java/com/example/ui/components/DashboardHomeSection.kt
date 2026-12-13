@@ -18,12 +18,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Movie
@@ -80,6 +81,7 @@ fun DashboardHomeSection(
     onOpenThumbnailMaker: () -> Unit = {},
     onOpenEpisodeSplitter: () -> Unit = {},
     onOpenViralPreCheck: () -> Unit = {},
+    onOpenBatchAutoQueue: () -> Unit = {},
     savedDrafts: List<ProjectDraft> = emptyList(),
     onResumeDraft: (ProjectDraft) -> Unit = {},
     onOpenProjectsTab: () -> Unit = {},
@@ -437,7 +439,7 @@ fun DashboardHomeSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FactCheck,
+                            imageVector = Icons.AutoMirrored.Rounded.FactCheck,
                             contentDescription = stringResource(R.string.precheck_studio_title),
                             tint = EmeraldSuccessDark,
                             modifier = Modifier.size(22.dp),
@@ -485,6 +487,90 @@ fun DashboardHomeSection(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldSuccessDark,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dedicated Studio Launcher: Batch Auto-Queue + Background Export (#1)
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.2.dp, PurpleAccent400.copy(alpha = 0.72f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenBatchAutoQueue)
+                .testTag("open_batch_queue_home_button"),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PurpleTintDark),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = stringResource(R.string.batch_queue_title),
+                            tint = Gold400,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.batch_queue_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.batch_queue_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("Multi-Video", "Background Service", "Viral Karaoke", "Auto Gallery Save").forEach { tag ->
+                        Surface(
+                            color = Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.55f)),
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PurpleAccent300,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }

@@ -18,10 +18,13 @@ import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
+import com.example.model.ExternalWebAiTarget
+import com.example.model.InputMode
 import com.example.model.ProjectDraft
 import com.example.model.RecapUiState
 import com.example.ui.components.AccountTab
 import com.example.ui.components.AppUpdateModalDialog
+import com.example.ui.components.BatchAutoQueueScreen
 import com.example.ui.components.DashboardHomeSection
 import com.example.ui.components.EpisodeSplitterScreen
 import com.example.ui.components.ProcessingSection
@@ -49,6 +52,7 @@ internal fun DashboardHomeHost(
         onOpenThumbnailMaker = { viewModel.openThumbnailMaker() },
         onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
         onOpenViralPreCheck = viewModel::openViralPreCheck,
+        onOpenBatchAutoQueue = viewModel::openBatchAutoQueue,
         savedDrafts = savedDrafts,
         onResumeDraft = viewModel::resumeProjectDraft,
         onOpenProjectsTab = { viewModel.selectTab(DashboardTab.PROJECTS) },
@@ -179,12 +183,14 @@ internal fun UploadSectionHost(
         voiceVarietyCastEnabled = voiceVarietyCastEnabled,
         onToggleVoiceVarietyCast = viewModel::toggleVoiceVarietyCast,
         manualGeminiState = manualGeminiState,
-        onOpenManualGeminiClick = { viewModel.openManualGeminiTranslate() },
+        onOpenManualGeminiClick = { viewModel.openManualGeminiTranslate(initialTarget = ExternalWebAiTarget.GEMINI) },
+        onOpenChatGptManualClick = { viewModel.openManualGeminiTranslate(initialTarget = ExternalWebAiTarget.CHATGPT) },
         onSelectManualPromptPreset = viewModel::selectManualPromptPreset,
         onSelectManualWebAiTarget = viewModel::selectManualWebAiTarget,
         onManualGeminiCopyMarked = viewModel::markManualGeminiCopied,
         onManualGeminiPastedChange = viewModel::updateManualGeminiPastedResponse,
         onManualGeminiContinueClick = viewModel::applyManualGeminiTranslationAndContinue,
+        onManualGeminiAutoTimedContinueClick = viewModel::applyManualGeminiAutoTimedAndContinue,
         onManualGeminiStopClick = viewModel::stopManualGeminiWorkflow,
         onToggleManualChunkMode = viewModel::toggleManualChunkMode,
         onSelectManualChunkIndex = viewModel::selectManualChunkIndex,
@@ -263,6 +269,7 @@ internal fun ResultSectionHost(
     val autoHighlightState by viewModel.autoHighlightState.collectAsStateWithLifecycle()
     val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
     val zeroKeyPipelineState by viewModel.zeroKeyPipelineState.collectAsStateWithLifecycle()
+    val timelineEditorState by viewModel.timelineEditorState.collectAsStateWithLifecycle()
 
     val createSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
@@ -468,6 +475,9 @@ internal fun ResultSectionHost(
         onCancelMuxExport = viewModel::cancelActiveBackgroundExport,
         activeClimaxIntroPlan = zeroKeyPipelineState.activeClimaxIntro,
         onToggleAutoClimaxIntro = viewModel::applyAutoClimaxIntroToCurrentProject,
+        subtitleStyle = timelineEditorState.subtitleStyle,
+        onApplyQuickKaraokePreset = viewModel::applyQuickKaraokePreset,
+        onToggleBurnKaraokeInMp4 = viewModel::toggleBurnKaraokeInMuxExport,
     )
 }
 
@@ -564,6 +574,7 @@ internal fun AccountTabHost(
         onSelectNaraVoice = viewModel::selectNaraVoice,
         onDownloadNaraVoice = viewModel::downloadNaraVoiceModel,
         onDownloadAllNaraVoices = viewModel::downloadAllNaraVoiceModels,
+        onDownloadNaraPair = viewModel::downloadNaraPairModels,
         onCancelNaraDownload = viewModel::cancelNaraDownload,
         onDeleteNaraVoice = viewModel::deleteNaraVoiceModel,
         appUpdateState = appUpdateState,
@@ -625,6 +636,10 @@ internal fun FullScreenOverlaysHost(
     val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
     val viralPreCheckState by viewModel.viralPreCheckState.collectAsStateWithLifecycle()
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
+    val batchQueueState by viewModel.batchQueueState.collectAsStateWithLifecycle()
+    val backgroundExportState by viewModel.backgroundExportState.collectAsStateWithLifecycle()
+    val inputMode by viewModel.inputMode.collectAsStateWithLifecycle()
+    val videoUrl by viewModel.videoUrl.collectAsStateWithLifecycle()
 
     val createTimelineMp4Launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
@@ -843,6 +858,32 @@ internal fun FullScreenOverlaysHost(
             onApplySuggestedTitle = viewModel::applyViralPreCheckSuggestedTitle,
             onApplySuggestedHook = viewModel::applyViralPreCheckSuggestedHook,
             onApplyRecommendedHashtags = viewModel::applyViralPreCheckRecommendedHashtags,
+        )
+    }
+
+    if (batchQueueState.isOpen) {
+        val currentInputLabel = when {
+            selectedVideo != null -> "+ ${selectedVideo?.displayName}"
+            inputMode == InputMode.URL && videoUrl.isNotBlank() -> "+ URL"
+            else -> null
+        }
+        BatchAutoQueueScreen(
+            state = batchQueueState,
+            backgroundExportState = backgroundExportState,
+            canAddCurrentInput = selectedVideo != null || (inputMode == InputMode.URL && videoUrl.isNotBlank()),
+            currentInputLabel = currentInputLabel,
+            onClose = viewModel::closeBatchAutoQueue,
+            onEnqueueVideos = viewModel::enqueueVideosToBatchQueue,
+            onEnqueueCurrentInput = viewModel::enqueueCurrentInputToBatchQueue,
+            onRemoveItem = viewModel::removeBatchQueueItem,
+            onMoveItem = viewModel::moveBatchQueueItem,
+            onClearCompleted = viewModel::clearCompletedBatchItems,
+            onRetryFailed = viewModel::retryFailedBatchItems,
+            onUpdateConfig = viewModel::updateBatchQueueConfig,
+            onStartQueue = viewModel::startBatchAutoQueueProcessing,
+            onCancelQueue = viewModel::cancelBatchAutoQueueProcessing,
+            onSaveItemToGallery = viewModel::saveBatchQueueItemToGallery,
+            onOpenItemInTimeline = viewModel::openBatchQueueItemInTimeline,
         )
     }
 }

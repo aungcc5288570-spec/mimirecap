@@ -374,14 +374,40 @@ class EdgeFreeTtsClientTest {
     }
 
     @Test
-    fun ttsPlaybackState_andBurmeseVoiceDropdownIds_preservePitchAndLoadingState() {
+    fun generateSecMsGecV1_producesStandardSha256TokenRoundedTo5Minutes() {
+        val t1 = 1_700_000_110L
+        val t2 = 1_700_000_350L
+        val t3 = 1_700_000_450L
+        val v1a = EdgeFreeTtsClient.generateSecMsGecV1(t1)
+        val v1b = EdgeFreeTtsClient.generateSecMsGecV1(t2)
+        val v1c = EdgeFreeTtsClient.generateSecMsGecV1(t3)
+
+        assertEquals(64, v1a.length)
+        assertTrue(v1a.all { it in '0'..'9' || it in 'A'..'F' })
+        assertEquals(v1a, v1b)
+        assertFalse(v1a == v1c)
+
+        // 1_700_000_000 + 11_644_473_600 = 13_344_473_600 -> rounded down to 300s = 13_344_473_400
+        val expectedInput = "133444734000000000${EdgeFreeTtsClient.TRUSTED_CLIENT_TOKEN}"
+        val expectedSha256 = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(expectedInput.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02X".format(it) }
+        assertEquals(expectedSha256, EdgeFreeTtsClient.generateSecMsGecV1(1_700_000_000L))
+    }
+
+    @Test
+    fun ttsPlaybackState_andBurmeseVoiceDropdownIds_preservePitchLoadingAndErrorState() {
         val idle = com.example.model.TtsPlaybackState()
         assertFalse(idle.isSpeaking)
         assertFalse(idle.isLoading)
+        assertEquals(null, idle.errorMessage)
 
         val loading = com.example.model.TtsPlaybackState(isSpeaking = true, isLoading = true)
         assertTrue(loading.isSpeaking)
         assertTrue(loading.isLoading)
+
+        val errored = com.example.model.TtsPlaybackState(errorMessage = "Edge TTS WebSocket failed (HTTP 403)")
+        assertEquals("Edge TTS WebSocket failed (HTTP 403)", errored.errorMessage)
 
         assertEquals(
             "my-MM-ThihaNeural",
@@ -409,5 +435,31 @@ class EdgeFreeTtsClientTest {
         )
         assertEquals(0.92f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-ThihaNeural", 1.0f), 0.001f)
         assertEquals(1.00f, EdgeFreeTtsClient.computeEdgeSsmlPitch("my-MM-NilarNeural", 1.0f), 0.001f)
+    }
+
+    @Test
+    fun naraMini_isSelectableAndResolvesReadyMaleAndFemaleVoices() {
+        val freshConfig = NeuralVoiceConfig()
+        val selectable = NeuralVoicePresets.selectableEnginesFor(freshConfig)
+        assertTrue(NeuralVoiceEngineType.EDGE_TTS in selectable)
+        assertTrue(NeuralVoiceEngineType.NARA_MINI in selectable)
+
+        val htetReadyConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            naraVoiceId = "shoon",
+            readyNaraVoices = setOf("htet-myat"),
+        )
+        assertEquals("htet-myat", htetReadyConfig.effectiveVoiceId(BurmeseVoiceProfile.THIHA))
+        assertEquals("shoon", htetReadyConfig.effectiveVoiceId(BurmeseVoiceProfile.NILA))
+
+        val pairReadyConfig = NeuralVoiceConfig(
+            engine = NeuralVoiceEngineType.NARA_MINI,
+            naraVoiceId = "ko-banyar",
+            readyNaraVoices = setOf("ko-banyar", "shoon"),
+        )
+        assertEquals("ko-banyar", pairReadyConfig.effectiveVoiceId(BurmeseVoiceProfile.THIHA))
+        assertEquals("shoon", pairReadyConfig.effectiveVoiceId(BurmeseVoiceProfile.NILA))
+        assertEquals("ko-banyar", com.example.data.NaraMiniModelManager.sanitizeVoiceId("KO-BANYAR"))
+        assertEquals("htet-myat", com.example.data.NaraMiniModelManager.sanitizeVoiceId("htet-myat"))
     }
 }

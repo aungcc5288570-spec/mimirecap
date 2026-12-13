@@ -91,16 +91,33 @@ class EdgeFreeTtsClient(
                 if (attempt > 1) {
                     runCatching { Thread.sleep(220L * attempt) }
                 }
+                val skewBefore = clockSkewSeconds
+                val (useV1Token, secVersion, ua) = when (attempt) {
+                    1 -> Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
+                    2 -> if (skewChangedInLastAttempt) {
+                        Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
+                    } else {
+                        Triple(false, SEC_MS_GEC_VERSION, EDGE_USER_AGENT)
+                    }
+                    else -> Triple(true, SEC_MS_GEC_VERSION_V1, EDGE_USER_AGENT_V1)
+                }
+                skewChangedInLastAttempt = false
                 edgeAudio = runCatching {
                     synthesizeChunkViaEdgeWebSocket(
                         text = chunk,
                         voiceName = resolvedVoice,
                         speechRate = effectiveRate,
                         pitch = basePitch,
+                        useV1Token = useV1Token,
+                        secMsGecVersion = secVersion,
+                        userAgent = ua,
                     )
                 }.onFailure { err ->
                     lastError = err
-                    safeLogW("Edge WSS attempt $attempt failed for $resolvedVoice (chunk ${chunkIndex + 1}/${chunks.size}): ${err.message}")
+                    if (clockSkewSeconds != skewBefore) {
+                        skewChangedInLastAttempt = true
+                    }
+                    safeLogW("Edge WSS attempt $attempt ($secVersion) failed for $resolvedVoice (chunk ${chunkIndex + 1}/${chunks.size}): ${err.message}")
                 }.getOrNull()
                 if (edgeAudio != null && edgeAudio.isNotEmpty()) break
             }
@@ -252,14 +269,21 @@ class EdgeFreeTtsClient(
         voiceName: String,
         speechRate: Float,
         pitch: Float,
+        useV1Token: Boolean = true,
+        secMsGecVersion: String = SEC_MS_GEC_VERSION_V1_143,
+        userAgent: String = EDGE_USER_AGENT,
     ): ByteArray {
         val connectionId = UUID.randomUUID().toString().replace("-", "")
         val requestId = UUID.randomUUID().toString().replace("-", "")
         val correctedEpochSec = (System.currentTimeMillis() / 1000L) + clockSkewSeconds
-        val secMsGec = generateSecMsGec(correctedEpochSec)
+        val secMsGec = if (useV1Token) {
+            generateSecMsGecV1(correctedEpochSec)
+        } else {
+            generateSecMsGec(correctedEpochSec)
+        }
         val wssUrl = "$EDGE_WSS_URL?TrustedClientToken=$TRUSTED_CLIENT_TOKEN" +
             "&Sec-MS-GEC=$secMsGec" +
-            "&Sec-MS-GEC-Version=$SEC_MS_GEC_VERSION" +
+            "&Sec-MS-GEC-Version=$secMsGecVersion" +
             "&ConnectionId=$connectionId"
 
         val muid = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.US)
@@ -268,9 +292,9 @@ class EdgeFreeTtsClient(
             .header("Pragma", "no-cache")
             .header("Cache-Control", "no-cache")
             .header("Origin", EDGE_ORIGIN)
-            .header("Cookie", "muid=$muid;")
+            .header("Cookie", "muid=$muid")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("User-Agent", EDGE_USER_AGENT)
+            .header("User-Agent", userAgent)
             .build()
 
         val audioStream = ByteArrayOutputStream()
@@ -325,8 +349,13 @@ class EdgeFreeTtsClient(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     adjustClockSkewFromHttpDate(response?.header("Date"))
-                    val detail = response?.let { "HTTP ${it.code} ${it.message}" } ?: (t.message ?: "WebSocket error")
-                    failure = IllegalStateException("Edge TTS failed ($detail)", t)
+                    val httpDetail = response?.let { "HTTP ${it.code} ${it.message}".trim() }
+                    val causeDetail = t.message?.takeIf { it.isNotBlank() }
+                    val detail = listOfNotNull(httpDetail, causeDetail)
+                        .distinct()
+                        .joinToString(" — ")
+                        .ifBlank { t.javaClass.simpleName }
+                    failure = IllegalStateException("Edge TTS WebSocket failed ($detail)", t)
                     latch.countDown()
                 }
             },
@@ -412,11 +441,15 @@ class EdgeFreeTtsClient(
         private const val TAG = "EdgeFreeTtsClient"
         const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
         const val SEC_MS_GEC_VERSION = "2-143.0.3650.75"
+        const val SEC_MS_GEC_VERSION_V1_143 = "1-143.0.3650.75"
+        const val SEC_MS_GEC_VERSION_V1 = "1-130.0.2849.68"
         const val EDGE_WSS_URL = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
         const val EDGE_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
         private const val EDGE_ORIGIN = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
         private const val EDGE_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
+        private const val EDGE_USER_AGENT_V1 =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
         private const val GOOGLE_TTS_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
 
@@ -475,6 +508,9 @@ class EdgeFreeTtsClient(
 
         @Volatile
         private var clockSkewSeconds: Long = 0L
+
+        @Volatile
+        private var skewChangedInLastAttempt: Boolean = false
 
         private fun adjustClockSkewFromHttpDate(dateHeader: String?) {
             if (dateHeader.isNullOrBlank()) return
@@ -824,6 +860,20 @@ class EdgeFreeTtsClient(
             val cs64Hex = csBytes.joinToString("") { "%02X".format(it) }
             val shaHex = digest.joinToString("") { "%02X".format(it) }
             return "$cs64Hex-$shaHex"
+        }
+
+        /**
+         * Computes classic Edge Read-Aloud `Sec-MS-GEC` v1 standard SHA-256 uppercase hex token
+         * from Windows file time rounded down to 5-minute intervals + `TrustedClientToken`.
+         */
+        fun generateSecMsGecV1(epochSeconds: Long = System.currentTimeMillis() / 1000L): String {
+            var ticks = epochSeconds + WIN_EPOCH_OFFSET_SECONDS
+            ticks -= Math.floorMod(ticks, 300L)
+            val fileTimeTicks = ticks * 10_000_000L
+            val strToHash = "$fileTimeTicks$TRUSTED_CLIENT_TOKEN"
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(strToHash.toByteArray(Charsets.US_ASCII))
+            return digest.joinToString("") { "%02X".format(it) }
         }
 
         fun baseVoiceId(voiceName: String): String {

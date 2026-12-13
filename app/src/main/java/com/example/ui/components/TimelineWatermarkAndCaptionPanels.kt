@@ -264,14 +264,18 @@ fun LiveAnimatedCaptionPreview(
                     }
                     val tokenSpacingDp = 4.dp
                     val tokenSpacingPx = with(density) { tokenSpacingDp.toPx() }
-                    val wordBoxExtraPx = if (activeStyle == CaptionAnimationStyle.WORD_BOX) {
+                    val wordBoxExtraPx = if (
+                        activeStyle == CaptionAnimationStyle.WORD_BOX ||
+                        activeStyle == CaptionAnimationStyle.KARAOKE_POP_PILL
+                    ) {
                         with(density) { 14.dp.toPx() }
                     } else {
                         0f
                     }
                     val bounceExtraPx = if (
                         activeStyle == CaptionAnimationStyle.POP_BOUNCE ||
-                        activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH
+                        activeStyle == CaptionAnimationStyle.HORMOZI_PUNCH ||
+                        activeStyle == CaptionAnimationStyle.KARAOKE_POP_PILL
                     ) {
                         maxTextWidthPx * 0.08f
                     } else {
@@ -418,6 +422,47 @@ fun LiveAnimatedCaptionPreview(
                                             translationY = slidePx
                                         },
                                     )
+                                }
+
+                                CaptionAnimationStyle.KARAOKE_POP_PILL -> {
+                                    val tokenScale = if (isActive) frame.bounceScale else 1.0f
+                                    val slidePx = if (isActive) {
+                                        with(density) { (frame.slideOffsetFraction * 5f).dp.toPx() }
+                                    } else {
+                                        0f
+                                    }
+                                    Surface(
+                                        color = if (isActive) highlightColor else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = tokenScale
+                                            scaleY = tokenScale
+                                            translationY = slidePx
+                                        },
+                                    ) {
+                                        OutlinedCaptionText(
+                                            text = word,
+                                            fontFamily = fontFamily,
+                                            fontSize = fittedFontSizeSp.sp,
+                                            lineHeight = (fittedFontSizeSp * 1.25f).sp,
+                                            fillColor = when {
+                                                isActive -> wordBoxTextColor
+                                                isSpoken -> baseColor
+                                                else -> baseColor.copy(alpha = 0.72f)
+                                            },
+                                            borderColor = borderColor,
+                                            borderSizePx = if (isActive) 0f else style.borderSizePx,
+                                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip,
+                                            shadow = if (isActive) null else baseShadow,
+                                            modifier = Modifier.padding(
+                                                horizontal = if (isActive) 7.dp else 1.dp,
+                                                vertical = 1.dp,
+                                            ),
+                                        )
+                                    }
                                 }
 
                                 CaptionAnimationStyle.STATIC -> Unit
@@ -1293,7 +1338,8 @@ fun CaptionAnimationControls(
             if (
                 style.captionAnimation == CaptionAnimationStyle.POP_BOUNCE ||
                 style.captionAnimation == CaptionAnimationStyle.HORMOZI_PUNCH ||
-                style.captionAnimation == CaptionAnimationStyle.WORD_REVEAL
+                style.captionAnimation == CaptionAnimationStyle.WORD_REVEAL ||
+                style.captionAnimation == CaptionAnimationStyle.KARAOKE_POP_PILL
             ) {
                 Column {
                     Row(
@@ -1382,7 +1428,7 @@ fun CaptionAnimationControls(
 }
 
 @Composable
-private fun CapCutLiveSampleStage(
+internal fun CapCutLiveSampleStage(
     style: SubtitleStyleConfig,
     fontFamily: FontFamily,
 ) {

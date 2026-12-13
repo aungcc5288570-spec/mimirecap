@@ -113,6 +113,7 @@ enum class CaptionAnimationStyle(
     POP_BOUNCE("Pop Bounce", "TikTok"),
     HORMOZI_PUNCH("Hormozi", "CapCut Pop"),
     WORD_REVEAL("Type Reveal", "Word-by-Word"),
+    KARAOKE_POP_PILL("Karaoke Pop", "Pop + Pill"),
 }
 
 enum class CaptionPhraseGrouping(
@@ -131,7 +132,9 @@ enum class CapCutCaptionPreset(
     val subtitle: String,
     val previewAccentArgb: Long,
 ) {
+    VIRAL_KARAOKE_PILL("Viral Karaoke", "Word Pop + Pill • 3 Words", 0xFF34D399L),
     HORMOZI_GOLD("Hormozi Gold", "Bold Yellow Pop • 3 Words", 0xFFFFEA00L),
+    MYANMAR_REELS_POP("Myanmar Viral", "Gold Active Pop • 2 Words", 0xFFF5C451L),
     CAPCUT_PURPLE_BOX("CapCut Purple", "Reels Pill Box • 2 Words", 0xFFA855F7L),
     TIKTOK_NEON("TikTok Neon", "Cyber Cyan Glow • 3 Words", 0xFF22D3EEL),
     VIRAL_REVEAL("Viral Reveal", "Word-by-Word Impact", 0xFFFB7185L),

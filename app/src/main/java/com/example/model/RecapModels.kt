@@ -118,6 +118,7 @@ data class TtsPlaybackState(
     val totalParagraphs: Int = 0,
     val hasBurmeseVoice: Boolean = true,
     val statusNotice: String? = null,
+    val errorMessage: String? = null,
 )
 
 data class SelectedVideoInfo(

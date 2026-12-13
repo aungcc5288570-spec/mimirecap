@@ -104,7 +104,12 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             .ifBlank { rawCleaned }
         require(config.engine != NeuralVoiceEngineType.DEVICE_TTS) { "Device TTS does not use cloud synthesis" }
 
-        val activeVoiceId = resolveActiveVoiceId(config, profile)
+        val requestedVoiceId = resolveActiveVoiceId(config, profile)
+        val activeVoiceId = if (config.engine == NeuralVoiceEngineType.NARA_MINI) {
+            resolveDiskReadyNaraVoice(requestedVoiceId, profile) ?: requestedVoiceId
+        } else {
+            requestedVoiceId
+        }
         val isNaraReadyOnDisk = config.engine == NeuralVoiceEngineType.NARA_MINI &&
             (naraMiniManager?.isVoiceReady(activeVoiceId) == true)
         val shouldUseFreeEdge = config.engine == NeuralVoiceEngineType.EDGE_TTS ||
@@ -318,38 +323,75 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             for ((idx, subChunk) in textChunks.withIndex()) {
                 val tmpMp3 = File(cacheDir ?: effectiveOutWav.parentFile ?: File("."), "edge_seg_${idx}_${System.nanoTime()}.mp3")
                 try {
-                    var edgeResult = edgeFreeTts.synthesizeFileWithSourceBlocking(
-                        text = subChunk,
-                        outMp3File = tmpMp3,
-                        voiceName = edgeVoice,
-                        speechRate = speechRate,
-                        pitch = pitch,
-                        cacheDir = cacheDir,
-                    )
-                    var decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
-                        context = ctx,
-                        sourceUri = Uri.fromFile(edgeResult.mp3File),
-                        targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
-                    )
-                    if (decodedMono == null || decodedMono.isEmpty()) {
-                        // Retry once in case transient corrupt/incomplete cache or socket stream
-                        runCatching { tmpMp3.delete() }
-                        val freshResult = edgeFreeTts.synthesizeWithSourceBlocking(
+                    val edgeAttempt = runCatching {
+                        var edgeResult = edgeFreeTts.synthesizeFileWithSourceBlocking(
                             text = subChunk,
+                            outMp3File = tmpMp3,
                             voiceName = edgeVoice,
                             speechRate = speechRate,
                             pitch = pitch,
+                            cacheDir = cacheDir,
                         )
-                        tmpMp3.writeBytes(freshResult.mp3Bytes)
-                        edgeResult = EdgeSynthesizedFileResult(tmpMp3, freshResult.usedGoogleFallback)
-                        decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
+                        var decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
                             context = ctx,
-                            sourceUri = Uri.fromFile(tmpMp3),
+                            sourceUri = Uri.fromFile(edgeResult.mp3File),
                             targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
                         )
+                        if (decodedMono == null || decodedMono.isEmpty()) {
+                            // Retry once in case transient corrupt/incomplete cache or socket stream
+                            runCatching { tmpMp3.delete() }
+                            val freshResult = edgeFreeTts.synthesizeWithSourceBlocking(
+                                text = subChunk,
+                                voiceName = edgeVoice,
+                                speechRate = speechRate,
+                                pitch = pitch,
+                            )
+                            tmpMp3.writeBytes(freshResult.mp3Bytes)
+                            edgeResult = EdgeSynthesizedFileResult(tmpMp3, freshResult.usedGoogleFallback)
+                            decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
+                                context = ctx,
+                                sourceUri = Uri.fromFile(tmpMp3),
+                                targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
+                            )
+                        }
+                        edgeResult to (decodedMono?.takeIf { it.isNotEmpty() }
+                            ?: error("Failed to decode Edge/Free audio for chunk ${idx + 1}/${textChunks.size}"))
                     }
-                    val rawChunkMono = decodedMono?.takeIf { it.isNotEmpty() }
-                        ?: error("Failed to decode Edge/Free audio for chunk ${idx + 1}/${textChunks.size}")
+
+                    val pair = edgeAttempt.getOrNull()
+                    if (pair == null) {
+                        val readyOfflineNara = findReadyNaraVoiceForProfile(profile)
+                        if (readyOfflineNara != null) {
+                            val naraWavBytes = synthesizeNaraMiniWavBytes(
+                                text = subChunk,
+                                voiceId = readyOfflineNara,
+                                speechRate = speechRate,
+                            )
+                            val parsedNara = PcmWavUtils.parseWavPcm(naraWavBytes)
+                            val uniformNara = if (parsedNara.sampleRate != NEURAL_PCM_SAMPLE_RATE) {
+                                PcmWavUtils.resampleAndTimeScaleMono(
+                                    samples = parsedNara.samplesMono,
+                                    srcRate = parsedNara.sampleRate,
+                                    dstRate = NEURAL_PCM_SAMPLE_RATE,
+                                    speedFactor = 1.0f,
+                                )
+                            } else {
+                                parsedNara.samplesMono
+                            }
+                            if (uniformNara.isNotEmpty()) {
+                                anyGoogleFallback = true
+                                if (chunkPcmList.isNotEmpty() && pauseGap.isNotEmpty()) {
+                                    chunkPcmList += pauseGap
+                                }
+                                chunkPcmList += uniformNara
+                                continue
+                            }
+                        }
+                        throw (edgeAttempt.exceptionOrNull() ?: IllegalStateException("Edge TTS chunk ${idx + 1} failed"))
+                    }
+
+                    val edgeResult = pair.first
+                    val rawChunkMono = pair.second
 
                     if (edgeResult.usedGoogleFallback) anyGoogleFallback = true
                     if (combinedMp3Out != null && !edgeResult.usedGoogleFallback) {
@@ -859,6 +901,26 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             require(bytes.size >= 4) { "OpenAI TTS returned empty PCM stream" }
             return wrapRawPcmAsWavBytes(bytes, NEURAL_PCM_SAMPLE_RATE)
         }
+    }
+
+    fun findReadyNaraVoiceForProfile(profile: BurmeseVoiceProfile): String? {
+        val manager = naraMiniManager ?: return null
+        val wantFemale = profile == BurmeseVoiceProfile.NILA
+        val preferredOrder = if (wantFemale) {
+            listOf("shoon", "thazin")
+        } else {
+            listOf("ko-banyar", "htet-myat")
+        }
+        return preferredOrder.firstOrNull { manager.isVoiceReady(it) }
+    }
+
+    private fun resolveDiskReadyNaraVoice(
+        preferredVoiceId: String,
+        profile: BurmeseVoiceProfile,
+    ): String? {
+        val manager = naraMiniManager ?: return null
+        if (manager.isVoiceReady(preferredVoiceId)) return preferredVoiceId
+        return findReadyNaraVoiceForProfile(profile)
     }
 
     private fun synthesizeNaraMiniWavBytes(

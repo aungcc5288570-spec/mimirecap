@@ -396,7 +396,7 @@ object AndroidAudioCodecHelper {
             try {
                 while (!outputDone && loopCount++ < maxLoops) {
                     if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        val inIdx = codec.dequeueInputBuffer(2_000L)
                         if (inIdx >= 0) {
                             val inBuf = codec.getInputBuffer(inIdx) ?: continue
                             val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -410,9 +410,9 @@ object AndroidAudioCodecHelper {
                         }
                     }
 
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    var outIdx = codec.dequeueOutputBuffer(bufferInfo, 2_000L)
+                    while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             val newFmt = codec.outputFormat
                             if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                                 outputSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -420,8 +420,7 @@ object AndroidAudioCodecHelper {
                             if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                                 decodedChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                             }
-                        }
-                        outIdx >= 0 -> {
+                        } else if (outIdx >= 0) {
                             val outBuf = codec.getOutputBuffer(outIdx)
                             if (outBuf != null && bufferInfo.size > 0) {
                                 val chunk = ByteArray(bufferInfo.size)
@@ -432,8 +431,10 @@ object AndroidAudioCodecHelper {
                             codec.releaseOutputBuffer(outIdx, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                 outputDone = true
+                                break
                             }
                         }
+                        outIdx = codec.dequeueOutputBuffer(bufferInfo, 0L)
                     }
                 }
             } finally {
@@ -489,7 +490,7 @@ object AndroidAudioCodecHelper {
 
         while (!outputDone) {
             if (!inputDone) {
-                val inIdx = encoder.dequeueInputBuffer(10_000L)
+                val inIdx = encoder.dequeueInputBuffer(2_000L)
                 if (inIdx >= 0) {
                     val inBuf = encoder.getInputBuffer(inIdx) ?: continue
                     inBuf.clear()
@@ -518,8 +519,8 @@ object AndroidAudioCodecHelper {
                 }
             }
 
-            val outIdx = encoder.dequeueOutputBuffer(outInfo, 10_000L)
-            if (outIdx >= 0) {
+            var outIdx = encoder.dequeueOutputBuffer(outInfo, 2_000L)
+            while (outIdx >= 0) {
                 val outBuf = encoder.getOutputBuffer(outIdx)
                 if (outBuf != null && outInfo.size > 0) {
                     val packet = ByteArray(outInfo.size)
@@ -533,7 +534,9 @@ object AndroidAudioCodecHelper {
                 encoder.releaseOutputBuffer(outIdx, false)
                 if ((outInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                     outputDone = true
+                    break
                 }
+                outIdx = encoder.dequeueOutputBuffer(outInfo, 0L)
             }
         }
     }

@@ -167,7 +167,8 @@ object AnimatedCaptionEngine {
 
         val bounceScale = when (style) {
             CaptionAnimationStyle.POP_BOUNCE,
-            CaptionAnimationStyle.HORMOZI_PUNCH -> {
+            CaptionAnimationStyle.HORMOZI_PUNCH,
+            CaptionAnimationStyle.KARAOKE_POP_PILL -> {
                 when {
                     wordProgress < 0.22f -> {
                         val t = wordProgress / 0.22f
@@ -193,7 +194,8 @@ object AnimatedCaptionEngine {
 
         val slideOffsetFraction = when (style) {
             CaptionAnimationStyle.HORMOZI_PUNCH,
-            CaptionAnimationStyle.WORD_REVEAL -> {
+            CaptionAnimationStyle.WORD_REVEAL,
+            CaptionAnimationStyle.KARAOKE_POP_PILL -> {
                 if (wordProgress < 0.28f) (1f - wordProgress / 0.28f) else 0f
             }
             else -> 0f
@@ -282,7 +284,8 @@ object AnimatedCaptionEngine {
         val scaleStep = when (style) {
             CaptionAnimationStyle.POP_BOUNCE,
             CaptionAnimationStyle.HORMOZI_PUNCH,
-            CaptionAnimationStyle.WORD_REVEAL -> (frame.bounceScale * 20f).roundToInt()
+            CaptionAnimationStyle.WORD_REVEAL,
+            CaptionAnimationStyle.KARAOKE_POP_PILL -> (frame.bounceScale * 20f).roundToInt()
             else -> 0
         }
         val slideStep = (frame.slideOffsetFraction * 8f).roundToInt()
@@ -294,6 +297,36 @@ object AnimatedCaptionEngine {
         preset: CapCutCaptionPreset,
     ): SubtitleStyleConfig {
         return when (preset) {
+            CapCutCaptionPreset.VIRAL_KARAOKE_PILL -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 21f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF000000L,
+                borderSizePx = 3.2f,
+                backgroundColorArgb = 0x99090711L,
+                backgroundCornerRadiusDp = 12f,
+                captionAnimation = CaptionAnimationStyle.KARAOKE_POP_PILL,
+                highlightColorArgb = 0xFF34D399L,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_3_WORDS,
+                highlightScaleMultiplier = 1.20f,
+                emphasizeUppercaseEnglish = true,
+            )
+            CapCutCaptionPreset.MYANMAR_REELS_POP -> current.copy(
+                enabled = true,
+                font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
+                fontSizeSp = 22f,
+                textColorArgb = 0xFFFFFFFFL,
+                borderColorArgb = 0xFF090711L,
+                borderSizePx = 3.6f,
+                backgroundColorArgb = 0xB8090711L,
+                backgroundCornerRadiusDp = 12f,
+                captionAnimation = CaptionAnimationStyle.KARAOKE_POP_PILL,
+                highlightColorArgb = 0xFFF5C451L,
+                phraseGrouping = CaptionPhraseGrouping.PUNCH_2_WORDS,
+                highlightScaleMultiplier = 1.22f,
+                emphasizeUppercaseEnglish = false,
+            )
             CapCutCaptionPreset.HORMOZI_GOLD -> current.copy(
                 enabled = true,
                 font = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,

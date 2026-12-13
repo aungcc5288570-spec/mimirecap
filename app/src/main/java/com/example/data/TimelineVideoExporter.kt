@@ -553,10 +553,14 @@ private class BurmeseSubtitleBitmapOverlay(
             AnimatedCaptionEngine.formatWordForDisplay(it, subtitleStyle.emphasizeUppercaseEnglish)
         }
 
-        val wordBoxExtra = if (animationStyle == CaptionAnimationStyle.WORD_BOX) 24f else 0f
+        val wordBoxExtra = if (
+            animationStyle == CaptionAnimationStyle.WORD_BOX ||
+            animationStyle == CaptionAnimationStyle.KARAOKE_POP_PILL
+        ) 24f else 0f
         val bounceExtra = if (
             animationStyle == CaptionAnimationStyle.POP_BOUNCE ||
-            animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH
+            animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH ||
+            animationStyle == CaptionAnimationStyle.KARAOKE_POP_PILL
         ) {
             maxInnerWidth * 0.06f
         } else {
@@ -724,6 +728,42 @@ private class BurmeseSubtitleBitmapOverlay(
                         canvas.restore()
                     } else {
                         val dimFactor = if (isSpoken || animationStyle == CaptionAnimationStyle.WORD_REVEAL) 1.0f else 0.78f
+                        val tokenColor = Color.argb(
+                            (Color.alpha(baseColor) * dimFactor).roundToInt(),
+                            Color.red(baseColor),
+                            Color.green(baseColor),
+                            Color.blue(baseColor),
+                        )
+                        strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
+                        basePaint.color = tokenColor
+                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                    }
+                }
+
+                CaptionAnimationStyle.KARAOKE_POP_PILL -> {
+                    if (isActive) {
+                        val cx = cursorX + token.width / 2f
+                        val cy = bmpHeight / 2f
+                        val slidePx = frame.slideOffsetFraction * (lineHeight * 0.14f)
+                        canvas.save()
+                        canvas.translate(0f, slidePx)
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        val pillRect = RectF(
+                            cursorX - 11f,
+                            lineTop + 2f,
+                            cursorX + token.width + 11f,
+                            lineTop + lineHeight - 4f,
+                        )
+                        canvas.drawRoundRect(pillRect, 15f, 15f, boxPillPaint)
+                        basePaint.clearShadowLayer()
+                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
+                            subtitleStyle.highlightColorArgb
+                        ).toInt()
+                        canvas.drawText(token.word, cursorX, baselineY, basePaint)
+                        canvas.restore()
+                    } else {
+                        val dimFactor = if (isSpoken) 1.0f else 0.72f
                         val tokenColor = Color.argb(
                             (Color.alpha(baseColor) * dimFactor).roundToInt(),
                             Color.red(baseColor),

@@ -77,6 +77,11 @@ fun NaraMiniInlineDownloadBanner(
     val isDownloading = downloadState is NaraVoiceDownloadState.Downloading
     val isError = downloadState is NaraVoiceDownloadState.Error
 
+    val roleTag = when (cleanId) {
+        "ko-banyar", "htet-myat" -> "$cleanId • ♂ Thiha Offline"
+        else -> "$cleanId • ♀ Nilar Offline"
+    }
+
     Surface(
         color = if (isError) CrimsonTintDark else GoldTintDark,
         shape = RoundedCornerShape(10.dp),
@@ -101,11 +106,11 @@ fun NaraMiniInlineDownloadBanner(
                     text = when (downloadState) {
                         is NaraVoiceDownloadState.Downloading -> stringResource(
                             R.string.nv_nara_downloading,
-                            cleanId,
                             (downloadState.progress * 100f).toInt(),
+                            cleanId,
                         )
                         is NaraVoiceDownloadState.Error -> downloadState.message
-                        else -> stringResource(R.string.nv_nara_fallback_banner, cleanId)
+                        else -> stringResource(R.string.nv_nara_fallback_banner, roleTag)
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isError) CrimsonErrorDark else Gold300,
@@ -115,7 +120,9 @@ fun NaraMiniInlineDownloadBanner(
                 if (isDownloading) {
                     TextButton(
                         onClick = { onCancelDownload(cleanId) },
-                        modifier = Modifier.testTag("nara_inline_cancel_button"),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("nara_inline_cancel_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.nv_nara_cancel_btn),
@@ -127,7 +134,9 @@ fun NaraMiniInlineDownloadBanner(
                 } else {
                     TextButton(
                         onClick = { onDownloadVoice(cleanId) },
-                        modifier = Modifier.testTag("nara_inline_download_button"),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("nara_inline_download_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
@@ -137,10 +146,12 @@ fun NaraMiniInlineDownloadBanner(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.nv_nara_download_btn),
+                            text = stringResource(R.string.nv_nara_download_btn, cleanId),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Gold400,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -173,6 +184,7 @@ fun NaraMiniModelCard(
     onDownloadAllVoices: () -> Unit,
     onCancelDownload: (String) -> Unit,
     onDeleteVoice: (String) -> Unit,
+    onDownloadPair: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val naraPresets = NeuralVoicePresets.presetsFor(NeuralVoiceEngineType.NARA_MINI)
@@ -182,7 +194,12 @@ fun NaraMiniModelCard(
     }
     val activeCleanVoice = NaraMiniModelManager.sanitizeVoiceId(config.naraVoiceId)
     val activeState = downloadStates[activeCleanVoice] ?: NaraVoiceDownloadState.NotDownloaded(activeCleanVoice)
-    val anyDownloading = downloadStates.values.any { it is NaraVoiceDownloadState.Downloading }
+    val activeDownloadEntry = downloadStates.values.filterIsInstance<NaraVoiceDownloadState.Downloading>().firstOrNull()
+    val anyDownloading = activeDownloadEntry != null
+    val thihaReady = config.isNaraVoiceReady("ko-banyar") ||
+        downloadStates["ko-banyar"] is NaraVoiceDownloadState.Ready
+    val nilarReady = config.isNaraVoiceReady("shoon") ||
+        downloadStates["shoon"] is NaraVoiceDownloadState.Ready
 
     Surface(
         color = Obsidian950,
@@ -242,6 +259,20 @@ fun NaraMiniModelCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate400,
             )
+
+            Surface(
+                color = PurpleCardElevated,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, PurpleBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.nv_nara_thiha_offline_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold300,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
 
             // 4 Voice Model Chips with status & quick delete
             FlowRow(
@@ -319,7 +350,7 @@ fun NaraMiniModelCard(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = stringResource(R.string.nv_nara_delete_cd, voiceId),
+                                        contentDescription = stringResource(R.string.nv_nara_delete_cd),
                                         tint = CrimsonErrorDark,
                                         modifier = Modifier.size(15.dp),
                                     )
@@ -330,9 +361,10 @@ fun NaraMiniModelCard(
                 }
             }
 
-            // Active Download Progress Bar
-            AnimatedVisibility(visible = activeState is NaraVoiceDownloadState.Downloading) {
-                val dl = activeState as? NaraVoiceDownloadState.Downloading
+            // Active Download Progress Bar (shows whenever ANY voice is downloading, not just activeCleanVoice)
+            val displayedDownload = (activeState as? NaraVoiceDownloadState.Downloading) ?: activeDownloadEntry
+            AnimatedVisibility(visible = displayedDownload != null) {
+                val dl = displayedDownload
                 if (dl != null) {
                     Surface(
                         color = PurpleCardElevated,
@@ -352,8 +384,8 @@ fun NaraMiniModelCard(
                                 Text(
                                     text = stringResource(
                                         R.string.nv_nara_downloading,
-                                        dl.voiceId,
                                         (dl.progress * 100f).toInt(),
+                                        dl.voiceId,
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
@@ -445,7 +477,7 @@ fun NaraMiniModelCard(
                         text = when {
                             activeIsDownloading -> stringResource(R.string.nv_nara_cancel_btn)
                             activeIsReady -> "$activeCleanVoice ✓"
-                            else -> "${stringResource(R.string.nv_nara_download_btn)} ($activeCleanVoice)"
+                            else -> stringResource(R.string.nv_nara_download_btn, activeCleanVoice)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -454,7 +486,35 @@ fun NaraMiniModelCard(
                     )
                 }
 
-                if (readyCount < naraPresets.size) {
+                if (onDownloadPair != null && (!thihaReady || !nilarReady)) {
+                    OutlinedButton(
+                        onClick = onDownloadPair,
+                        enabled = !anyDownloading,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("nara_download_pair_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = Gold300,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.nv_nara_download_pair_btn),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else if (readyCount < naraPresets.size) {
                     OutlinedButton(
                         onClick = onDownloadAllVoices,
                         enabled = !anyDownloading,
@@ -482,6 +542,35 @@ fun NaraMiniModelCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+            }
+            if (onDownloadPair != null && (!thihaReady || !nilarReady) && readyCount < naraPresets.size) {
+                OutlinedButton(
+                    onClick = onDownloadAllVoices,
+                    enabled = !anyDownloading,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, PurpleAccent400),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("nara_download_all_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.nv_nara_download_all_btn),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

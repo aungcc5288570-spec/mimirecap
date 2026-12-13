@@ -194,11 +194,13 @@ fun UploadSection(
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     manualGeminiState: ManualGeminiWorkflowState = ManualGeminiWorkflowState(),
     onOpenManualGeminiClick: () -> Unit = {},
+    onOpenChatGptManualClick: () -> Unit = onOpenManualGeminiClick,
     onSelectManualPromptPreset: (ManualAiPromptPreset) -> Unit = {},
     onSelectManualWebAiTarget: (ExternalWebAiTarget) -> Unit = {},
     onManualGeminiCopyMarked: (Boolean) -> Unit = {},
     onManualGeminiPastedChange: (String) -> Unit = {},
     onManualGeminiContinueClick: () -> Unit = {},
+    onManualGeminiAutoTimedContinueClick: () -> Unit = {},
     onManualGeminiStopClick: () -> Unit = {},
     onToggleManualChunkMode: (Boolean) -> Unit = {},
     onSelectManualChunkIndex: (Int) -> Unit = {},
@@ -519,18 +521,36 @@ fun UploadSection(
                             )
                         }
                         if (!isProcessing) {
-                            TextButton(
-                                onClick = onOpenManualGeminiClick,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("error_banner_manual_gemini_btn"),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.open_manual_gemini_fallback_btn),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Gold300,
-                                )
+                                TextButton(
+                                    onClick = onOpenChatGptManualClick,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("error_banner_manual_chatgpt_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.manual_chatgpt_open_btn),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldSuccessDark,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onOpenManualGeminiClick,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("error_banner_manual_gemini_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.open_manual_gemini_fallback_btn),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Gold300,
+                                    )
+                                }
                             }
                         }
                     }
@@ -583,35 +603,60 @@ fun UploadSection(
                 }
             }
 
-            // Alternative Manual Gemini Flow ("Gemini ဖြင့် ဘာသာပြန်ပါ" — Copy -> Paste -> Line Check -> Continue)
-            OutlinedButton(
-                onClick = onOpenManualGeminiClick,
-                enabled = !isProcessing && !isInspectingVideo,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.2.dp, PurpleAccent400.copy(alpha = 0.75f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = PurpleTintDark.copy(alpha = 0.45f),
-                    contentColor = PureWhite,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("manual_gemini_open_button"),
+            // Dual 1-Tap Manual Web AI Flow: ChatGPT & Manual Gemini (Copy -> Paste -> Auto-Timed / Exact Line Check -> Continue)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Translate,
-                    contentDescription = null,
-                    tint = Gold400,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.manual_gemini_open_btn),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Gold300,
-                )
+                OutlinedButton(
+                    onClick = onOpenChatGptManualClick,
+                    enabled = !isProcessing && !isInspectingVideo,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.2.dp, EmeraldSuccessDark.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = EmeraldTintDark.copy(alpha = 0.55f),
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("manual_chatgpt_open_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.manual_chatgpt_open_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onOpenManualGeminiClick,
+                    enabled = !isProcessing && !isInspectingVideo,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.2.dp, PurpleAccent400.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = PurpleTintDark.copy(alpha = 0.45f),
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("manual_gemini_open_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.manual_gemini_short_open_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             ManualGeminiTranslateCard(
@@ -625,6 +670,7 @@ fun UploadSection(
                 onToggleChunkMode = onToggleManualChunkMode,
                 onSelectChunkIndex = onSelectManualChunkIndex,
                 onToggleSpeakerContext = onToggleManualSpeakerContext,
+                onAutoTimedContinueClick = onManualGeminiAutoTimedContinueClick,
             )
 
             ZeroKeyFullAutoPipelineCard(
@@ -708,18 +754,36 @@ private fun ZeroKeyFullAutoPipelineCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    color = GoldTintDark,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.zero_key_pipeline_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                    Surface(
+                        color = GoldTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.zero_key_pipeline_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Surface(
+                        color = EmeraldTintDark,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.7f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.zero_key_pipeline_speed_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccessDark,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
 

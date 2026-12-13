@@ -50,6 +50,7 @@ data class AudioVideoSyncConfig(
     val envelopeFadeMs: Long = 320L,
     val originalPitchShift: Float = 1.0f,
     val antiFingerprintEqEnabled: Boolean = false,
+    val burnKaraokeSubtitlesInMp4: Boolean = false,
 ) {
     fun hasAudioFingerprintShield(): Boolean {
         return kotlin.math.abs(originalPitchShift - 1.0f) >= 0.015f || antiFingerprintEqEnabled

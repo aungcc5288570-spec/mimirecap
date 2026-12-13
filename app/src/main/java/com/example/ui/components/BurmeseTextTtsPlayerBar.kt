@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -25,10 +27,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,14 +41,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.NaraVoiceDownloadState
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.NeuralVoiceConfig
 import com.example.model.TtsPlaybackState
+import com.example.ui.theme.CrimsonErrorDark
+import com.example.ui.theme.CrimsonTintDark
 import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold400
 import com.example.ui.theme.GoldTintDark
@@ -71,12 +80,20 @@ fun BurmeseTextTtsPlayerBar(
     dropdownTestTag: String = "text_output_voice_dropdown",
     playButtonTestTag: String = "text_output_listen_play_btn",
     spinnerTestTag: String = "tts_loading_spinner",
+    isNaraFallbackReady: Boolean = false,
+    naraDownloadState: NaraVoiceDownloadState? = null,
+    onDownloadNaraOffline: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val selectedVoiceLabel = when (selectedVoice) {
         BurmeseVoiceProfile.THIHA -> stringResource(R.string.tts_voice_dropdown_thiha)
         BurmeseVoiceProfile.NILA -> stringResource(R.string.tts_voice_dropdown_nilar)
+    }
+    val recommendedNaraVoice = if (selectedVoice == BurmeseVoiceProfile.NILA) {
+        NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE
+    } else {
+        NeuralVoiceConfig.DEFAULT_NARA_VOICE_MALE
     }
 
     Surface(
@@ -87,13 +104,17 @@ fun BurmeseTextTtsPlayerBar(
             .fillMaxWidth()
             .testTag("burmese_text_tts_player_bar"),
     ) {
-        FlowRow(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
             Box {
                 OutlinedButton(
                     onClick = { menuExpanded = true },
@@ -304,6 +325,86 @@ fun BurmeseTextTtsPlayerBar(
                     }
                 }
             }
+            }
+
+            if (!ttsState.errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = CrimsonTintDark,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tts_error_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = CrimsonErrorDark,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = ttsState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonErrorDark,
+                            )
+                        }
+                        if (onDownloadNaraOffline != null && !isNaraFallbackReady) {
+                            if (naraDownloadState is NaraVoiceDownloadState.Downloading) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.nv_nara_downloading,
+                                        (naraDownloadState.progress * 100f).toInt(),
+                                        naraDownloadState.voiceId,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Gold300,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { naraDownloadState.progress.coerceIn(0f, 1f) },
+                                    color = Gold400,
+                                    trackColor = Obsidian950,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape),
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = { onDownloadNaraOffline(recommendedNaraVoice) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("tts_error_download_nara_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = Gold400,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.tts_download_nara_offline_btn,
+                                            recommendedNaraVoice,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Gold300,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!ttsState.statusNotice.isNullOrBlank()) {
                 Row(
@@ -315,7 +416,7 @@ fun BurmeseTextTtsPlayerBar(
                         text = ttsState.statusNotice,
                         style = MaterialTheme.typography.labelSmall,
                         color = Slate200,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

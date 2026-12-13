@@ -365,34 +365,42 @@ class NaraMiniModelManager private constructor(
 
     private fun fetchRepoTree(subPath: String): List<HfTreeEntry> {
         val cleanSub = subPath.trim('/')
-        val apiUrl = if (cleanSub.isEmpty()) {
-            "$HF_API_BASE/tree/main"
-        } else {
-            "$HF_API_BASE/tree/main/$cleanSub"
-        }
-        val req = Request.Builder()
-            .url(apiUrl)
-            .header("User-Agent", USER_AGENT)
-            .get()
-            .build()
-        downloadClient.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException("HuggingFace HTTP ${resp.code} listing $cleanSub")
+        var lastError: Throwable? = null
+        for (apiBase in listOf(HF_API_BASE, HF_MIRROR_API_BASE)) {
+            val apiUrl = if (cleanSub.isEmpty()) {
+                "$apiBase/tree/main"
+            } else {
+                "$apiBase/tree/main/$cleanSub"
             }
-            val arr = JSONArray(body)
-            val list = ArrayList<HfTreeEntry>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val path = obj.optString("path", "").trim()
-                val type = obj.optString("type", "").trim()
-                val size = obj.optLong("size", 0L)
-                if (path.isNotEmpty()) {
-                    list += HfTreeEntry(path = path, type = type, size = size)
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", USER_AGENT)
+                .get()
+                .build()
+            val attempt = runCatching {
+                downloadClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IOException("HuggingFace HTTP ${resp.code} listing $cleanSub")
+                    }
+                    val arr = JSONArray(body)
+                    val list = ArrayList<HfTreeEntry>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val path = obj.optString("path", "").trim()
+                        val type = obj.optString("type", "").trim()
+                        val size = obj.optLong("size", 0L)
+                        if (path.isNotEmpty()) {
+                            list += HfTreeEntry(path = path, type = type, size = size)
+                        }
+                    }
+                    list
                 }
             }
-            return list
+            attempt.getOrNull()?.let { return it }
+            lastError = attempt.exceptionOrNull()
         }
+        throw (lastError as? IOException ?: IOException(lastError?.message ?: "HuggingFace tree failed", lastError))
     }
 
     private fun downloadSingleFile(
@@ -406,72 +414,83 @@ class NaraMiniModelManager private constructor(
         ensureNotCancelled(voiceId)
         destFile.parentFile?.mkdirs()
         val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
-        val existingBytes = if (tmpFile.exists()) tmpFile.length() else 0L
+        var lastError: Throwable? = null
+        val trimmedPath = repoPath.trimStart('/')
 
-        val encodedUrl = "$HF_RESOLVE_BASE/${repoPath.trimStart('/')}"
-        val reqBuilder = Request.Builder()
-            .url(encodedUrl)
-            .header("User-Agent", USER_AGENT)
-            .get()
-        if (existingBytes > 0L) {
-            reqBuilder.header("Range", "bytes=$existingBytes-")
-        }
+        for (resolveBase in listOf(HF_RESOLVE_BASE, HF_MIRROR_RESOLVE_BASE)) {
+            ensureNotCancelled(voiceId)
+            val existingBytes = if (tmpFile.exists()) tmpFile.length() else 0L
+            val encodedUrl = "$resolveBase/$trimmedPath"
+            val reqBuilder = Request.Builder()
+                .url(encodedUrl)
+                .header("User-Agent", USER_AGENT)
+                .get()
+            if (existingBytes > 0L) {
+                reqBuilder.header("Range", "bytes=$existingBytes-")
+            }
 
-        val call = downloadClient.newCall(reqBuilder.build())
-        activeCalls[voiceId] = call
-        try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    if (resp.code == 416 && existingBytes > 0L) {
-                        tmpFile.delete()
+            val call = downloadClient.newCall(reqBuilder.build())
+            activeCalls[voiceId] = call
+            val attempt = runCatching {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        if (resp.code == 416 && existingBytes > 0L) {
+                            tmpFile.delete()
+                        }
+                        throw IOException("HTTP ${resp.code} downloading $label")
                     }
-                    throw IOException("HTTP ${resp.code} downloading $label")
-                }
-                val isResumed = resp.code == 206 && existingBytes > 0L
-                val body = resp.body ?: throw IOException("Empty response body for $label")
-                val bodyRemaining = body.contentLength().coerceAtLeast(0L)
-                val fileTotal = if (isResumed && bodyRemaining > 0L) existingBytes + bodyRemaining else bodyRemaining
-                val denom = maxOf(overallExpectedBytes, completedBefore + fileTotal, 1L)
+                    val isResumed = resp.code == 206 && existingBytes > 0L
+                    val body = resp.body ?: throw IOException("Empty response body for $label")
+                    val bodyRemaining = body.contentLength().coerceAtLeast(0L)
+                    val fileTotal = if (isResumed && bodyRemaining > 0L) existingBytes + bodyRemaining else bodyRemaining
+                    val denom = maxOf(overallExpectedBytes, completedBefore + fileTotal, 1L)
 
-                var writtenForFile = if (isResumed) existingBytes else 0L
-                var lastUiUpdateMs = 0L
+                    var writtenForFile = if (isResumed) existingBytes else 0L
+                    var lastUiUpdateMs = 0L
 
-                FileOutputStream(tmpFile, isResumed).use { fos ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            ensureNotCancelled(voiceId)
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            fos.write(buffer, 0, read)
-                            writtenForFile += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastUiUpdateMs >= 120L) {
-                                lastUiUpdateMs = now
-                                val overallDone = completedBefore + writtenForFile
-                                val frac = (overallDone.toFloat() / denom.toFloat()).coerceIn(0.02f, 0.99f)
-                                setVoiceState(
-                                    NaraVoiceDownloadState.Downloading(
-                                        voiceId = voiceId,
-                                        progress = frac,
-                                        downloadedBytes = overallDone,
-                                        totalBytes = denom,
-                                        currentFileLabel = label,
+                    FileOutputStream(tmpFile, isResumed).use { fos ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                ensureNotCancelled(voiceId)
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                fos.write(buffer, 0, read)
+                                writtenForFile += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastUiUpdateMs >= 120L) {
+                                    lastUiUpdateMs = now
+                                    val overallDone = completedBefore + writtenForFile
+                                    val frac = (overallDone.toFloat() / denom.toFloat()).coerceIn(0.02f, 0.99f)
+                                    setVoiceState(
+                                        NaraVoiceDownloadState.Downloading(
+                                            voiceId = voiceId,
+                                            progress = frac,
+                                            downloadedBytes = overallDone,
+                                            totalBytes = denom,
+                                            currentFileLabel = label,
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
-                }
-                if (destFile.exists()) destFile.delete()
-                if (!tmpFile.renameTo(destFile)) {
-                    tmpFile.copyTo(destFile, overwrite = true)
-                    tmpFile.delete()
+                    if (destFile.exists()) destFile.delete()
+                    if (!tmpFile.renameTo(destFile)) {
+                        tmpFile.copyTo(destFile, overwrite = true)
+                        tmpFile.delete()
+                    }
                 }
             }
-        } finally {
             activeCalls.remove(voiceId, call)
+            if (attempt.isSuccess) return
+            val err = attempt.exceptionOrNull()
+            if (err is CancellationException || cancelledVoices.contains(voiceId)) {
+                throw (err ?: CancellationException("Download cancelled for $voiceId"))
+            }
+            lastError = err
         }
+        throw (lastError as? IOException ?: IOException(lastError?.message ?: "Failed downloading $label", lastError))
     }
 
     private fun extractNaraArchive(archiveFile: File, voiceDir: File) {
@@ -514,6 +533,8 @@ class NaraMiniModelManager private constructor(
         const val HF_REPO_ID = "YeeNyunn/nara-mini-v1"
         private const val HF_API_BASE = "https://huggingface.co/api/models/$HF_REPO_ID"
         private const val HF_RESOLVE_BASE = "https://huggingface.co/$HF_REPO_ID/resolve/main"
+        private const val HF_MIRROR_API_BASE = "https://hf-mirror.com/api/models/$HF_REPO_ID"
+        private const val HF_MIRROR_RESOLVE_BASE = "https://hf-mirror.com/$HF_REPO_ID/resolve/main"
         private const val ROOT_DIR_NAME = "nara_mini_v1"
         private const val USER_AGENT = "MiniRecapStudio-Android/1.0"
 

@@ -19,12 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -179,6 +180,7 @@ fun ToolsDirectoryTab(
     onSelectTool: (DashboardTool) -> Unit,
     onOpenEpisodeSplitter: () -> Unit = {},
     onOpenViralPreCheck: () -> Unit = {},
+    onOpenBatchAutoQueue: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -282,7 +284,7 @@ fun ToolsDirectoryTab(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FactCheck,
+                        imageVector = Icons.AutoMirrored.Rounded.FactCheck,
                         contentDescription = stringResource(R.string.precheck_studio_title),
                         tint = EmeraldSuccessDark,
                         modifier = Modifier.size(22.dp),
@@ -308,6 +310,61 @@ fun ToolsDirectoryTab(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
                     tint = EmeraldSuccessDark,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = PurpleCardElevated,
+            border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.72f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onOpenBatchAutoQueue)
+                .testTag("tools_tab_batch_queue_card"),
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PurpleTintDark),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = stringResource(R.string.batch_queue_title),
+                        tint = Gold400,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.batch_queue_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                    Text(
+                        text = stringResource(R.string.batch_queue_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = Gold400,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -834,6 +891,7 @@ fun AccountTab(
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
     onDownloadAllNaraVoices: () -> Unit = {},
+    onDownloadNaraPair: (() -> Unit)? = null,
     onCancelNaraDownload: (String) -> Unit = {},
     onDeleteNaraVoice: (String) -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
@@ -1209,6 +1267,7 @@ fun AccountTab(
             onSelectNaraVoice = onSelectNaraVoice,
             onDownloadNaraVoice = onDownloadNaraVoice,
             onDownloadAllNaraVoices = onDownloadAllNaraVoices,
+            onDownloadNaraPair = onDownloadNaraPair,
             onCancelNaraDownload = onCancelNaraDownload,
             onDeleteNaraVoice = onDeleteNaraVoice,
         )

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -85,6 +86,7 @@ import com.example.model.AutoHighlightConfig
 import com.example.model.AutoHighlightUiState
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.CapCutCaptionPreset
 import com.example.model.ClimaxIntroPlan
 import com.example.model.ContentSegment
 import com.example.model.DeviceSaveState
@@ -97,6 +99,7 @@ import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePreset
+import com.example.model.NeuralVoicePresets
 import com.example.model.PacingMismatchStrategy
 import com.example.model.RecapResult
 import com.example.model.ScriptNarrativeTone
@@ -106,6 +109,7 @@ import com.example.model.SmartFairUseReport
 import com.example.model.SocialKitUiState
 import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
+import com.example.model.SubtitleStyleConfig
 import com.example.model.SyncTimelineReport
 import com.example.model.TtsPlaybackState
 import com.example.model.ViralScriptConfig
@@ -286,6 +290,9 @@ fun ResultSection(
     onCancelMuxExport: () -> Unit = {},
     activeClimaxIntroPlan: ClimaxIntroPlan? = null,
     onToggleAutoClimaxIntro: () -> Unit = {},
+    subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
+    onApplyQuickKaraokePreset: (CapCutCaptionPreset) -> Unit = {},
+    onToggleBurnKaraokeInMp4: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -556,6 +563,15 @@ fun ResultSection(
                     onOpenVoiceSettings = onOpenApiKeySettings,
                 )
 
+                // Word-by-Word Viral Karaoke Subtitles Quick Card (#2)
+                WordByWordViralKaraokeQuickCard(
+                    subtitleStyle = subtitleStyle,
+                    burnInMp4Enabled = syncConfig.burnKaraokeSubtitlesInMp4,
+                    onSelectPreset = onApplyQuickKaraokePreset,
+                    onToggleBurnInMp4 = onToggleBurnKaraokeInMp4,
+                    onOpenTimelineEditor = onOpenTimelineEditor,
+                )
+
                 // Audio-Video Sync Studio (Timeline alignment, ducking, preview & MP4 muxing)
                 AudioVideoSyncPanel(
                     result = result,
@@ -634,6 +650,19 @@ fun ResultSection(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                val recommendedNaraVoice = if (selectedVoice == BurmeseVoiceProfile.NILA) {
+                    NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE
+                } else {
+                    NeuralVoiceConfig.DEFAULT_NARA_VOICE_MALE
+                }
+                val isMatchingNaraReady = neuralVoiceConfig.readyNaraVoices.any { candidate ->
+                    NeuralVoicePresets.isFemaleVoice(
+                        NeuralVoiceEngineType.NARA_MINI,
+                        candidate,
+                        selectedVoice == BurmeseVoiceProfile.NILA,
+                    ) == (selectedVoice == BurmeseVoiceProfile.NILA)
+                }
+
                 BurmeseTextTtsPlayerBar(
                     selectedVoice = selectedVoice,
                     ttsState = ttsState,
@@ -641,6 +670,9 @@ fun ResultSection(
                     onSelectVoice = onSelectVoice,
                     onSelectEdgeVoice = onSelectStrictEdgeVoice,
                     onTogglePlayAudio = onToggleStrictEdgeListen,
+                    isNaraFallbackReady = isMatchingNaraReady,
+                    naraDownloadState = naraDownloadStates[recommendedNaraVoice],
+                    onDownloadNaraOffline = onDownloadNaraVoice,
                 )
 
                 val displayEditableCues = editableCues.ifEmpty { result.srtCues }
@@ -771,6 +803,9 @@ fun ResultSection(
                     onSendToSegments = onApplyGeminiTextToSegments,
                     onSpeakOutput = onSpeakGeminiText,
                     onOpenApiKeySettings = onOpenApiKeySettings,
+                    isNaraFallbackReady = isMatchingNaraReady,
+                    naraDownloadState = naraDownloadStates[recommendedNaraVoice],
+                    onDownloadNaraOffline = onDownloadNaraVoice,
                 )
 
                 // Viral Hook Reasoning & Script Doctor AI
@@ -1189,6 +1224,7 @@ private fun TtsListenPanel(
                 onSelectEdgeVoice = onSelectEdgeVoice,
                 onSelectGeminiVoice = onSelectGeminiVoice,
                 isPreviewSpeaking = ttsState.isSpeaking,
+                isPreviewLoading = ttsState.isLoading,
                 onPreviewVoice = onPreviewVoiceSample,
                 onSelectPresetAndPreview = onSelectPresetAndPreview,
                 naraDownloadStates = naraDownloadStates,
@@ -1678,6 +1714,35 @@ private fun TtsListenPanel(
                 AudioOutputUiState.Idle -> Unit
             }
 
+            if (!ttsState.errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = CrimsonTintDark,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tts_listen_panel_error_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = CrimsonErrorDark,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = ttsState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrimsonErrorDark,
+                        )
+                    }
+                }
+            }
+
             if (!ttsState.statusNotice.isNullOrBlank()) {
                 Text(
                     text = ttsState.statusNotice,
@@ -1997,6 +2062,9 @@ private fun GeminiTextStudioPanel(
     onSendToSegments: () -> Unit,
     onSpeakOutput: () -> Unit,
     onOpenApiKeySettings: () -> Unit,
+    isNaraFallbackReady: Boolean = false,
+    naraDownloadState: NaraVoiceDownloadState? = null,
+    onDownloadNaraOffline: ((String) -> Unit)? = null,
 ) {
     val readyGemini = apiKeyState.readyGeminiSlotCount
     val hasGemini = readyGemini > 0 || apiKeyState.geminiSource != ApiKeySource.NONE
@@ -2283,6 +2351,9 @@ private fun GeminiTextStudioPanel(
                                 dropdownTestTag = "gemini_text_voice_dropdown",
                                 playButtonTestTag = "gemini_listen_output_button",
                                 spinnerTestTag = "gemini_tts_loading_spinner",
+                                isNaraFallbackReady = isNaraFallbackReady,
+                                naraDownloadState = naraDownloadState,
+                                onDownloadNaraOffline = onDownloadNaraOffline,
                             )
 
                             FlowRow(

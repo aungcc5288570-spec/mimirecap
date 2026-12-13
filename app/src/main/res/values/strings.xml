@@ -828,17 +828,22 @@
 
     <!-- Nara Mini v1 Offline Burmese/English Neural TTS -->
     <string name="nv_nara_box_title">Nara Mini v1 (Kokoro Burmese + English • Offline ONNX)</string>
-    <string name="nv_nara_box_subtitle">Hugging Face (YeeNyunn/nara-mini-v1) မှ 24kHz မြန်မာ/အင်္ဂလိပ် ONNX Model ကို ဒေါင်းလုဒ်ဆွဲပြီး Internet မလို Offline ဖတ်နိုင်သည်</string>
+    <string name="nv_nara_box_subtitle">Hugging Face (YeeNyunn/nara-mini-v1) မှ 24kHz မြန်မာ/အင်္ဂလိပ် ONNX Model (သီဟ ♂ → ကိုဗညား / ထက်မြတ်၊ နီလာ ♀ → ရွှန်း / သဇင်) ကို ဒေါင်းလုဒ်ဆွဲပြီး Internet မလို Offline ဖတ်နိုင်သည်</string>
+    <string name="nv_nara_thiha_offline_note">သီဟ (♂ Male) Offline အတွက် ကိုဗညား / ထက်မြတ်၊ နီလာ (♀ Female) Offline အတွက် ရွှန်း / သဇင် ကို အသုံးပြုပါသည်</string>
     <string name="nv_nara_badge_ready">Offline Ready ✓</string>
     <string name="nv_nara_badge_not_downloaded">Download Needed</string>
     <string name="nv_nara_download_btn">Download Voice Model (%1$s)</string>
+    <string name="nv_nara_download_pair_btn">Thiha ♂ + Nilar ♀ Pair</string>
     <string name="nv_nara_download_all_btn">All 4 Voices Download</string>
     <string name="nv_nara_downloading">Model ဒေါင်းလုဒ်ဆွဲနေသည်… %1$d%% (%2$s)</string>
     <string name="nv_nara_cancel_btn">Cancel</string>
     <string name="nv_nara_delete_cd">Delete downloaded Nara Mini voice model</string>
-    <string name="nv_nara_fallback_banner">Nara Mini "%1$s" Model မဆွဲရသေးပါ — အပေါ်မှ Download နှိပ်ပါ (လက်ရှိတွင် Edge Free ဖြင့် ယာယီဖတ်ပေးနေသည်)</string>
+    <string name="nv_nara_fallback_banner">Nara Mini "%1$s" Model မဆွဲရသေးပါ — Download နှိပ်ပါ (လက်ရှိတွင် Edge Free ဖြင့် ယာယီဖတ်ပေးနေသည်)</string>
     <string name="nv_nara_download_success">Nara Mini "%1$s" Offline Model ဒေါင်းလုဒ် ပြီးဆုံးပါပြီ ✓</string>
+    <string name="nv_nara_pair_success">Thiha ♂ (ko-banyar) + Nilar ♀ (shoon) Offline Model ၂ ခုလုံး ဒေါင်းလုဒ်ပြီးဆုံးပါပြီ ✓</string>
     <string name="nv_nara_download_failed">Nara Mini Model ဒေါင်းလုဒ် မအောင်မြင်ပါ (%1$s)</string>
+    <string name="nv_nara_offline_fallback_notice">Edge TTS မရ၍ Offline Nara Mini (%1$s) ဖြင့် ဖတ်ပေးနေသည်</string>
+    <string name="tts_download_nara_offline_btn">Offline Nara Mini (%1$s) ဒေါင်းလုဒ်ဆွဲမည်</string>
 
     <!-- Manual Gemini / ChatGPT / Web AI Copy -> Paste -> Line Check -> Continue Flow -->
     <string name="manual_gemini_open_btn">Copy ပြီး Gemini / ChatGPT / Web AI ဖွင့်မည်</string>
@@ -897,8 +902,9 @@
 
     <!-- Zero-Key Full Auto Pipeline & Auto 3s Viral Climax Intro -->
     <string name="zero_key_pipeline_title">Zero-Key Auto Studio (Key မလိုဘဲ ၁ ချက်တည်း အစ-အဆုံး)</string>
-    <string name="zero_key_pipeline_subtitle">Video ကြည့်+နားထောင် Recap ➔ 🔥 3s Climax Intro ➔ မြန်မာအသံ ➔ Synced MP4 ကို Key မလိုဘဲ အလိုအလျောက် ထုတ်ပေးမည်</string>
+    <string name="zero_key_pipeline_subtitle">Video ကြည့်+နားထောင် (၅ မိနစ်/ဗီဒီယိုအပြည့်) ➔ 🔥 3s Climax Intro ➔ မြန်မာအသံ ➔ Synced MP4 ကို Key မလိုဘဲ အမြန် (~၃ မိနစ်အတွင်း) ထုတ်ပေးမည်</string>
     <string name="zero_key_pipeline_badge">NO KEY AUTO</string>
+    <string name="zero_key_pipeline_speed_badge">⚡ 5 Min ➔ &lt;3 Min Fast</string>
     <string name="zero_key_pipeline_start_btn">⚡ Key မလိုဘဲ အစ-အဆုံး ထုတ်မည်</string>
     <string name="zero_key_pipeline_running_btn">အလိုအလျောက် ထုတ်လုပ်နေသည်…</string>
     <string name="zero_key_pipeline_cancel_btn">ရပ်မည်</string>
@@ -960,4 +966,41 @@
     <string name="tts_voice_dropdown_nilar">Nilar (Female)</string>
     <string name="tts_listen_play_audio_btn">Listen / Play Audio</string>
     <string name="tts_generating_audio_spinner">Generating Audio…</string>
+    <string name="manual_chatgpt_open_btn">💬 ChatGPT ဖြင့် Recap</string>
+    <string name="manual_gemini_short_open_btn">✨ Manual Gemini</string>
+    <string name="manual_gemini_auto_timed_btn">⚡ Auto-Timing ညှိပြီး ဆက်လုပ်မည် (%1$d ပိုဒ်)</string>
+    <string name="manual_gemini_auto_timed_hint">စာကြောင်းအရေအတွက် ကွာဟနေသော်လည်း ဗီဒီယို Timeline တစ်ခုလုံးတွင် Auto ညှိပြီး ချက်ချင်းသုံးနိုင်သည်</string>
+    <string name="msg_auto_recap_offline_used">API Key မလိုသော On-Device Auto Recap ဖြင့် ဗီဒီယိုတစ်ခုလုံးကို ထုတ်ပေးပြီးပါပြီ ✓</string>
+    <string name="msg_auto_recap_geo_fallback_used">Region / API ကန့်သတ်ချက်ကြောင့် Offline Auto Recap စနစ်ဖြင့် ဗီဒီယိုတစ်ခုလုံးကို အလိုအလျောက် ထုတ်ပေးပြီးပါပြီ ✓</string>
+
+    <!-- Word-by-Word Viral Karaoke Quick Card & Batch Auto-Queue (#1 & #2) -->
+    <string name="karaoke_quick_applied_msg">✨ %1$s Karaoke စာတန်း Style ကို အသုံးပြုပြီးပါပြီ</string>
+    <string name="karaoke_quick_title">✨ Word-by-Word Viral Karaoke Subtitles</string>
+    <string name="karaoke_quick_subtitle">စကားလုံးတစ်လုံးချင်း Pop &amp; Pill ခုန်ထွက်သော Reels/TikTok စာတန်းထိုး</string>
+    <string name="karaoke_quick_burn_toggle">MP4 Export ထုတ်ရာတွင် Karaoke စာတန်းကို ဗီဒီယိုထဲ Burn-In ထည့်မည်</string>
+    <string name="karaoke_quick_open_editor_btn">Timeline Studio တွင် စိတ်ကြိုက်ပြင်မည်</string>
+
+    <string name="batch_queue_title">⚡ Batch Auto-Queue &amp; Background Export</string>
+    <string name="batch_queue_subtitle">ဗီဒီယိုအများကြီးကို တစ်ခါတည်းတန်းစီပြီး Screen ပိတ်ထားလည်း Notification Bar မှ နောက်ကွယ်မှာ အလိုအလျောက် Recap + MP4 ထုတ်ပေးသည်</string>
+    <string name="batch_queue_home_badge">MULTI-EPISODE • BACKGROUND SERVICE</string>
+    <string name="batch_queue_pick_videos_btn">ဗီဒီယိုများ ရွေးထည့်မယ် (Multi)</string>
+    <string name="batch_queue_add_current_btn">လက်ရှိ ဗီဒီယို/URL ထည့်မယ်</string>
+    <string name="batch_queue_start_btn">🚀 Queue အားလုံး Background စတင်မည် (%1$d)</string>
+    <string name="batch_queue_stop_btn">⏹ Background Batch ရပ်မည်</string>
+    <string name="batch_queue_retry_failed_btn">မအောင်မြင်သည်များ ပြန်စမည်</string>
+    <string name="batch_queue_clear_done_btn">ပြီးသည်များ ရှင်းမယ်</string>
+    <string name="batch_queue_empty_title">Batch Queue ထဲတွင် ဗီဒီယို မရှိသေးပါ</string>
+    <string name="batch_queue_empty_body">အပေါ်ခလုတ်မှ ဗီဒီယိုဖိုင် ၁ ခုထက်မက ရွေးထည့်ပါ — စက် Screen ပိတ်သွားလည်း Foreground Service ဖြင့် ဆက်လက်ထုတ်ပေးပါမည်။</string>
+    <string name="batch_queue_item_pending">စောင့်ဆိုင်းနေသည် (Queued)</string>
+    <string name="batch_queue_added_videos_msg">Batch Queue ထဲသို့ ဗီဒီယို %1$d ခု ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="batch_queue_empty_pending_msg">စတင်ရန် Pending ဗီဒီယို အနည်းဆုံး ၁ ခု ထည့်သွင်းပါ</string>
+    <string name="batch_queue_starting_msg">Batch Queue ဗီဒီယို %1$d ခု စတင်နေသည်…</string>
+    <string name="batch_queue_cancelled_msg">Batch Auto-Queue ကို ရပ်တန့်လိုက်ပါပြီ</string>
+    <string name="batch_queue_completed_summary">Batch Queue ပြီးဆုံး: %1$d/%2$d အောင်မြင် (Failed: %3$d)</string>
+    <string name="batch_queue_config_climax">🔥 Auto 3s Viral Climax Intro</string>
+    <string name="batch_queue_config_kenburns">🎥 Auto Ken Burns + Beat Punch-Zoom</string>
+    <string name="batch_queue_config_hardsub">🔍 Auto Hardsub Spotter (မူရင်းစာတန်း Blur)</string>
+    <string name="batch_queue_config_karaoke">✨ Burn-In Word-by-Word Viral Karaoke</string>
+    <string name="batch_queue_config_autosave">💾 ပြီးတိုင်း Gallery (Movies/MiniRecap) သို့ Auto Save</string>
+    <string name="batch_queue_banner_running">⚡ Batch Auto-Queue Running (%1$d/%2$d) — ကြည့်ရန် နှိပ်ပါ</string>
 </resources>

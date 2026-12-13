@@ -42,6 +42,7 @@ import com.example.data.InlineScriptSrtEditorEngine
 import com.example.data.KenBurnsMotionEngine
 import com.example.data.KenBurnsMotionStore
 import com.example.data.LocalApiKeyStore
+import com.example.data.LocalAutoRecapEngine
 import com.example.data.LongFormRecapEngine
 import com.example.data.ManualGeminiTranslateEngine
 import com.example.data.MiniRecapDatabase
@@ -50,6 +51,7 @@ import com.example.data.NaraVoiceDownloadState
 import com.example.data.NeuralHybridTtsSpeaker
 import com.example.data.NeuralVoiceEngine
 import com.example.data.NeuralVoiceStore
+import com.example.data.PcmAudioData
 import com.example.data.PcmWavUtils
 import com.example.data.PlaceholderRecapAiRepository
 import com.example.data.ProjectDraftRepository
@@ -93,14 +95,23 @@ import com.example.model.AppUpdateUiState
 import com.example.model.BatchExportedPartItem
 import com.example.model.PartBadgeOverlayConfig
 import com.example.model.SplitExportDurationPreset
+import com.example.data.AnimatedCaptionEngine
+import com.example.model.AudioEnergyBucket
 import com.example.model.AudioOutputUiState
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.AutoHighlightConfig
 import com.example.model.AutoHighlightUiState
+import com.example.model.BatchAutoQueueState
+import com.example.model.BatchQueueConfig
+import com.example.model.BatchQueueItem
+import com.example.model.BatchQueueItemStatus
+import com.example.model.BatchQueueSourceKind
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CanvasAspectRatio
+import com.example.model.CapCutCaptionPreset
+import com.example.model.CaptionAnimationStyle
 import com.example.model.ClonedVoiceEntry
 import com.example.model.ContentSegment
 import com.example.model.CopyrightShieldConfig
@@ -188,9 +199,15 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "MiniRecapViewModel"
 private const val PREF_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
@@ -540,6 +557,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private val _zeroKeyPipelineState = MutableStateFlow(ZeroKeyAutoPipelineState())
     val zeroKeyPipelineState: StateFlow<ZeroKeyAutoPipelineState> = _zeroKeyPipelineState.asStateFlow()
+
+    private val _batchQueueState = MutableStateFlow(BatchAutoQueueState())
+    val batchQueueState: StateFlow<BatchAutoQueueState> = _batchQueueState.asStateFlow()
 
     private var currentDraftId: String = java.util.UUID.randomUUID().toString()
     private var autoSaveJob: Job? = null
@@ -1531,15 +1551,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }
         }
 
-        if (repository == null && !hasAnyAiBackend()) {
-            val msg = app.getString(R.string.err_gemini_key_required)
-            _uiState.value = RecapUiState.Error(msg)
-            _snackbarEvents.tryEmit(msg)
-            return
-        }
-
+        val useDirectOfflineAuto = repository == null && !hasAnyAiBackend()
         val activeRepository = resolveRepository()
-        val writerLabel = resolveWriterLabel()
+        val writerLabel = if (useDirectOfflineAuto) "No-Key Auto Analyzer" else resolveWriterLabel()
 
         recapProcessingJob?.cancel()
         recapProcessingJob = viewModelScope.launch {
@@ -1601,20 +1615,30 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
 
                 val speakerSummary = resolveSpeakerContextSummary(finalRequest)
-                val result = activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
-                    val chunkMeta = ChunkProgressAndSpeakerEngine.parseChunkProgressMeta(detail, stage, progress)
-                    val cleanDetail = ChunkProgressAndSpeakerEngine.stripStructuredChunkMarker(detail)
-                    _uiState.value = RecapUiState.Processing(
-                        stage = stage,
-                        progress = progress,
-                        statusDetail = cleanDetail,
-                        completedChunks = chunkMeta.completedChunks,
-                        totalChunks = chunkMeta.totalChunks,
-                        currentChunkIndex = chunkMeta.currentChunkIndex,
-                        writerLabel = writerLabel,
-                        speakerContextSummary = speakerSummary,
-                    )
-                }
+                var fellBackToOfflineAuto = false
+                val result = generateRecapWithZeroKeyAutoFallback(
+                    request = finalRequest,
+                    activeRepository = activeRepository,
+                    forceOfflineAuto = useDirectOfflineAuto,
+                    onFallbackTriggered = { reason ->
+                        fellBackToOfflineAuto = true
+                        _snackbarEvents.tryEmit(reason)
+                    },
+                    onProgressDetail = { stage, progress, detail ->
+                        val chunkMeta = ChunkProgressAndSpeakerEngine.parseChunkProgressMeta(detail, stage, progress)
+                        val cleanDetail = ChunkProgressAndSpeakerEngine.stripStructuredChunkMarker(detail)
+                        _uiState.value = RecapUiState.Processing(
+                            stage = stage,
+                            progress = progress,
+                            statusDetail = cleanDetail,
+                            completedChunks = chunkMeta.completedChunks,
+                            totalChunks = chunkMeta.totalChunks,
+                            currentChunkIndex = chunkMeta.currentChunkIndex,
+                            writerLabel = if (fellBackToOfflineAuto) "No-Key Auto Analyzer" else writerLabel,
+                            speakerContextSummary = speakerSummary,
+                        )
+                    },
+                )
                 _rawSuccessResult = result
                 _initialRawSuccessResult = result
                 _editableCues.value = InlineScriptSrtEditorEngine.ensureAlignedCues(result)
@@ -1625,6 +1649,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     _snackbarEvents.tryEmit(
                         finalResult.limitNoticeMessage ?: app.getString(R.string.msg_recap_15min_limit_warning)
                     )
+                } else if (useDirectOfflineAuto) {
+                    _snackbarEvents.tryEmit(app.getString(R.string.msg_auto_recap_offline_used))
                 }
                 _segmentSourceDraft.value = finalResult.fullScript
                 _contentSegments.value = SrtFormatter.splitContentIntoSegments(
@@ -1661,6 +1687,55 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
                 _uiState.value = RecapUiState.Error(uiError)
             }
+        }
+    }
+
+    private suspend fun generateRecapWithZeroKeyAutoFallback(
+        request: RecapRequest,
+        activeRepository: RecapAiRepository,
+        forceOfflineAuto: Boolean,
+        precomputedAudioBuckets: List<AudioEnergyBucket>? = null,
+        onScannedAudioBuckets: ((List<AudioEnergyBucket>) -> Unit)? = null,
+        onFallbackTriggered: (String) -> Unit = {},
+        onProgressDetail: (ProcessingStage, Float, String?) -> Unit,
+    ): RecapResult {
+        val app = getApplication<Application>()
+        if (forceOfflineAuto) {
+            return LocalAutoRecapEngine.generateOfflineAutoRecap(
+                request = request,
+                context = app,
+                precomputedAudioBuckets = precomputedAudioBuckets,
+                onScannedAudioBuckets = onScannedAudioBuckets,
+                onProgressDetail = onProgressDetail,
+            )
+        }
+        return try {
+            activeRepository.generateLongFormRecap(request, onProgressDetail)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Preserve explicit custom test/injected repository failures while rescuing real Gemini blocks/missing keys
+            if (repository != null) throw e
+            val isRecoverableZeroKeyCase = GeminiRecapAiRepository.isGeoLocationBlockedError(e) ||
+                GeminiRecapAiRepository.isGeminiKeyLimitOrAuthError(e) ||
+                GeminiRecapAiRepository.isModelOverloadedOrUnavailableError(e) ||
+                e is java.io.IOException ||
+                e is IllegalStateException
+            if (!isRecoverableZeroKeyCase) throw e
+
+            val notice = if (GeminiRecapAiRepository.isGeoLocationBlockedError(e)) {
+                app.getString(R.string.msg_auto_recap_geo_fallback_used)
+            } else {
+                app.getString(R.string.msg_auto_recap_offline_used)
+            }
+            onFallbackTriggered(notice)
+            LocalAutoRecapEngine.generateOfflineAutoRecap(
+                request = request,
+                context = app,
+                precomputedAudioBuckets = precomputedAudioBuckets,
+                onScannedAudioBuckets = onScannedAudioBuckets,
+                onProgressDetail = onProgressDetail,
+            )
         }
     }
 
@@ -1934,15 +2009,55 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun downloadNaraPairModels() {
+        val app = getApplication<Application>()
+        val pairVoices = listOf(
+            NeuralVoiceConfig.DEFAULT_NARA_VOICE_MALE,
+            NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE,
+        )
+        viewModelScope.launch {
+            var lastError: Throwable? = null
+            for (voiceId in pairVoices) {
+                if (!naraMiniManager.isVoiceReady(voiceId)) {
+                    val res = naraMiniManager.downloadVoice(voiceId)
+                    if (res.isFailure) {
+                        val err = res.exceptionOrNull()
+                        if (err is kotlinx.coroutines.CancellationException) break
+                        lastError = err
+                    }
+                }
+            }
+            val ready = naraMiniManager.getReadyVoices()
+            neuralVoiceStore.updateReadyNaraVoices(ready)
+            if (pairVoices.all { it in ready }) {
+                val activeNara = if (_selectedVoice.value == BurmeseVoiceProfile.NILA) {
+                    NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE
+                } else {
+                    NeuralVoiceConfig.DEFAULT_NARA_VOICE_MALE
+                }
+                neuralVoiceStore.selectNaraVoice(activeNara)
+                neuralVoiceStore.selectEngine(NeuralVoiceEngineType.NARA_MINI)
+                invalidateVoiceOutputs()
+                _snackbarEvents.tryEmit(app.getString(R.string.nv_nara_pair_success))
+            } else if (lastError != null) {
+                _snackbarEvents.tryEmit(
+                    app.getString(R.string.nv_nara_download_failed, lastError.message ?: "Network error")
+                )
+            }
+        }
+    }
+
     fun downloadAllNaraVoiceModels() {
         val app = getApplication<Application>()
         viewModelScope.launch {
+            var lastError: Throwable? = null
             for (voiceId in NaraMiniModelManager.SUPPORTED_VOICES) {
                 if (!naraMiniManager.isVoiceReady(voiceId)) {
                     val res = naraMiniManager.downloadVoice(voiceId)
                     if (res.isFailure) {
                         val err = res.exceptionOrNull()
                         if (err is kotlinx.coroutines.CancellationException) break
+                        lastError = err
                     }
                 }
             }
@@ -1952,6 +2067,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 neuralVoiceStore.selectEngine(NeuralVoiceEngineType.NARA_MINI)
                 invalidateVoiceOutputs()
                 _snackbarEvents.tryEmit(app.getString(R.string.nv_nara_download_success, "${ready.size}/4"))
+            } else if (lastError != null) {
+                _snackbarEvents.tryEmit(
+                    app.getString(R.string.nv_nara_download_failed, lastError.message ?: "Network error")
+                )
             }
         }
     }
@@ -2510,61 +2629,95 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val rate = _ttsSpeechRate.value
         val pitch = _ttsPitch.value
         val hybridSpeaker = activeTtsSpeaker as? NeuralHybridTtsSpeaker
+        val allowParallel = baseConfigSnapshot.engine != NeuralVoiceEngineType.DEVICE_TTS && castAssignments.size > 1
 
-        castAssignments.forEachIndexed { idx, assignment ->
-            val segWavFile = File(outDir, "tts_seg_${idx}.wav")
-            val segMp3File = File(outDir, "tts_seg_${idx}.mp3")
-            try {
-                var synthesized = com.example.data.SynthesizedAudioFiles(null, null)
-                var lastSegErr: Throwable? = null
-                for (attempt in 1..2) {
-                    if (attempt > 1) delay(220L)
-                    val attemptRes = runCatching {
-                        withContext(Dispatchers.IO) {
-                            if (hybridSpeaker != null) {
-                                hybridSpeaker.synthesizeCueToMp3AndWav(
-                                    text = assignment.text,
-                                    utteranceId = "synth_audio_out_${idx}_$attempt",
-                                    outWavFile = segWavFile,
-                                    outMp3File = segMp3File,
-                                    profile = assignment.profile,
-                                    speechRateMultiplier = rate,
-                                    pitchMultiplier = pitch,
-                                    configOverride = assignment.config,
-                                    devicePitchMultiplier = assignment.devicePitchMultiplier,
-                                    deviceRateMultiplier = assignment.deviceRateMultiplier,
-                                )
-                            } else {
-                                val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
-                                    text = assignment.text,
-                                    utteranceId = "synth_audio_out_${idx}_$attempt",
-                                    outFile = segWavFile,
-                                    profile = assignment.profile,
-                                    speechRateMultiplier = rate,
-                                    pitchMultiplier = pitch,
-                                )
-                                com.example.data.SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+        val orderedSegments = Array<Pair<PcmAudioData, ByteArray?>?>(castAssignments.size) { null }
+        val completedCount = AtomicInteger(0)
+        val synthSemaphore = Semaphore(if (allowParallel) 5 else 1)
+
+        try {
+            coroutineScope {
+                castAssignments.mapIndexed { idx, assignment ->
+                    async {
+                        synthSemaphore.withPermit {
+                            val segWavFile = File(outDir, "tts_seg_${idx}_${System.nanoTime()}.wav")
+                            val segMp3File = File(outDir, "tts_seg_${idx}_${System.nanoTime()}.mp3")
+                            try {
+                                var synthesized = com.example.data.SynthesizedAudioFiles(null, null)
+                                var lastSegErr: Throwable? = null
+                                for (attempt in 1..2) {
+                                    if (attempt > 1) delay(180L)
+                                    val attemptRes = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            if (hybridSpeaker != null) {
+                                                hybridSpeaker.synthesizeCueToMp3AndWav(
+                                                    text = assignment.text,
+                                                    utteranceId = "synth_audio_out_${idx}_$attempt",
+                                                    outWavFile = segWavFile,
+                                                    outMp3File = segMp3File,
+                                                    profile = assignment.profile,
+                                                    speechRateMultiplier = rate,
+                                                    pitchMultiplier = pitch,
+                                                    configOverride = assignment.config,
+                                                    devicePitchMultiplier = assignment.devicePitchMultiplier,
+                                                    deviceRateMultiplier = assignment.deviceRateMultiplier,
+                                                )
+                                            } else {
+                                                val wav = activeTtsSpeaker.synthesizeCueToWavTuned(
+                                                    text = assignment.text,
+                                                    utteranceId = "synth_audio_out_${idx}_$attempt",
+                                                    outFile = segWavFile,
+                                                    profile = assignment.profile,
+                                                    speechRateMultiplier = rate,
+                                                    pitchMultiplier = pitch,
+                                                )
+                                                com.example.data.SynthesizedAudioFiles(wavFile = wav, mp3File = null)
+                                            }
+                                        }
+                                    }
+                                    val res = attemptRes.getOrNull()
+                                    if (res?.wavFile != null && res.wavFile.exists() && res.wavFile.length() > 44L) {
+                                        synthesized = res
+                                        break
+                                    }
+                                    lastSegErr = attemptRes.exceptionOrNull()
+                                }
+
+                                val wavFile = synthesized.wavFile?.takeIf { it.exists() && it.length() > 44L }
+                                    ?: throw (lastSegErr ?: IllegalStateException("Audio synthesis dropped segment ${idx + 1}/${castAssignments.size}"))
+
+                                val parsed = withContext(Dispatchers.IO) {
+                                    PcmWavUtils.parseWavPcm(wavFile.readBytes())
+                                }
+                                require(parsed.samplesMono.isNotEmpty()) {
+                                    "Decoded empty PCM samples on segment ${idx + 1}/${castAssignments.size}"
+                                }
+
+                                val mp3Bytes = synthesized.mp3File
+                                    ?.takeIf { allChunksHaveMp3 && it.exists() && it.length() > 0L }
+                                    ?.let { f -> withContext(Dispatchers.IO) { f.readBytes() } }
+
+                                orderedSegments[idx] = parsed to mp3Bytes
+                            } finally {
+                                runCatching { segWavFile.delete() }
+                                runCatching { segMp3File.delete() }
                             }
+
+                            val doneNow = completedCount.incrementAndGet()
+                            val segProg = (doneNow.toFloat() / castAssignments.size.toFloat()).coerceIn(0.08f, 0.96f)
+                            _audioOutputState.value = AudioOutputUiState.Generating(
+                                stepLabel = "${app.getString(R.string.audio_gen_generating)} ($doneNow/${castAssignments.size})",
+                                progress = segProg,
+                            )
+                            onSegmentProgress?.invoke(doneNow, castAssignments.size, segProg)
                         }
                     }
-                    val res = attemptRes.getOrNull()
-                    if (res?.wavFile != null && res.wavFile.exists() && res.wavFile.length() > 44L) {
-                        synthesized = res
-                        break
-                    }
-                    lastSegErr = attemptRes.exceptionOrNull()
-                }
+                }.awaitAll()
+            }
 
-                val wavFile = synthesized.wavFile?.takeIf { it.exists() && it.length() > 44L }
-                    ?: throw (lastSegErr ?: IllegalStateException("Audio synthesis dropped segment ${idx + 1}/${castAssignments.size}"))
-
-                val parsed = withContext(Dispatchers.IO) {
-                    PcmWavUtils.parseWavPcm(wavFile.readBytes())
-                }
-                require(parsed.samplesMono.isNotEmpty()) {
-                    "Decoded empty PCM samples on segment ${idx + 1}/${castAssignments.size}"
-                }
-
+            orderedSegments.forEachIndexed { idx, pair ->
+                val (parsed, mp3Bytes) = pair
+                    ?: error("Missing synthesized audio segment ${idx + 1}/${castAssignments.size}")
                 val targetRate = lockedSampleRate ?: parsed.sampleRate.also { lockedSampleRate = it }
                 val uniformMono = if (parsed.sampleRate != targetRate) {
                     withContext(Dispatchers.Default) {
@@ -2590,9 +2743,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 pcmOut.write(ByteArray(pauseSamples * 2))
                 totalSamples += uniformMono.size + pauseSamples
 
-                val mp3File = synthesized.mp3File
-                if (allChunksHaveMp3 && mp3File != null && mp3File.exists() && mp3File.length() > 0L) {
-                    val mp3Bytes = withContext(Dispatchers.IO) { mp3File.readBytes() }
+                if (allChunksHaveMp3 && mp3Bytes != null && mp3Bytes.isNotEmpty()) {
                     val cleanChunk = if (mp3Out.size() > 0) {
                         stripLeadingId3v2Header(mp3Bytes)
                     } else {
@@ -2606,16 +2757,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 } else {
                     allChunksHaveMp3 = false
                 }
-            } finally {
-                runCatching { segWavFile.delete() }
-                runCatching { segMp3File.delete() }
             }
-            val segProg = ((idx + 1).toFloat() / castAssignments.size.toFloat()).coerceIn(0.08f, 0.96f)
-            _audioOutputState.value = AudioOutputUiState.Generating(
-                stepLabel = "${app.getString(R.string.audio_gen_generating)} (${idx + 1}/${castAssignments.size})",
-                progress = segProg,
-            )
-            onSegmentProgress?.invoke(idx + 1, castAssignments.size, segProg)
+        } catch (e: CancellationException) {
+            throw e
         }
 
         val finalSampleRate = lockedSampleRate ?: PcmWavUtils.TARGET_SAMPLE_RATE
@@ -3398,44 +3542,153 @@ class MiniRecapViewModel @JvmOverloads constructor(
             ?.takeIf { _zeroKeyPipelineState.value.config.autoClimaxIntro }
         val includeImpactSfx = _zeroKeyPipelineState.value.config.includeImpactSfx
 
+        val burnKaraokeSubtitles = _syncConfig.value.burnKaraokeSubtitlesInMp4
+        val syncConfigSnapshot = _syncConfig.value
+
         ExportJobRegistry.startBackgroundExport(
             context = app,
-            title = "Mini Recap • Synced MP4",
-            initialDetail = "Preparing audio-video mux pipeline…",
+            title = if (burnKaraokeSubtitles) "Mini Recap • Karaoke MP4" else "Mini Recap • Synced MP4",
+            initialDetail = if (burnKaraokeSubtitles) {
+                "Preparing Viral Karaoke MP4 export…"
+            } else {
+                "Preparing audio-video mux pipeline…"
+            },
             totalParts = 1,
             onCancelled = {
                 _muxExportState.value = MuxExportState.Idle
             },
         ) { reporter ->
             _muxSaveState.value = DeviceSaveState.Idle
-            _muxExportState.value = MuxExportState.Muxing("Starting Audio-Video mux pipeline…", 0.05f)
+            _muxExportState.value = MuxExportState.Muxing(
+                if (burnKaraokeSubtitles) "Preparing Burmese Voice + Viral Karaoke MP4…" else "Starting Audio-Video mux pipeline…",
+                0.05f,
+            )
             try {
-                val muxResult = videoAudioMuxer.muxSyncedVideo(
-                    sourceVideoUri = sourceVideo.uri,
-                    result = result,
-                    config = _syncConfig.value,
-                    ttsSpeaker = activeTtsSpeaker,
-                    allowParallelSynthesis = useParallelTts,
-                    varietyCastEnabled = varietyCast,
-                    baseVoiceConfig = baseConfig,
-                    climaxIntroPlan = activeIntroPlan,
-                    includeImpactSfx = includeImpactSfx,
-                    onProgress = { label, p ->
-                        _muxExportState.value = MuxExportState.Muxing(label, p)
-                        reporter.report(label, p)
-                    },
-                )
-                val measured = muxResult.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
-                _measuredCueDurations.value = measured
-                _muxExportState.value = MuxExportState.Ready(
-                    outputFilePath = muxResult.mp4File.absolutePath,
-                    syncedSrtContent = muxResult.report.syncedSrtContent,
-                    report = muxResult.report,
-                    hasSubtitleTrackInMp4 = muxResult.hasSubtitleTrackInMp4,
-                )
-                val doneMsg = app.getString(R.string.msg_mux_ready)
-                _snackbarEvents.tryEmit(doneMsg)
-                doneMsg
+                if (burnKaraokeSubtitles) {
+                    val effectiveForTimeline = if (activeIntroPlan != null) {
+                        val rebasedCues = ViralClimaxIntroEngine.buildRebasedCuesWithClimaxIntro(
+                            mainCues = result.srtCues,
+                            introPlan = activeIntroPlan,
+                        )
+                        result.copy(
+                            srtCues = rebasedCues,
+                            srtContent = SrtFormatter.renderSrt(rebasedCues),
+                            durationMs = result.durationMs + activeIntroPlan.durationMs,
+                        )
+                    } else {
+                        result
+                    }
+                    val preparedTimeline = videoAudioMuxer.prepareVoiceTimeline(
+                        result = effectiveForTimeline,
+                        config = syncConfigSnapshot,
+                        ttsSpeaker = activeTtsSpeaker,
+                        allowParallelSynthesis = useParallelTts,
+                        varietyCastEnabled = varietyCast,
+                        baseVoiceConfig = baseConfig,
+                        onProgress = { label, p ->
+                            val scaled = (p * 0.48f).coerceIn(0.05f, 0.50f)
+                            _muxExportState.value = MuxExportState.Muxing(label, scaled)
+                            reporter.report(label, scaled)
+                        },
+                    )
+                    val measured = preparedTimeline.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
+                    _measuredCueDurations.value = measured
+                    val voiceWavPath = preparedTimeline.wavFile?.absolutePath
+                    _syncedVoiceWavPath.value = voiceWavPath
+
+                    val timelineSnapshot = _timelineEditorState.value
+                    val baseClips = if (
+                        timelineSnapshot.clips.isNotEmpty() &&
+                        timelineSnapshot.clips.firstOrNull()?.sourceUri == sourceVideo.uri
+                    ) {
+                        timelineSnapshot.clips
+                    } else {
+                        listOf(
+                            TimelineClip(
+                                id = "clip_1",
+                                label = "Clip 1",
+                                sourceUri = sourceVideo.uri,
+                                sourceStartMs = 0L,
+                                sourceEndMs = sourceVideo.durationMs.coerceAtLeast(3_000L),
+                                speed = 1.0f,
+                            )
+                        )
+                    }
+                    val finalClips = if (activeIntroPlan != null) {
+                        ViralClimaxIntroEngine.buildClimaxIntroPrependedClips(
+                            mainClips = baseClips,
+                            sourceUri = sourceVideo.uri,
+                            introPlan = activeIntroPlan,
+                        )
+                    } else {
+                        baseClips
+                    }
+                    val baseStyle = timelineSnapshot.subtitleStyle
+                    val resolvedSubtitleStyle = if (baseStyle.captionAnimation == CaptionAnimationStyle.STATIC) {
+                        AnimatedCaptionEngine.applyCapCutPreset(baseStyle, CapCutCaptionPreset.VIRAL_KARAOKE_PILL)
+                    } else {
+                        baseStyle.copy(enabled = true)
+                    }
+                    val burnState = timelineSnapshot.copy(
+                        sourceTitle = sourceVideo.displayName.ifBlank { result.sourceTitle },
+                        sourceWidthPx = sourceVideo.width?.takeIf { it > 0 } ?: timelineSnapshot.sourceWidthPx,
+                        sourceHeightPx = sourceVideo.height?.takeIf { it > 0 } ?: timelineSnapshot.sourceHeightPx,
+                        clips = finalClips,
+                        subtitleCues = preparedTimeline.report.syncedCues,
+                        subtitleStyle = resolvedSubtitleStyle,
+                        voiceOverWavPath = voiceWavPath ?: timelineSnapshot.voiceOverWavPath,
+                        disclaimerConfig = disclaimerStore.state.value,
+                        watermarkConfig = watermarkStore.state.value,
+                        hardsubMask = hardsubMaskStore.state.value,
+                        bgmConfig = bgmStore.state.value,
+                        originalAudioEnvelope = syncConfigSnapshot.toOriginalAudioEnvelopeConfig(),
+                        copyrightShield = copyrightShieldStore.state.value,
+                        kenBurnsConfig = kenBurnsStore.state.value,
+                        climaxRiserIntroMs = if (activeIntroPlan != null && includeImpactSfx) activeIntroPlan.durationMs else 0L,
+                    )
+                    val outFile = timelineVideoExporter.exportTimelineVideo(burnState) { renderProg ->
+                        val totalProg = (0.50f + renderProg * 0.50f).coerceIn(0.50f, 1f)
+                        val label = "Rendering Viral Karaoke MP4 (${(renderProg * 100).toInt()}%)…"
+                        _muxExportState.value = MuxExportState.Muxing(label, totalProg)
+                        reporter.report(label, totalProg)
+                    }
+                    _muxExportState.value = MuxExportState.Ready(
+                        outputFilePath = outFile.absolutePath,
+                        syncedSrtContent = preparedTimeline.report.syncedSrtContent,
+                        report = preparedTimeline.report,
+                        hasSubtitleTrackInMp4 = true,
+                    )
+                    val doneMsg = app.getString(R.string.msg_mux_ready)
+                    _snackbarEvents.tryEmit(doneMsg)
+                    doneMsg
+                } else {
+                    val muxResult = videoAudioMuxer.muxSyncedVideo(
+                        sourceVideoUri = sourceVideo.uri,
+                        result = result,
+                        config = syncConfigSnapshot,
+                        ttsSpeaker = activeTtsSpeaker,
+                        allowParallelSynthesis = useParallelTts,
+                        varietyCastEnabled = varietyCast,
+                        baseVoiceConfig = baseConfig,
+                        climaxIntroPlan = activeIntroPlan,
+                        includeImpactSfx = includeImpactSfx,
+                        onProgress = { label, p ->
+                            _muxExportState.value = MuxExportState.Muxing(label, p)
+                            reporter.report(label, p)
+                        },
+                    )
+                    val measured = muxResult.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
+                    _measuredCueDurations.value = measured
+                    _muxExportState.value = MuxExportState.Ready(
+                        outputFilePath = muxResult.mp4File.absolutePath,
+                        syncedSrtContent = muxResult.report.syncedSrtContent,
+                        report = muxResult.report,
+                        hasSubtitleTrackInMp4 = muxResult.hasSubtitleTrackInMp4,
+                    )
+                    val doneMsg = app.getString(R.string.msg_mux_ready)
+                    _snackbarEvents.tryEmit(doneMsg)
+                    doneMsg
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _muxExportState.value = MuxExportState.Idle
                 throw e
@@ -6626,24 +6879,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private suspend fun detectClimaxIntroPlan(
         result: RecapResult,
         pickedVideo: SelectedVideoInfo?,
+        precomputedAudioBuckets: List<AudioEnergyBucket>? = null,
     ): ClimaxIntroPlan? {
         val app = getApplication<Application>()
-        val durationMs = (pickedVideo?.durationMs
-            ?: result.durationMs
+        val durationMs = pickedVideo?.durationMs?.takeIf { it > 0L }
+            ?: result.durationMs.takeIf { it > 0L }
             ?: result.srtCues.lastOrNull()?.endMs
-            ?: 0L)
+            ?: 0L
         if (durationMs < 8_000L) return null
 
-        val audioBuckets = if (pickedVideo != null) {
-            withContext(Dispatchers.IO) {
+        val audioBuckets = when {
+            !precomputedAudioBuckets.isNullOrEmpty() -> precomputedAudioBuckets
+            pickedVideo != null -> withContext(Dispatchers.IO) {
                 AutoHighlightEngine.scanVideoAudioEnergyBuckets(
                     context = app,
                     videoUri = pickedVideo.uri,
                     durationMsHint = durationMs,
                 )
             }
-        } else {
-            emptyList()
+            else -> emptyList()
         }
 
         val hookCandidate = (_socialKitState.value as? SocialKitUiState.Ready)?.kit?.openingHook
@@ -6840,14 +7094,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }
         }
 
-        if (repository == null && !hasAnyAiBackend()) {
-            val msg = app.getString(R.string.err_gemini_key_required)
-            _uiState.value = RecapUiState.Error(msg)
-            _zeroKeyPipelineState.update { it.copy(status = ZeroKeyAutoPipelineStatus.Failed(msg)) }
-            _snackbarEvents.tryEmit(msg)
-            return
-        }
-
+        val useDirectOfflineAuto = repository == null && !hasAnyAiBackend()
         val activeRepository = resolveRepository()
         val pickedVideo = _selectedVideo.value
         val cfgSnapshot = _zeroKeyPipelineState.value.config
@@ -6892,8 +7139,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
             }
 
             try {
-                val writerLabel = resolveWriterLabel()
-                // Step 1: Multimodal Audio + Visual Recap
+                var writerLabel = if (useDirectOfflineAuto) "No-Key Auto Analyzer" else resolveWriterLabel()
+                // Step 1: Multimodal Audio + Visual Recap (with automatic zero-key/geo-block fallback)
                 val finalRequest = if (request is RecapRequest.VideoUrl && request.extractedMetadata == null) {
                     _uiState.value = RecapUiState.Processing(
                         stage = ProcessingStage.EXTRACTING_AUDIO,
@@ -6916,32 +7163,45 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
 
                 val speakerSummary = resolveSpeakerContextSummary(finalRequest)
-                val result = activeRepository.generateLongFormRecap(finalRequest) { stage, progress, detail ->
-                    val chunkMeta = ChunkProgressAndSpeakerEngine.parseChunkProgressMeta(detail, stage, progress)
-                    val cleanDetail = ChunkProgressAndSpeakerEngine.stripStructuredChunkMarker(detail)
-                    _uiState.value = RecapUiState.Processing(
-                        stage = stage,
-                        progress = progress,
-                        statusDetail = cleanDetail,
-                        completedChunks = chunkMeta.completedChunks,
-                        totalChunks = chunkMeta.totalChunks,
-                        currentChunkIndex = chunkMeta.currentChunkIndex,
-                        writerLabel = writerLabel,
-                        speakerContextSummary = speakerSummary,
-                    )
-                    val overall = (progress * (1f / totalSteps.toFloat())).coerceIn(0.04f, 0.34f)
-                    _zeroKeyPipelineState.update {
-                        it.copy(
-                            status = ZeroKeyAutoPipelineStatus.Running(
-                                stepIndex = 1,
-                                totalSteps = totalSteps,
-                                stageTitle = stage1Title,
-                                detail = cleanDetail ?: stage1Title,
-                                progress = overall,
-                            )
+                var cachedAudioBuckets: List<AudioEnergyBucket> = emptyList()
+                val result = generateRecapWithZeroKeyAutoFallback(
+                    request = finalRequest,
+                    activeRepository = activeRepository,
+                    forceOfflineAuto = useDirectOfflineAuto,
+                    onScannedAudioBuckets = { buckets ->
+                        cachedAudioBuckets = buckets
+                    },
+                    onFallbackTriggered = { reason ->
+                        writerLabel = "No-Key Auto Analyzer"
+                        _snackbarEvents.tryEmit(reason)
+                    },
+                    onProgressDetail = { stage, progress, detail ->
+                        val chunkMeta = ChunkProgressAndSpeakerEngine.parseChunkProgressMeta(detail, stage, progress)
+                        val cleanDetail = ChunkProgressAndSpeakerEngine.stripStructuredChunkMarker(detail)
+                        _uiState.value = RecapUiState.Processing(
+                            stage = stage,
+                            progress = progress,
+                            statusDetail = cleanDetail,
+                            completedChunks = chunkMeta.completedChunks,
+                            totalChunks = chunkMeta.totalChunks,
+                            currentChunkIndex = chunkMeta.currentChunkIndex,
+                            writerLabel = writerLabel,
+                            speakerContextSummary = speakerSummary,
                         )
-                    }
-                }
+                        val overall = (progress * (1f / totalSteps.toFloat())).coerceIn(0.04f, 0.34f)
+                        _zeroKeyPipelineState.update {
+                            it.copy(
+                                status = ZeroKeyAutoPipelineStatus.Running(
+                                    stepIndex = 1,
+                                    totalSteps = totalSteps,
+                                    stageTitle = stage1Title,
+                                    detail = cleanDetail ?: stage1Title,
+                                    progress = overall,
+                                )
+                            )
+                        }
+                    },
+                )
 
                 _rawSuccessResult = result
                 _initialRawSuccessResult = result
@@ -6962,21 +7222,76 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
                 var currentStep = 2
 
-                // Step 2: Auto 3s Viral Climax Intro + Optional Auto Hardsub Spotter + Ken Burns Beats
-                val climaxPlan = if (hasClimaxStep && pickedVideo != null) {
-                    val stage2Title = app.getString(R.string.zero_key_stage_climax)
+                // Step 2: Run Climax Intro scan + Hardsub Spotter concurrently & reuse audio buckets for Ken Burns beats
+                val stage2Title = app.getString(R.string.zero_key_stage_climax)
+                if (pickedVideo != null && (hasClimaxStep || cfgSnapshot.autoDetectHardsub || cfgSnapshot.autoKenBurnsZoom)) {
                     _zeroKeyPipelineState.update {
                         it.copy(
                             status = ZeroKeyAutoPipelineStatus.Running(
                                 stepIndex = currentStep,
                                 totalSteps = totalSteps,
                                 stageTitle = stage2Title,
-                                detail = "Audio Peak နှင့် အထူးခြားဆုံး 3s Climax Intro ရှာနေသည်…",
-                                progress = 0.38f,
+                                detail = "Audio Peak + Hardsub နှင့် Beat Motion များကို တပြိုင်နက် စကင်န်ဖတ်နေသည်…",
+                                progress = 0.36f,
                             )
                         )
                     }
-                    val plan = detectClimaxIntroPlan(finalResult, pickedVideo)
+                }
+
+                val existingMask = hardsubMaskStore.state.value
+                val (sharedBuckets, detectedHardsub) = if (pickedVideo != null) {
+                    coroutineScope {
+                        val bucketsDeferred = async(Dispatchers.IO) {
+                            if (cachedAudioBuckets.isNotEmpty()) {
+                                cachedAudioBuckets
+                            } else if (hasClimaxStep || cfgSnapshot.autoKenBurnsZoom) {
+                                runCatching {
+                                    AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                                        context = app,
+                                        videoUri = pickedVideo.uri,
+                                        durationMsHint = pickedVideo.durationMs,
+                                        bucketCount = 48,
+                                    )
+                                }.getOrDefault(emptyList())
+                            } else {
+                                emptyList()
+                            }
+                        }
+                        val hardsubDeferred = async(Dispatchers.IO) {
+                            if (cfgSnapshot.autoDetectHardsub) {
+                                runCatching {
+                                    AutoHardsubSpotterEngine.scanVideoForHardsubBand(
+                                        context = app,
+                                        videoUri = pickedVideo.uri,
+                                        durationMsHint = pickedVideo.durationMs,
+                                        preferredMode = existingMask.mode,
+                                        tintColorArgb = existingMask.tintColorArgb,
+                                    )
+                                }.getOrNull()
+                            } else {
+                                null
+                            }
+                        }
+                        bucketsDeferred.await() to hardsubDeferred.await()
+                    }
+                } else {
+                    emptyList<AudioEnergyBucket>() to null
+                }
+
+                if (detectedHardsub != null) {
+                    hardsubMaskStore.update { detectedHardsub.maskConfig }
+                    _autoHardsubScanState.value = AutoHardsubScanState.Detected(detectedHardsub)
+                    _timelineEditorState.update {
+                        it.copy(hardsubMask = hardsubMaskStore.state.value)
+                    }
+                }
+
+                val climaxPlan = if (cfgSnapshot.autoClimaxIntro && pickedVideo != null) {
+                    val plan = detectClimaxIntroPlan(
+                        result = finalResult,
+                        pickedVideo = pickedVideo,
+                        precomputedAudioBuckets = sharedBuckets,
+                    )
                     if (plan != null) {
                         _zeroKeyPipelineState.update { it.copy(activeClimaxIntro = plan) }
                         applyClimaxIntroToTimelineState(
@@ -6993,35 +7308,27 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     null
                 }
 
-                if (pickedVideo != null && cfgSnapshot.autoDetectHardsub) {
-                    val existingMask = hardsubMaskStore.state.value
-                    val detectedHardsub = AutoHardsubSpotterEngine.scanVideoForHardsubBand(
-                        context = app,
-                        videoUri = pickedVideo.uri,
-                        durationMsHint = pickedVideo.durationMs,
-                        preferredMode = existingMask.mode,
-                        tintColorArgb = existingMask.tintColorArgb,
-                    )
-                    if (detectedHardsub != null) {
-                        hardsubMaskStore.update { detectedHardsub.maskConfig }
-                        _autoHardsubScanState.value = AutoHardsubScanState.Detected(detectedHardsub)
-                        _timelineEditorState.update {
-                            it.copy(hardsubMask = hardsubMaskStore.state.value)
-                        }
-                    }
-                }
-
                 if (pickedVideo != null && cfgSnapshot.autoKenBurnsZoom) {
                     if (!kenBurnsStore.state.value.enabled) {
                         kenBurnsStore.applyPreset(KenBurnsMotionPreset.REELS_DYNAMIC)
                     }
-                    _timelineEditorState.update {
-                        it.copy(kenBurnsConfig = kenBurnsStore.state.value)
+                    val beatPeaks = withContext(Dispatchers.Default) {
+                        KenBurnsMotionEngine.extractBeatPeaks(
+                            audioBuckets = sharedBuckets,
+                            cues = _timelineEditorState.value.subtitleCues,
+                            totalDurationMs = pickedVideo.durationMs.coerceAtLeast(15_000L),
+                        )
                     }
-                    refreshKenBurnsBeatPeaks(silent = true)
+                    _timelineEditorState.update {
+                        it.copy(
+                            kenBurnsConfig = kenBurnsStore.state.value,
+                            kenBurnsBeatPeaksMs = beatPeaks,
+                            exportedFilePath = null,
+                        )
+                    }
                 }
 
-                // Step 3: Free Burmese Voiceover Synthesis (သီဟ / နီလာ)
+                // Step 3: Free Burmese Voiceover Synthesis (သီဟ / နီလာ) — Single-pass synthesis!
                 val voiceStepIndex = currentStep
                 val stageVoiceTitle = app.getString(R.string.zero_key_stage_voice)
                 ensureFreeBurmeseVoiceReadyForPipeline()
@@ -7032,59 +7339,151 @@ class MiniRecapViewModel @JvmOverloads constructor(
                             totalSteps = totalSteps,
                             stageTitle = stageVoiceTitle,
                             detail = "${_selectedVoice.value.shortBurmeseName} မြန်မာအသံ ဖန်တီးနေသည်…",
-                            progress = 0.48f,
+                            progress = 0.44f,
                         )
                     )
                 }
-                val readyVoice = synthesizeFullVoiceAudioBlocking(
-                    textOverride = finalResult.fullScript,
-                ) { doneSeg, totalSeg, segProg ->
-                    val overallBase = 0.48f + segProg * (if (hasVideoExport) 0.24f else 0.48f)
-                    _zeroKeyPipelineState.update {
-                        it.copy(
-                            status = ZeroKeyAutoPipelineStatus.Running(
-                                stepIndex = voiceStepIndex,
-                                totalSteps = totalSteps,
-                                stageTitle = stageVoiceTitle,
-                                detail = "${_selectedVoice.value.shortBurmeseName} ($doneSeg/$totalSeg)",
-                                progress = overallBase.coerceIn(0.48f, 0.96f),
-                            )
-                        )
-                    }
-                }
-                if (climaxPlan != null && pickedVideo != null) {
-                    applyClimaxIntroToTimelineState(
-                        plan = climaxPlan,
-                        result = finalResult,
-                        pickedVideo = pickedVideo,
-                        voiceWavPath = readyVoice.wavFilePath,
-                        includeImpactSfx = cfgSnapshot.includeImpactSfx,
-                    )
-                }
-                currentStep += 1
 
-                // Step 4: Auto Whoosh SFX + BGM Ducking + Final Synced MP4 Export
                 var exportedMp4Path: String? = null
-                if (hasVideoExport && pickedVideo != null) {
-                    val stageMuxTitle = app.getString(R.string.zero_key_stage_mux)
+                var finalVoiceWavPath: String? = null
+                var finalVoiceLabel = neuralVoiceStore.state.value.activeVoiceLabel(_selectedVoice.value)
+
+                if (cfgSnapshot.autoExportMp4 && pickedVideo != null) {
+                    // Synthesize voice cues ONCE via prepareVoiceTimeline and reuse directly for MP4 muxing!
                     val useParallelTts = _turboConfig.value.enableParallelNeuralTts &&
                         neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
                     val varietyCast = _voiceVarietyCastEnabled.value
                     val baseConfig = neuralVoiceStore.state.value
+                    val effectiveForTimeline = if (climaxPlan != null) {
+                        val rebasedCues = ViralClimaxIntroEngine.buildRebasedCuesWithClimaxIntro(
+                            mainCues = finalResult.srtCues,
+                            introPlan = climaxPlan,
+                        )
+                        finalResult.copy(
+                            srtCues = rebasedCues,
+                            srtContent = SrtFormatter.renderSrt(rebasedCues),
+                            durationMs = finalResult.durationMs + climaxPlan.durationMs,
+                        )
+                    } else {
+                        finalResult
+                    }
 
-                    _muxExportState.value = MuxExportState.Muxing(stageMuxTitle, 0.05f)
-                    val muxResult = videoAudioMuxer.muxSyncedVideo(
-                        sourceVideoUri = pickedVideo.uri,
-                        result = finalResult,
+                    val preparedTimeline = videoAudioMuxer.prepareVoiceTimeline(
+                        result = effectiveForTimeline,
                         config = _syncConfig.value,
                         ttsSpeaker = activeTtsSpeaker,
                         allowParallelSynthesis = useParallelTts,
                         varietyCastEnabled = varietyCast,
                         baseVoiceConfig = baseConfig,
-                        climaxIntroPlan = climaxPlan,
-                        includeImpactSfx = cfgSnapshot.includeImpactSfx,
                         onProgress = { label, p ->
-                            _muxExportState.value = MuxExportState.Muxing(label, p)
+                            val scaledProg = (0.44f + (p / 0.52f).coerceIn(0f, 1f) * 0.28f).coerceIn(0.44f, 0.72f)
+                            _zeroKeyPipelineState.update {
+                                it.copy(
+                                    status = ZeroKeyAutoPipelineStatus.Running(
+                                        stepIndex = voiceStepIndex,
+                                        totalSteps = totalSteps,
+                                        stageTitle = stageVoiceTitle,
+                                        detail = label,
+                                        progress = scaledProg,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                    finalVoiceWavPath = preparedTimeline.wavFile?.absolutePath
+                    _syncedVoiceWavPath.value = finalVoiceWavPath
+                    _measuredCueDurations.value = preparedTimeline.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
+                    if (finalVoiceWavPath != null) {
+                        val readyAudio = AudioOutputUiState.Ready(
+                            wavFilePath = finalVoiceWavPath,
+                            mp3FilePath = null,
+                            durationMs = preparedTimeline.report.totalTimelineMs,
+                            voiceName = finalVoiceLabel + if (varietyCast) " • Multi-Voice Cast" else "",
+                            sampleRate = preparedTimeline.sampleRate,
+                            segmentCount = preparedTimeline.synthesizedCueCount.coerceAtLeast(1),
+                        )
+                        _audioOutputState.value = readyAudio
+                        finalVoiceLabel = readyAudio.voiceName
+                    }
+                    if (climaxPlan != null) {
+                        applyClimaxIntroToTimelineState(
+                            plan = climaxPlan,
+                            result = finalResult,
+                            pickedVideo = pickedVideo,
+                            voiceWavPath = finalVoiceWavPath,
+                            includeImpactSfx = cfgSnapshot.includeImpactSfx,
+                        )
+                    } else if (finalVoiceWavPath != null) {
+                        _timelineEditorState.update {
+                            it.copy(
+                                voiceOverWavPath = finalVoiceWavPath,
+                                exportedFilePath = null,
+                            )
+                        }
+                    }
+                    currentStep += 1
+
+                    // Step 4: Render Karaoke/Ken Burns MP4 if enabled, else fast lossless audio mux
+                    val stageMuxTitle = app.getString(R.string.zero_key_stage_mux)
+                    _muxExportState.value = MuxExportState.Muxing(stageMuxTitle, 0.55f)
+                    if (_syncConfig.value.burnKaraokeSubtitlesInMp4 || cfgSnapshot.autoKenBurnsZoom) {
+                        val snapshotTimeline = _timelineEditorState.value
+                        val resolvedStyle = if (_syncConfig.value.burnKaraokeSubtitlesInMp4 &&
+                            snapshotTimeline.subtitleStyle.captionAnimation == CaptionAnimationStyle.STATIC
+                        ) {
+                            AnimatedCaptionEngine.applyCapCutPreset(
+                                snapshotTimeline.subtitleStyle,
+                                CapCutCaptionPreset.VIRAL_KARAOKE_PILL,
+                            )
+                        } else {
+                            snapshotTimeline.subtitleStyle
+                        }
+                        val baseClips = if (
+                            snapshotTimeline.clips.isNotEmpty() &&
+                            snapshotTimeline.clips.firstOrNull()?.sourceUri == pickedVideo.uri
+                        ) {
+                            snapshotTimeline.clips
+                        } else {
+                            val rawClip = listOf(
+                                TimelineClip(
+                                    id = "clip_1",
+                                    label = "Clip 1",
+                                    sourceUri = pickedVideo.uri,
+                                    sourceStartMs = 0L,
+                                    sourceEndMs = pickedVideo.durationMs.coerceAtLeast(3_000L),
+                                    speed = 1.0f,
+                                )
+                            )
+                            if (climaxPlan != null) {
+                                ViralClimaxIntroEngine.buildClimaxIntroPrependedClips(
+                                    mainClips = rawClip,
+                                    sourceUri = pickedVideo.uri,
+                                    introPlan = climaxPlan,
+                                )
+                            } else {
+                                rawClip
+                            }
+                        }
+                        val renderState = snapshotTimeline.copy(
+                            sourceTitle = pickedVideo.displayName.ifBlank { finalResult.sourceTitle },
+                            sourceWidthPx = pickedVideo.width?.takeIf { it > 0 } ?: snapshotTimeline.sourceWidthPx,
+                            sourceHeightPx = pickedVideo.height?.takeIf { it > 0 } ?: snapshotTimeline.sourceHeightPx,
+                            clips = baseClips,
+                            subtitleCues = preparedTimeline.report.syncedCues,
+                            subtitleStyle = resolvedStyle,
+                            voiceOverWavPath = finalVoiceWavPath ?: snapshotTimeline.voiceOverWavPath,
+                            disclaimerConfig = disclaimerStore.state.value,
+                            watermarkConfig = watermarkStore.state.value,
+                            hardsubMask = hardsubMaskStore.state.value,
+                            bgmConfig = bgmStore.state.value,
+                            originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
+                            copyrightShield = copyrightShieldStore.state.value,
+                            kenBurnsConfig = kenBurnsStore.state.value,
+                            climaxRiserIntroMs = if (climaxPlan != null && cfgSnapshot.includeImpactSfx) climaxPlan.durationMs else 0L,
+                        )
+                        val outFile = timelineVideoExporter.exportTimelineVideo(renderState) { p ->
+                            val label = "Viral Karaoke + Motion MP4 (${(p * 100).toInt()}%)…"
+                            _muxExportState.value = MuxExportState.Muxing(label, 0.55f + p * 0.45f)
                             _zeroKeyPipelineState.update {
                                 it.copy(
                                     status = ZeroKeyAutoPipelineStatus.Running(
@@ -7092,35 +7491,94 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                         totalSteps = totalSteps,
                                         stageTitle = stageMuxTitle,
                                         detail = label,
-                                        progress = (0.74f + p * 0.25f).coerceIn(0.74f, 0.99f),
+                                        progress = (0.72f + p * 0.27f).coerceIn(0.72f, 0.99f),
                                     )
                                 )
                             }
-                        },
-                    )
-                    val measured = muxResult.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
-                    _measuredCueDurations.value = measured
-                    _muxExportState.value = MuxExportState.Ready(
-                        outputFilePath = muxResult.mp4File.absolutePath,
-                        syncedSrtContent = muxResult.report.syncedSrtContent,
-                        report = muxResult.report,
-                        hasSubtitleTrackInMp4 = muxResult.hasSubtitleTrackInMp4,
-                    )
-                    exportedMp4Path = muxResult.mp4File.absolutePath
+                        }
+                        _measuredCueDurations.value = preparedTimeline.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
+                        _muxExportState.value = MuxExportState.Ready(
+                            outputFilePath = outFile.absolutePath,
+                            syncedSrtContent = preparedTimeline.report.syncedSrtContent,
+                            report = preparedTimeline.report,
+                            hasSubtitleTrackInMp4 = true,
+                        )
+                        exportedMp4Path = outFile.absolutePath
+                    } else {
+                        val muxResult = videoAudioMuxer.muxVideoWithPreparedTimeline(
+                            sourceVideoUri = pickedVideo.uri,
+                            prepared = preparedTimeline,
+                            config = _syncConfig.value,
+                            climaxIntroPlan = climaxPlan,
+                            includeImpactSfx = cfgSnapshot.includeImpactSfx,
+                            onProgress = { label, p ->
+                                _muxExportState.value = MuxExportState.Muxing(label, p)
+                                val remapped = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                                _zeroKeyPipelineState.update {
+                                    it.copy(
+                                        status = ZeroKeyAutoPipelineStatus.Running(
+                                            stepIndex = currentStep,
+                                            totalSteps = totalSteps,
+                                            stageTitle = stageMuxTitle,
+                                            detail = label,
+                                            progress = (0.72f + remapped * 0.27f).coerceIn(0.72f, 0.99f),
+                                        )
+                                    )
+                                }
+                            },
+                        )
+                        val measured = muxResult.report.segments.associate { it.cueIndex to it.measuredSpeechMs }
+                        _measuredCueDurations.value = measured
+                        _muxExportState.value = MuxExportState.Ready(
+                            outputFilePath = muxResult.mp4File.absolutePath,
+                            syncedSrtContent = muxResult.report.syncedSrtContent,
+                            report = muxResult.report,
+                            hasSubtitleTrackInMp4 = muxResult.hasSubtitleTrackInMp4,
+                        )
+                        exportedMp4Path = muxResult.mp4File.absolutePath
+                    }
+                } else {
+                    val readyVoice = synthesizeFullVoiceAudioBlocking(
+                        textOverride = finalResult.fullScript,
+                    ) { doneSeg, totalSeg, segProg ->
+                        val overallBase = 0.44f + segProg * 0.52f
+                        _zeroKeyPipelineState.update {
+                            it.copy(
+                                status = ZeroKeyAutoPipelineStatus.Running(
+                                    stepIndex = voiceStepIndex,
+                                    totalSteps = totalSteps,
+                                    stageTitle = stageVoiceTitle,
+                                    detail = "${_selectedVoice.value.shortBurmeseName} ($doneSeg/$totalSeg)",
+                                    progress = overallBase.coerceIn(0.44f, 0.96f),
+                                )
+                            )
+                        }
+                    }
+                    finalVoiceWavPath = readyVoice.wavFilePath
+                    finalVoiceLabel = readyVoice.voiceName
+                    if (climaxPlan != null && pickedVideo != null) {
+                        applyClimaxIntroToTimelineState(
+                            plan = climaxPlan,
+                            result = finalResult,
+                            pickedVideo = pickedVideo,
+                            voiceWavPath = finalVoiceWavPath,
+                            includeImpactSfx = cfgSnapshot.includeImpactSfx,
+                        )
+                    }
                 }
 
                 val climaxTag = if (climaxPlan != null) " • 🔥 3s Intro" else ""
                 val doneSummary = if (exportedMp4Path != null) {
-                    "Recap (${finalResult.paragraphs.size} ပိုဒ်)$climaxTag + ${readyVoice.voiceName} + Synced MP4 ပြီးဆုံးပါပြီ"
+                    "Recap (${finalResult.paragraphs.size} ပိုဒ်)$climaxTag + $finalVoiceLabel + Synced MP4 ပြီးဆုံးပါပြီ"
                 } else {
-                    "Recap (${finalResult.paragraphs.size} ပိုဒ်) + ${readyVoice.voiceName} အသံ ပြီးဆုံးပါပြီ"
+                    "Recap (${finalResult.paragraphs.size} ပိုဒ်) + $finalVoiceLabel အသံ ပြီးဆုံးပါပြီ"
                 }
                 _zeroKeyPipelineState.update {
                     it.copy(
                         status = ZeroKeyAutoPipelineStatus.Completed(
                             summaryMm = doneSummary,
                             exportedMp4Path = exportedMp4Path,
-                            voiceWavPath = readyVoice.wavFilePath,
+                            voiceWavPath = finalVoiceWavPath,
                             climaxIntroPlan = climaxPlan,
                             isZeroKeyPath = !hasUserGeminiKeys(),
                         )
@@ -7147,6 +7605,659 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 }
                 _snackbarEvents.tryEmit(msg)
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Word-by-Word Viral Karaoke Quick Presets & MP4 Burn-In Controls
+    // -------------------------------------------------------------------------
+
+    fun applyQuickKaraokePreset(preset: CapCutCaptionPreset) {
+        val nextStyle = AnimatedCaptionEngine.applyCapCutPreset(
+            current = _timelineEditorState.value.subtitleStyle,
+            preset = preset,
+        )
+        val shouldBurn = preset != CapCutCaptionPreset.MYANMAR_CLASSIC
+        _timelineEditorState.update { state ->
+            state.copy(
+                subtitleStyle = nextStyle,
+                exportedFilePath = null,
+                exportError = null,
+            )
+        }
+        _syncConfig.update { it.copy(burnKaraokeSubtitlesInMp4 = shouldBurn) }
+        _batchQueueState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    karaokePreset = preset,
+                    burnKaraokeSubtitles = shouldBurn,
+                )
+            )
+        }
+        _muxExportState.value = MuxExportState.Idle
+        _snackbarEvents.tryEmit(
+            getApplication<Application>().getString(R.string.karaoke_quick_applied_msg, preset.title)
+        )
+    }
+
+    fun toggleBurnKaraokeInMuxExport(enabled: Boolean) {
+        _syncConfig.update { it.copy(burnKaraokeSubtitlesInMp4 = enabled) }
+        if (enabled) {
+            _timelineEditorState.update { state ->
+                val upgraded = if (state.subtitleStyle.captionAnimation == CaptionAnimationStyle.STATIC) {
+                    AnimatedCaptionEngine.applyCapCutPreset(
+                        state.subtitleStyle,
+                        CapCutCaptionPreset.VIRAL_KARAOKE_PILL,
+                    )
+                } else {
+                    state.subtitleStyle.copy(enabled = true)
+                }
+                state.copy(subtitleStyle = upgraded, exportedFilePath = null)
+            }
+        }
+        _muxExportState.value = MuxExportState.Idle
+    }
+
+    // -------------------------------------------------------------------------
+    // Batch Auto-Queue + Foreground Background Export (#1)
+    // -------------------------------------------------------------------------
+
+    fun openBatchAutoQueue() {
+        _batchQueueState.update { it.copy(isOpen = true, lastError = null) }
+    }
+
+    fun closeBatchAutoQueue() {
+        _batchQueueState.update { it.copy(isOpen = false) }
+    }
+
+    fun updateBatchQueueConfig(transform: (BatchQueueConfig) -> BatchQueueConfig) {
+        _batchQueueState.update { it.copy(config = transform(it.config)) }
+    }
+
+    fun enqueueVideosToBatchQueue(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val addedItems = mutableListOf<BatchQueueItem>()
+            var invalidCount = 0
+            val existingUris = _batchQueueState.value.items
+                .mapNotNull { it.videoInfo?.uri?.toString() }
+                .toHashSet()
+
+            for (uri in uris) {
+                if (existingUris.contains(uri.toString())) continue
+                when (val inspected = withContext(Dispatchers.IO) { metadataReader.inspect(uri) }) {
+                    is VideoInspectionResult.Valid -> {
+                        val info = inspected.info
+                        addedItems += BatchQueueItem(
+                            id = java.util.UUID.randomUUID().toString(),
+                            title = info.displayName,
+                            sourceKind = BatchQueueSourceKind.LOCAL_VIDEO,
+                            videoInfo = info,
+                            durationMs = info.durationMs,
+                            stageLabel = app.getString(R.string.batch_queue_item_pending),
+                        )
+                        existingUris += uri.toString()
+                    }
+                    is VideoInspectionResult.TooLong,
+                    is VideoInspectionResult.Unreadable -> {
+                        invalidCount++
+                    }
+                }
+            }
+
+            if (addedItems.isNotEmpty()) {
+                _batchQueueState.update { state ->
+                    state.copy(
+                        items = state.items + addedItems,
+                        lastError = null,
+                    )
+                }
+                _snackbarEvents.tryEmit(
+                    app.getString(R.string.batch_queue_added_videos_msg, addedItems.size)
+                )
+            } else if (invalidCount > 0) {
+                _snackbarEvents.tryEmit(app.getString(R.string.err_video_unreadable))
+            }
+        }
+    }
+
+    fun enqueueCurrentInputToBatchQueue() {
+        val app = getApplication<Application>()
+        val selected = _selectedVideo.value
+        val urlText = _videoUrl.value.trim()
+        when {
+            selected != null -> {
+                val alreadyExists = _batchQueueState.value.items.any {
+                    it.videoInfo?.uri == selected.uri && it.status == BatchQueueItemStatus.PENDING
+                }
+                if (!alreadyExists) {
+                    val item = BatchQueueItem(
+                        id = java.util.UUID.randomUUID().toString(),
+                        title = selected.displayName,
+                        sourceKind = BatchQueueSourceKind.LOCAL_VIDEO,
+                        videoInfo = selected,
+                        durationMs = selected.durationMs,
+                        stageLabel = app.getString(R.string.batch_queue_item_pending),
+                    )
+                    _batchQueueState.update { it.copy(items = it.items + item, lastError = null) }
+                    _snackbarEvents.tryEmit(app.getString(R.string.batch_queue_added_videos_msg, 1))
+                }
+            }
+            urlText.isNotEmpty() && isValidHttpUrl(urlText) -> {
+                val item = BatchQueueItem(
+                    id = java.util.UUID.randomUUID().toString(),
+                    title = urlText.substringAfterLast('/').ifBlank { urlText }.take(48),
+                    sourceKind = BatchQueueSourceKind.VIDEO_URL,
+                    videoUrl = urlText,
+                    stageLabel = app.getString(R.string.batch_queue_item_pending),
+                )
+                _batchQueueState.update { it.copy(items = it.items + item, lastError = null) }
+                _snackbarEvents.tryEmit(app.getString(R.string.batch_queue_added_videos_msg, 1))
+            }
+            else -> {
+                _snackbarEvents.tryEmit(app.getString(R.string.err_no_input))
+            }
+        }
+    }
+
+    fun removeBatchQueueItem(itemId: String) {
+        if (_batchQueueState.value.isRunning) return
+        _batchQueueState.update { state ->
+            state.copy(items = state.items.filterNot { it.id == itemId })
+        }
+    }
+
+    fun moveBatchQueueItem(itemId: String, delta: Int) {
+        if (_batchQueueState.value.isRunning) return
+        _batchQueueState.update { state ->
+            val list = state.items.toMutableList()
+            val idx = list.indexOfFirst { it.id == itemId }
+            val targetIdx = (idx + delta).coerceIn(0, (list.size - 1).coerceAtLeast(0))
+            if (idx >= 0 && idx != targetIdx) {
+                val moved = list.removeAt(idx)
+                list.add(targetIdx, moved)
+            }
+            state.copy(items = list)
+        }
+    }
+
+    fun clearCompletedBatchItems() {
+        _batchQueueState.update { state ->
+            state.copy(
+                items = state.items.filterNot {
+                    it.status == BatchQueueItemStatus.COMPLETED || it.status == BatchQueueItemStatus.CANCELLED
+                }
+            )
+        }
+    }
+
+    fun retryFailedBatchItems() {
+        val app = getApplication<Application>()
+        _batchQueueState.update { state ->
+            state.copy(
+                items = state.items.map { item ->
+                    if (item.status == BatchQueueItemStatus.FAILED || item.status == BatchQueueItemStatus.CANCELLED) {
+                        item.copy(
+                            status = BatchQueueItemStatus.PENDING,
+                            progress = 0f,
+                            stageLabel = app.getString(R.string.batch_queue_item_pending),
+                            errorMessage = null,
+                        )
+                    } else {
+                        item
+                    }
+                },
+                lastError = null,
+            )
+        }
+    }
+
+    fun startBatchAutoQueueProcessing() {
+        val snapshot = _batchQueueState.value
+        if (snapshot.isRunning) return
+        val app = getApplication<Application>()
+        val pendingIds = snapshot.items
+            .filter { it.status == BatchQueueItemStatus.PENDING }
+            .map { it.id }
+        if (pendingIds.isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.batch_queue_empty_pending_msg))
+            return
+        }
+
+        ensureFreeBurmeseVoiceReadyForPipeline()
+        val cfg = snapshot.config
+        val lang = _targetLanguage.value
+        val chunkMinutes = _chunkWindowMinutes.value
+        val viralConfig = _viralScriptConfig.value
+        val turboCfg = _turboConfig.value
+        val useDirectOfflineAuto = repository == null && !hasAnyAiBackend()
+        val activeRepository = resolveRepository()
+        val useParallelTts = turboCfg.enableParallelNeuralTts &&
+            neuralVoiceConfig.value.engine != NeuralVoiceEngineType.DEVICE_TTS
+        val varietyCast = _voiceVarietyCastEnabled.value
+        val baseVoiceCfg = neuralVoiceStore.state.value
+        val syncSnapshot = _syncConfig.value
+
+        _batchQueueState.update { state ->
+            state.copy(
+                isRunning = true,
+                currentItemIndex = 1,
+                overallProgress = 0.02f,
+                statusSummary = app.getString(R.string.batch_queue_starting_msg, pendingIds.size),
+                lastError = null,
+                lastCompletedSummary = null,
+            )
+        }
+
+        ExportJobRegistry.startBackgroundExport(
+            context = app,
+            title = "Batch Auto-Queue (${pendingIds.size} Videos)",
+            initialDetail = app.getString(R.string.batch_queue_starting_msg, pendingIds.size),
+            totalParts = pendingIds.size,
+            startForegroundService = true,
+            onCancelled = {
+                _batchQueueState.update { state ->
+                    state.copy(
+                        isRunning = false,
+                        statusSummary = app.getString(R.string.batch_queue_cancelled_msg),
+                        items = state.items.map { item ->
+                            when (item.status) {
+                                BatchQueueItemStatus.PROCESSING -> item.copy(
+                                    status = BatchQueueItemStatus.CANCELLED,
+                                    stageLabel = "Cancelled",
+                                )
+                                else -> item
+                            }
+                        },
+                    )
+                }
+            },
+        ) { reporter ->
+            var succeeded = 0
+            var failed = 0
+            val total = pendingIds.size
+
+            pendingIds.forEachIndexed { index, itemId ->
+                val itemNumber = index + 1
+                val currentItem = _batchQueueState.value.items.firstOrNull { it.id == itemId }
+                    ?: return@forEachIndexed
+
+                fun updateItem(transform: (BatchQueueItem) -> BatchQueueItem) {
+                    _batchQueueState.update { st ->
+                        val updatedItems = st.items.map { existing ->
+                            if (existing.id == itemId) transform(existing) else existing
+                        }
+                        val itemProg = updatedItems.firstOrNull { it.id == itemId }?.progress ?: 0f
+                        val overall = ((index.toFloat() + itemProg) / total.toFloat()).coerceIn(0f, 1f)
+                        st.copy(
+                            items = updatedItems,
+                            currentItemIndex = itemNumber,
+                            overallProgress = overall,
+                            statusSummary = "${currentItem.title} ($itemNumber/$total)",
+                        )
+                    }
+                }
+
+                updateItem {
+                    it.copy(
+                        status = BatchQueueItemStatus.PROCESSING,
+                        progress = 0.03f,
+                        stageLabel = "Analyzing video & audio…",
+                        errorMessage = null,
+                    )
+                }
+                reporter.report("${currentItem.title}: Analyzing…", index.toFloat() / total, itemNumber, total)
+
+                try {
+                    val request: RecapRequest = when (currentItem.sourceKind) {
+                        BatchQueueSourceKind.LOCAL_VIDEO -> {
+                            val info = currentItem.videoInfo
+                                ?: error("Video info missing for ${currentItem.title}")
+                            RecapRequest.LocalVideo(
+                                info = info,
+                                toolMode = _activeTool.value ?: DashboardTool.RECAP,
+                                targetLanguage = lang,
+                                chunkWindowMinutes = chunkMinutes,
+                                viralScriptConfig = viralConfig,
+                                turboConfig = turboCfg,
+                            )
+                        }
+                        BatchQueueSourceKind.VIDEO_URL -> {
+                            val url = currentItem.videoUrl ?: error("URL missing")
+                            val fetchedMeta = runCatching {
+                                urlExtractor.extract(url, preferredLanguage = lang)
+                            }.getOrNull()
+                            RecapRequest.VideoUrl(
+                                url = url,
+                                toolMode = _activeTool.value ?: DashboardTool.RECAP,
+                                targetLanguage = lang,
+                                chunkWindowMinutes = chunkMinutes,
+                                extractedMetadata = fetchedMeta,
+                                viralScriptConfig = viralConfig,
+                                turboConfig = turboCfg,
+                            )
+                        }
+                    }
+
+                    var cachedBuckets: List<AudioEnergyBucket> = emptyList()
+                    val rawRecap = generateRecapWithZeroKeyAutoFallback(
+                        request = request,
+                        activeRepository = activeRepository,
+                        forceOfflineAuto = useDirectOfflineAuto,
+                        onScannedAudioBuckets = { buckets -> cachedBuckets = buckets },
+                        onProgressDetail = { _, stageProgress, detail ->
+                            val scaled = (stageProgress * 0.35f).coerceIn(0.04f, 0.36f)
+                            val label = ChunkProgressAndSpeakerEngine.stripStructuredChunkMarker(detail)
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Writing Burmese Recap…"
+                            updateItem { it.copy(progress = scaled, stageLabel = label) }
+                            val overall = ((index + scaled) / total).coerceIn(0f, 1f)
+                            reporter.report("${currentItem.title}: $label", overall, itemNumber, total)
+                        },
+                    )
+                    val finalRecap = AutoDisclaimerFormatter.applyToRecapResult(rawRecap, disclaimerStore.state.value)
+
+                    val pickedVideo = currentItem.videoInfo
+                    var hardsubMask = hardsubMaskStore.state.value
+                    var kenBurnsCfg = kenBurnsStore.state.value
+                    var climaxPlan: ClimaxIntroPlan? = null
+                    var beatPeaks: List<Long> = emptyList()
+
+                    if (pickedVideo != null) {
+                        updateItem {
+                            it.copy(
+                                progress = 0.38f,
+                                stageLabel = "Climax Intro, Hardsub & Motion scan…",
+                            )
+                        }
+                        val (buckets, detectedBand) = coroutineScope {
+                            val bDef = async(Dispatchers.IO) {
+                                if (cachedBuckets.isNotEmpty()) {
+                                    cachedBuckets
+                                } else if (cfg.autoClimaxIntro || cfg.autoKenBurnsZoom) {
+                                    runCatching {
+                                        AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                                            context = app,
+                                            videoUri = pickedVideo.uri,
+                                            durationMsHint = pickedVideo.durationMs,
+                                            bucketCount = 48,
+                                        )
+                                    }.getOrDefault(emptyList())
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                            val hDef = async(Dispatchers.IO) {
+                                if (cfg.autoDetectHardsub) {
+                                    runCatching {
+                                        AutoHardsubSpotterEngine.scanVideoForHardsubBand(
+                                            context = app,
+                                            videoUri = pickedVideo.uri,
+                                            durationMsHint = pickedVideo.durationMs,
+                                            preferredMode = hardsubMask.mode,
+                                            tintColorArgb = hardsubMask.tintColorArgb,
+                                        )
+                                    }.getOrNull()
+                                } else {
+                                    null
+                                }
+                            }
+                            bDef.await() to hDef.await()
+                        }
+                        if (detectedBand != null) {
+                            hardsubMask = detectedBand.maskConfig
+                        }
+                        if (cfg.autoClimaxIntro) {
+                            climaxPlan = detectClimaxIntroPlan(
+                                result = finalRecap,
+                                pickedVideo = pickedVideo,
+                                precomputedAudioBuckets = buckets,
+                            )
+                        }
+                        if (cfg.autoKenBurnsZoom) {
+                            kenBurnsCfg = KenBurnsMotionEngine.applyPreset(KenBurnsMotionPreset.REELS_DYNAMIC)
+                            beatPeaks = withContext(Dispatchers.Default) {
+                                KenBurnsMotionEngine.extractBeatPeaks(
+                                    audioBuckets = buckets,
+                                    cues = finalRecap.srtCues,
+                                    totalDurationMs = pickedVideo.durationMs.coerceAtLeast(15_000L),
+                                )
+                            }
+                        }
+                    }
+
+                    val timelineRecap = if (climaxPlan != null) {
+                        val rebasedCues = ViralClimaxIntroEngine.buildRebasedCuesWithClimaxIntro(
+                            mainCues = finalRecap.srtCues,
+                            introPlan = climaxPlan,
+                        )
+                        finalRecap.copy(
+                            srtCues = rebasedCues,
+                            srtContent = SrtFormatter.renderSrt(rebasedCues),
+                            durationMs = finalRecap.durationMs + climaxPlan.durationMs,
+                        )
+                    } else {
+                        finalRecap
+                    }
+
+                    updateItem { it.copy(progress = 0.44f, stageLabel = "Synthesizing Burmese Voiceover…") }
+                    val preparedVoice = videoAudioMuxer.prepareVoiceTimeline(
+                        result = timelineRecap,
+                        config = syncSnapshot,
+                        ttsSpeaker = activeTtsSpeaker,
+                        allowParallelSynthesis = useParallelTts,
+                        varietyCastEnabled = varietyCast,
+                        baseVoiceConfig = baseVoiceCfg,
+                        onProgress = { label, p ->
+                            val scaled = (0.44f + (p / 0.52f).coerceIn(0f, 1f) * 0.24f).coerceIn(0.44f, 0.68f)
+                            updateItem { it.copy(progress = scaled, stageLabel = label) }
+                            val overall = ((index + scaled) / total).coerceIn(0f, 1f)
+                            reporter.report("${currentItem.title}: $label", overall, itemNumber, total)
+                        },
+                    )
+                    val voiceWavPath = preparedVoice.wavFile?.absolutePath
+                    var exportedMp4Path: String? = null
+                    var savedGallery = false
+
+                    if (pickedVideo != null) {
+                        val useTimelineRenderer = cfg.burnKaraokeSubtitles || cfg.autoKenBurnsZoom || cfg.autoDetectHardsub
+                        if (useTimelineRenderer) {
+                            val rawClip = listOf(
+                                TimelineClip(
+                                    id = "clip_1",
+                                    label = "Clip 1",
+                                    sourceUri = pickedVideo.uri,
+                                    sourceStartMs = 0L,
+                                    sourceEndMs = pickedVideo.durationMs.coerceAtLeast(3_000L),
+                                    speed = 1.0f,
+                                )
+                            )
+                            val clips = if (climaxPlan != null) {
+                                ViralClimaxIntroEngine.buildClimaxIntroPrependedClips(
+                                    mainClips = rawClip,
+                                    sourceUri = pickedVideo.uri,
+                                    introPlan = climaxPlan,
+                                )
+                            } else {
+                                rawClip
+                            }
+                            val subtitleStyle = if (cfg.burnKaraokeSubtitles) {
+                                AnimatedCaptionEngine.applyCapCutPreset(
+                                    _timelineEditorState.value.subtitleStyle,
+                                    cfg.karaokePreset,
+                                )
+                            } else {
+                                SubtitleStyleConfig(enabled = false)
+                            }
+                            val renderState = TimelineEditorState(
+                                sourceTitle = pickedVideo.displayName,
+                                sourceWidthPx = pickedVideo.width?.takeIf { it > 0 } ?: 1920,
+                                sourceHeightPx = pickedVideo.height?.takeIf { it > 0 } ?: 1080,
+                                clips = clips,
+                                subtitleCues = preparedVoice.report.syncedCues,
+                                subtitleStyle = subtitleStyle,
+                                voiceOverWavPath = voiceWavPath,
+                                disclaimerConfig = disclaimerStore.state.value,
+                                watermarkConfig = watermarkStore.state.value,
+                                hardsubMask = hardsubMask,
+                                bgmConfig = bgmStore.state.value,
+                                originalAudioEnvelope = syncSnapshot.toOriginalAudioEnvelopeConfig(),
+                                copyrightShield = copyrightShieldStore.state.value,
+                                kenBurnsConfig = kenBurnsCfg,
+                                kenBurnsBeatPeaksMs = beatPeaks,
+                                climaxRiserIntroMs = climaxPlan?.durationMs ?: 0L,
+                            )
+                            val renderedFile = timelineVideoExporter.exportTimelineVideo(renderState) { p ->
+                                val scaled = (0.68f + p * 0.28f).coerceIn(0.68f, 0.96f)
+                                val label = "Exporting Viral MP4 (${(p * 100).toInt()}%)…"
+                                updateItem { it.copy(progress = scaled, stageLabel = label) }
+                                val overall = ((index + scaled) / total).coerceIn(0f, 1f)
+                                reporter.report("${currentItem.title}: $label", overall, itemNumber, total)
+                            }
+                            exportedMp4Path = renderedFile.absolutePath
+                        } else {
+                            val muxResult = videoAudioMuxer.muxVideoWithPreparedTimeline(
+                                sourceVideoUri = pickedVideo.uri,
+                                prepared = preparedVoice,
+                                config = syncSnapshot,
+                                climaxIntroPlan = climaxPlan,
+                                includeImpactSfx = true,
+                                onProgress = { label, p ->
+                                    val scaled = (0.68f + ((p - 0.55f) / 0.45f).coerceIn(0f, 1f) * 0.28f).coerceIn(0.68f, 0.96f)
+                                    updateItem { it.copy(progress = scaled, stageLabel = label) }
+                                    val overall = ((index + scaled) / total).coerceIn(0f, 1f)
+                                    reporter.report("${currentItem.title}: $label", overall, itemNumber, total)
+                                },
+                            )
+                            exportedMp4Path = muxResult.mp4File.absolutePath
+                        }
+
+                        val renderedOutPath = exportedMp4Path
+                        if (cfg.autoSaveToGallery && renderedOutPath != null) {
+                            updateItem { it.copy(progress = 0.97f, stageLabel = "Saving to Gallery…") }
+                            val safeName = currentItem.title
+                                .substringBeforeLast('.')
+                                .replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+                                .take(28)
+                                .ifBlank { "episode_$itemNumber" }
+                            savedGallery = runCatching {
+                                deviceMediaSaver.saveVideoToGallery(
+                                    sourceFile = File(renderedOutPath),
+                                    fileName = "mini_recap_batch_${safeName}_${System.currentTimeMillis()}.mp4",
+                                    onProgress = { _, _, _ -> },
+                                )
+                                true
+                            }.getOrDefault(false)
+                        }
+                    }
+
+                    succeeded++
+                    updateItem {
+                        it.copy(
+                            status = BatchQueueItemStatus.COMPLETED,
+                            progress = 1f,
+                            stageLabel = if (savedGallery) "Saved to Gallery ✓" else "Ready ✓",
+                            exportedMp4Path = exportedMp4Path,
+                            voiceWavPath = voiceWavPath,
+                            savedToGallery = savedGallery,
+                            cueCount = finalRecap.srtCues.size,
+                            recapResult = finalRecap,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    updateItem { it.copy(status = BatchQueueItemStatus.CANCELLED, stageLabel = "Cancelled") }
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Batch queue item failed: ${currentItem.title}", e)
+                    failed++
+                    val err = e.message?.takeIf { it.isNotBlank() } ?: app.getString(R.string.err_processing_failed)
+                    updateItem {
+                        it.copy(
+                            status = BatchQueueItemStatus.FAILED,
+                            stageLabel = "Failed",
+                            errorMessage = err,
+                        )
+                    }
+                    _batchQueueState.update { it.copy(lastError = err) }
+                }
+            }
+
+            val doneMsg = app.getString(R.string.batch_queue_completed_summary, succeeded, total, failed)
+            _batchQueueState.update { state ->
+                state.copy(
+                    isRunning = false,
+                    overallProgress = 1f,
+                    statusSummary = doneMsg,
+                    lastCompletedSummary = doneMsg,
+                )
+            }
+            _snackbarEvents.tryEmit(doneMsg)
+            doneMsg
+        }
+    }
+
+    fun cancelBatchAutoQueueProcessing() {
+        ExportJobRegistry.cancelActiveExport()
+    }
+
+    fun saveBatchQueueItemToGallery(itemId: String) {
+        val item = _batchQueueState.value.items.firstOrNull { it.id == itemId } ?: return
+        val path = item.exportedMp4Path ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val saved = runCatching {
+                val safeName = item.title
+                    .substringBeforeLast('.')
+                    .replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+                    .take(28)
+                    .ifBlank { "batch_recap" }
+                deviceMediaSaver.saveVideoToGallery(
+                    sourceFile = File(path),
+                    fileName = "mini_recap_${safeName}_${System.currentTimeMillis()}.mp4",
+                    onProgress = { _, _, _ -> },
+                )
+                true
+            }.getOrDefault(false)
+            if (saved) {
+                _batchQueueState.update { st ->
+                    st.copy(
+                        items = st.items.map {
+                            if (it.id == itemId) it.copy(savedToGallery = true, stageLabel = "Saved to Gallery ✓") else it
+                        }
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.save_completed_gallery))
+            } else {
+                _snackbarEvents.tryEmit(app.getString(R.string.msg_mp4_save_failed))
+            }
+        }
+    }
+
+    fun openBatchQueueItemInTimeline(itemId: String) {
+        val item = _batchQueueState.value.items.firstOrNull { it.id == itemId } ?: return
+        val recap = item.recapResult
+        _measuredCueDurations.value = emptyMap()
+        _audioOutputState.value = AudioOutputUiState.Idle
+        _selectedVideo.value = item.videoInfo
+        _syncedVoiceWavPath.value = item.voiceWavPath
+        if (recap != null) {
+            _rawSuccessResult = recap
+            _initialRawSuccessResult = recap
+            _editableCues.value = InlineScriptSrtEditorEngine.ensureAlignedCues(recap)
+            _hasScriptEdits.value = false
+            _uiState.value = RecapUiState.Success(recap)
+            _segmentSourceDraft.value = recap.fullScript
+        }
+        val preset = _batchQueueState.value.config.karaokePreset
+        closeBatchAutoQueue()
+        openTimelineEditor()
+        _timelineEditorState.update { st ->
+            st.copy(
+                subtitleStyle = AnimatedCaptionEngine.applyCapCutPreset(st.subtitleStyle, preset),
+                voiceOverWavPath = item.voiceWavPath ?: st.voiceOverWavPath,
+                exportedFilePath = item.exportedMp4Path,
+            )
         }
     }
 
@@ -7598,6 +8709,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun openManualGeminiTranslate(
         preferImportedSrt: Boolean = false,
         initialPreset: ManualAiPromptPreset? = null,
+        initialTarget: ExternalWebAiTarget? = null,
     ) {
         if (_uiState.value is RecapUiState.Processing) return
         manualGeminiPrepareJob?.cancel()
@@ -7607,7 +8719,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val tone = _viralScriptConfig.value.narrativeTone
         val importedDoc = _importedSrt.value
         val resolvedPreset = initialPreset ?: ManualGeminiTranslateEngine.defaultPresetForTool(activeToolUsed)
-        val preservedTarget = _manualGeminiState.value.selectedWebAiTarget
+        val preservedTarget = initialTarget ?: _manualGeminiState.value.selectedWebAiTarget
 
         manualGeminiPrepareJob = viewModelScope.launch {
             _manualGeminiState.value = ManualGeminiWorkflowState(
@@ -7693,22 +8805,29 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         } else {
                             val fallbackBody = meta.captionText?.takeIf { it.isNotBlank() }
                                 ?: meta.description?.takeIf { it.isNotBlank() }
-                                ?: throw IllegalStateException(app.getString(R.string.manual_gemini_err_no_url_captions))
-                            val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
-                                rawText = fallbackBody,
-                                originalDurationMs = cappedPlan.originalDurationMs,
-                                effectiveDurationMs = cappedPlan.effectiveDurationMs,
-                                maxRecapDurationMs = MAX_RECAP_DURATION_MS,
-                            )
-                            ManualGeminiTranslateEngine.parseSourceTranscript(
-                                rawText = cappedText,
-                                estimatedDurationMs = resolvedDurationMs,
-                            )
+                            if (fallbackBody != null) {
+                                val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
+                                    rawText = fallbackBody,
+                                    originalDurationMs = cappedPlan.originalDurationMs,
+                                    effectiveDurationMs = cappedPlan.effectiveDurationMs,
+                                    maxRecapDurationMs = MAX_RECAP_DURATION_MS,
+                                )
+                                ManualGeminiTranslateEngine.parseSourceTranscript(
+                                    rawText = cappedText,
+                                    estimatedDurationMs = resolvedDurationMs,
+                                )
+                            } else {
+                                ManualGeminiTranslateEngine.buildAutoTimedSceneTranscript(
+                                    durationMs = resolvedDurationMs,
+                                    sourceTitle = resolvedTitle,
+                                    contextSummary = meta.authorOrSite.orEmpty(),
+                                )
+                            }
                         }
                     }
 
                     else -> {
-                        // InputMode.FILE: prefer imported SRT if user already loaded one, else extract audio + AssemblyAI
+                        // InputMode.FILE: prefer imported SRT, existing cues, AssemblyAI, or No-Key Timed Scene Beats
                         val video = _selectedVideo.value
                         if (importedDoc != null && video == null) {
                             resolvedTitle = importedDoc.sourceTitle
@@ -7735,10 +8854,6 @@ class MiniRecapViewModel @JvmOverloads constructor(
                             )
                         } else {
                             val selected = video ?: throw IllegalStateException(app.getString(R.string.err_no_input))
-                            val assemblyKeys = apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = true)
-                            if (assemblyKeys.isEmpty()) {
-                                throw IllegalStateException(app.getString(R.string.manual_gemini_err_need_assembly_or_srt))
-                            }
                             resolvedTitle = selected.displayName.substringBeforeLast('.').ifBlank { selected.displayName }
                             val cappedPlan = LongFormRecapEngine.buildCappedRecapPlan(
                                 originalDurationMs = selected.durationMs,
@@ -7746,37 +8861,62 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                 maxRecapDurationMs = MAX_RECAP_DURATION_MS,
                             )
                             resolvedDurationMs = cappedPlan.effectiveDurationMs
-                            val windows = cappedPlan.windows
-                            val windowTexts = withContext(Dispatchers.IO) {
-                                windows.mapIndexedNotNull { idx, win ->
-                                    _manualGeminiState.update {
-                                        it.copy(
-                                            prepareStatusMessage = "Transcribing ${idx + 1}/${windows.size} (${win.label})…",
+                            val assemblyKeys = apiKeyStore.getOrderedActiveAssemblyKeys(advanceRoundRobin = true)
+                            if (assemblyKeys.isEmpty()) {
+                                val buckets = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                                            context = app,
+                                            videoUri = selected.uri,
+                                            durationMsHint = resolvedDurationMs,
+                                            bucketCount = 36,
                                         )
-                                    }
-                                    val wav = LongFormRecapEngine.extractWindowedMonoWav(
-                                        context = app,
-                                        videoUri = selected.uri,
-                                        startMs = win.startMs,
-                                        endMs = win.endMs,
-                                        applyVadSilenceTrim = _turboConfig.value.enableVadSilenceSkip,
-                                    ) ?: return@mapIndexedNotNull null
-                                    try {
-                                        val transcript = LongFormRecapEngine.transcribeWithAssemblyAiFailover(
-                                            wavFile = wav,
-                                            candidateKeys = assemblyKeys,
-                                            httpClient = manualGeminiHttpClient,
-                                            onKeyLimitReached = { slotIdx, _ ->
-                                                if (slotIdx >= 0) apiKeyStore.markAssemblyKeyLimited(slotIdx)
-                                            },
-                                        )
-                                        (win.startMs to win.endMs) to transcript
-                                    } finally {
-                                        runCatching { wav.delete() }
+                                    }.getOrDefault(emptyList())
+                                }
+                                ManualGeminiTranslateEngine.buildAutoTimedSceneTranscript(
+                                    durationMs = resolvedDurationMs,
+                                    sourceTitle = resolvedTitle,
+                                    audioBuckets = buckets,
+                                )
+                            } else {
+                                val windows = cappedPlan.windows
+                                val windowTexts = withContext(Dispatchers.IO) {
+                                    windows.mapIndexedNotNull { idx, win ->
+                                        _manualGeminiState.update {
+                                            it.copy(
+                                                prepareStatusMessage = "Transcribing ${idx + 1}/${windows.size} (${win.label})…",
+                                            )
+                                        }
+                                        val wav = LongFormRecapEngine.extractWindowedMonoWav(
+                                            context = app,
+                                            videoUri = selected.uri,
+                                            startMs = win.startMs,
+                                            endMs = win.endMs,
+                                            applyVadSilenceTrim = _turboConfig.value.enableVadSilenceSkip,
+                                        ) ?: return@mapIndexedNotNull null
+                                        try {
+                                            val transcript = LongFormRecapEngine.transcribeWithAssemblyAiFailover(
+                                                wavFile = wav,
+                                                candidateKeys = assemblyKeys,
+                                                httpClient = manualGeminiHttpClient,
+                                                onKeyLimitReached = { slotIdx, _ ->
+                                                    if (slotIdx >= 0) apiKeyStore.markAssemblyKeyLimited(slotIdx)
+                                                },
+                                            )
+                                            (win.startMs to win.endMs) to transcript
+                                        } finally {
+                                            runCatching { wav.delete() }
+                                        }
                                     }
                                 }
+                                ManualGeminiTranslateEngine.buildTimedTranscriptFromWindowTexts(windowTexts)
+                                    .ifEmpty {
+                                        ManualGeminiTranslateEngine.buildAutoTimedSceneTranscript(
+                                            durationMs = resolvedDurationMs,
+                                            sourceTitle = resolvedTitle,
+                                        )
+                                    }
                             }
-                            ManualGeminiTranslateEngine.buildTimedTranscriptFromWindowTexts(windowTexts)
                         }
                     }
                 }
@@ -8098,6 +9238,83 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
         if (effectiveLines.isEmpty()) return
 
+        finalizeManualGeminiApplication(
+            state = state,
+            parsed = parsed,
+            effectiveLines = effectiveLines,
+            isMultiChunk = isMultiChunk,
+        )
+    }
+
+    /**
+     * Flexible Auto-Timed apply for ChatGPT / Manual Gemini outputs whose paragraph count
+     * differs from the source transcript count: aligns pasted paragraphs proportionally
+     * across the entire video duration (`sourceDurationMs`).
+     */
+    fun applyManualGeminiAutoTimedAndContinue() {
+        val state = _manualGeminiState.value
+        val parsed = state.parsedResult
+        if (parsed.translatedLines.isEmpty()) return
+
+        val isMultiChunk = state.chunkModeEnabled && state.totalChunks > 1
+        if (isMultiChunk) {
+            val updatedChunkResponses = state.completedChunkResponses + (state.currentChunkIndex to parsed.translatedLines)
+            val nextIncomplete = (0 until state.totalChunks).firstOrNull { idx ->
+                idx > state.currentChunkIndex && !updatedChunkResponses.containsKey(idx)
+            } ?: (0 until state.totalChunks).firstOrNull { idx ->
+                !updatedChunkResponses.containsKey(idx)
+            }
+            if (state.currentChunkIndex < state.totalChunks - 1 && nextIncomplete != null) {
+                val (nextLines, total, nextPayload) = buildManualActiveLinesAndPayload(
+                    state = state,
+                    chunkIndex = nextIncomplete,
+                )
+                val nextReparsed = ManualGeminiTranslateEngine.parseAndValidatePastedResult(
+                    rawPastedText = "",
+                    sourceLines = nextLines,
+                    promptPreset = state.selectedPromptPreset,
+                )
+                _manualGeminiState.update {
+                    it.copy(
+                        currentChunkIndex = nextIncomplete,
+                        totalChunks = total,
+                        completedChunkResponses = updatedChunkResponses,
+                        copyPayloadText = nextPayload,
+                        hasCopiedToGemini = false,
+                        pastedResponseText = "",
+                        parsedResult = nextReparsed,
+                    )
+                }
+                return
+            }
+
+            val mergedLines = (0 until state.totalChunks).flatMap { idx ->
+                updatedChunkResponses[idx].orEmpty()
+            }.ifEmpty { parsed.translatedLines }
+            finalizeManualGeminiApplication(
+                state = state,
+                parsed = parsed,
+                effectiveLines = mergedLines,
+                isMultiChunk = true,
+            )
+            return
+        }
+
+        finalizeManualGeminiApplication(
+            state = state,
+            parsed = parsed,
+            effectiveLines = parsed.translatedLines,
+            isMultiChunk = false,
+        )
+    }
+
+    private fun finalizeManualGeminiApplication(
+        state: ManualGeminiWorkflowState,
+        parsed: ManualGeminiParsedResult,
+        effectiveLines: List<String>,
+        isMultiChunk: Boolean,
+    ) {
+        if (effectiveLines.isEmpty()) return
         val app = getApplication<Application>()
         activeTtsSpeaker.stop()
         _isTimelinePlaying.value = false

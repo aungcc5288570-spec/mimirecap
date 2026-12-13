@@ -23,9 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -90,6 +93,7 @@ fun MiniRecapScreen(
     val watchlistNotes by viewModel.watchlistNotes.collectAsStateWithLifecycle()
     val savedDrafts by viewModel.savedDrafts.collectAsStateWithLifecycle()
     val apiKeyState by viewModel.apiKeyState.collectAsStateWithLifecycle()
+    val batchQueueState by viewModel.batchQueueState.collectAsStateWithLifecycle()
 
     var showWatchlistSheet by rememberSaveable { mutableStateOf(false) }
 
@@ -169,6 +173,54 @@ fun MiniRecapScreen(
                             .widthIn(max = 680.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
+                        if (batchQueueState.isRunning) {
+                            Surface(
+                                color = PurpleCardElevated,
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(onClick = viewModel::openBatchAutoQueue)
+                                    .testTag("global_batch_queue_banner"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = Gold400,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.batch_queue_banner_running,
+                                                batchQueueState.currentItemIndex.coerceAtLeast(1),
+                                                batchQueueState.totalCount.coerceAtLeast(1),
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Gold300,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { batchQueueState.overallProgress.coerceIn(0f, 1f) },
+                                        color = Gold400,
+                                        trackColor = PurpleTintDark,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
                         when (selectedTab) {
                             DashboardTab.HOME -> {
                                 val currentTool = activeTool
@@ -202,6 +254,7 @@ fun MiniRecapScreen(
                                     onSelectTool = viewModel::openTool,
                                     onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
                                     onOpenViralPreCheck = viewModel::openViralPreCheck,
+                                    onOpenBatchAutoQueue = viewModel::openBatchAutoQueue,
                                 )
                             }
 

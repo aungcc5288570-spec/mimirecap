@@ -58,15 +58,17 @@ class NeuralHybridTtsSpeaker(
     ) { deviceState, cloudState, voiceCfg ->
         val useCloud = shouldUseCloud(voiceCfg)
         when {
-            cloudState.isSpeaking -> cloudState
+            cloudState.isSpeaking || cloudState.isLoading -> cloudState
             useCloud -> TtsPlaybackState(
                 isReady = true,
                 isUnavailable = false,
                 isSpeaking = false,
+                isLoading = false,
                 activeParagraphIndex = null,
                 totalParagraphs = 0,
                 hasBurmeseVoice = true,
                 statusNotice = cloudState.statusNotice,
+                errorMessage = cloudState.errorMessage,
             )
             else -> deviceState
         }
@@ -206,6 +208,7 @@ class NeuralHybridTtsSpeaker(
                         totalParagraphs = totalParagraphs,
                         hasBurmeseVoice = true,
                         statusNotice = "${seg.config.engine.displayName} • ${seg.voiceLabel} (${idx + 1}/${segments.size})",
+                        errorMessage = null,
                     )
 
                     val nextDeferred = if (idx + 1 < segments.size) {
@@ -218,17 +221,18 @@ class NeuralHybridTtsSpeaker(
                     _cloudState.value = _cloudState.value.copy(isLoading = false)
                     val audioFile = prepared.playableFile
                     if (audioFile != null) {
-                        val playedOk = try {
-                            playWavFileSuspending(audioFile)
+                        val playError = try {
+                            playAudioFileSuspending(audioFile)
                         } finally {
                             runCatching { audioFile.delete() }
                             runCatching { prepared.tempMp3.delete() }
                             runCatching { prepared.tempWav.delete() }
                         }
-                        if (!playedOk) {
+                        if (playError != null) {
                             anySegmentFailed = true
-                            lastErrorMsg = appContext.getString(R.string.tts_playback_failed)
-                            Log.w(HYBRID_TTS_TAG, "MediaPlayer skipped failed segment ${idx + 1}/${segments.size}")
+                            lastErrorMsg = playError
+                            Log.w(HYBRID_TTS_TAG, "MediaPlayer skipped failed segment ${idx + 1}/${segments.size}: $playError")
+                            break
                         }
                     } else {
                         runCatching { prepared.tempMp3.delete() }
@@ -236,6 +240,7 @@ class NeuralHybridTtsSpeaker(
                         anySegmentFailed = true
                         lastErrorMsg = prepared.errorMessage ?: "Neural TTS segment error"
                         Log.w(HYBRID_TTS_TAG, "Segment ${idx + 1}/${segments.size} could not be synthesized: $lastErrorMsg")
+                        break
                     }
 
                     if (nextDeferred != null) {
@@ -246,8 +251,25 @@ class NeuralHybridTtsSpeaker(
                 _cloudState.value = TtsPlaybackState(
                     isReady = true,
                     isSpeaking = false,
+                    isLoading = false,
                     activeParagraphIndex = null,
-                    statusNotice = if (anySegmentFailed) lastErrorMsg else null,
+                    hasBurmeseVoice = true,
+                    statusNotice = null,
+                    errorMessage = if (anySegmentFailed) lastErrorMsg else null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.tts_playback_failed)
+                Log.w(HYBRID_TTS_TAG, "speakCastParagraphsTuned aborted: $msg", e)
+                _cloudState.value = TtsPlaybackState(
+                    isReady = true,
+                    isSpeaking = false,
+                    isLoading = false,
+                    activeParagraphIndex = null,
+                    hasBurmeseVoice = true,
+                    statusNotice = null,
+                    errorMessage = msg,
                 )
             } finally {
                 activePrefetches.forEach { deferred ->
@@ -297,11 +319,12 @@ class NeuralHybridTtsSpeaker(
         cloudJob = playbackScope.launch {
             val activePrefetches = mutableListOf<Deferred<Result<File>>>()
             try {
-                fun launchEdgeChunk(idx: Int): Deferred<Result<File>> {
+                fun launchEdgeOrOfflineChunk(idx: Int): Deferred<Result<File>> {
                     val chunkText = chunks[idx]
                     val outMp3 = File(cacheDir, "strict_edge_${idx}_${System.nanoTime()}.mp3")
+                    val outWav = File(cacheDir, "strict_nara_${idx}_${System.nanoTime()}.wav")
                     return async(Dispatchers.IO) {
-                        runCatching {
+                        val edgeRes = runCatching {
                             neuralEngine.synthesizeStrictEdgeMp3ToFileBlocking(
                                 text = chunkText,
                                 outMp3File = outMp3,
@@ -310,17 +333,43 @@ class NeuralHybridTtsSpeaker(
                                 pitch = pitchMultiplier,
                                 cacheDir = cacheDir,
                             )
-                        }.onFailure {
-                            runCatching { outMp3.delete() }
                         }
+                        if (edgeRes.isSuccess) {
+                            return@async edgeRes
+                        }
+                        runCatching { outMp3.delete() }
+                        val readyNaraVoice = neuralEngine.findReadyNaraVoiceForProfile(profile)
+                        if (readyNaraVoice != null) {
+                            val naraRes = runCatching {
+                                neuralEngine.synthesizeToWavFileBlocking(
+                                    text = chunkText,
+                                    outFile = outWav,
+                                    config = NeuralVoiceConfig(
+                                        engine = NeuralVoiceEngineType.NARA_MINI,
+                                        naraVoiceId = readyNaraVoice,
+                                        readyNaraVoices = setOf(readyNaraVoice),
+                                    ),
+                                    profile = profile,
+                                    speechRate = speechRateMultiplier,
+                                    pitch = pitchMultiplier,
+                                    cacheDir = cacheDir,
+                                )
+                            }
+                            if (naraRes.isSuccess) {
+                                return@async naraRes
+                            }
+                            runCatching { outWav.delete() }
+                        }
+                        edgeRes
                     }
                 }
 
-                var currentDeferred = launchEdgeChunk(0)
+                var currentDeferred = launchEdgeOrOfflineChunk(0)
                 activePrefetches += currentDeferred
                 var anyErrorMsg: String? = null
 
                 for (idx in chunks.indices) {
+                    val offlineFallbackVoice = neuralEngine.findReadyNaraVoiceForProfile(profile)
                     _cloudState.value = _cloudState.value.copy(
                         isSpeaking = true,
                         isLoading = !currentDeferred.isCompleted,
@@ -328,31 +377,43 @@ class NeuralHybridTtsSpeaker(
                         totalParagraphs = paragraphs.size,
                         hasBurmeseVoice = true,
                         statusNotice = "Microsoft Edge TTS • $canonicalVoice (${idx + 1}/${chunks.size})",
+                        errorMessage = null,
                     )
 
                     val nextDeferred = if (idx + 1 < chunks.size) {
-                        launchEdgeChunk(idx + 1).also { activePrefetches += it }
+                        launchEdgeOrOfflineChunk(idx + 1).also { activePrefetches += it }
                     } else {
                         null
                     }
 
-                    val mp3Result = currentDeferred.await()
-                    _cloudState.value = _cloudState.value.copy(isLoading = false)
+                    val audioResult = currentDeferred.await()
+                    val audioFile = audioResult.getOrNull()
+                    val usedNaraFallback = audioFile?.extension.equals("wav", ignoreCase = true) &&
+                        offlineFallbackVoice != null
+                    _cloudState.value = _cloudState.value.copy(
+                        isLoading = false,
+                        statusNotice = if (usedNaraFallback && offlineFallbackVoice != null) {
+                            appContext.getString(R.string.nv_nara_offline_fallback_notice, offlineFallbackVoice)
+                        } else {
+                            "Microsoft Edge TTS • $canonicalVoice (${idx + 1}/${chunks.size})"
+                        },
+                    )
 
-                    val mp3File = mp3Result.getOrNull()
-                    if (mp3File != null && mp3File.exists() && mp3File.length() > 128L) {
-                        val playedOk = try {
-                            playWavFileSuspending(mp3File)
+                    if (audioFile != null && audioFile.exists() && audioFile.length() > 128L) {
+                        val playError = try {
+                            playAudioFileSuspending(audioFile)
                         } finally {
-                            runCatching { mp3File.delete() }
+                            runCatching { audioFile.delete() }
                         }
-                        if (!playedOk) {
-                            anyErrorMsg = appContext.getString(R.string.tts_playback_failed)
+                        if (playError != null) {
+                            anyErrorMsg = playError
+                            break
                         }
                     } else {
-                        anyErrorMsg = mp3Result.exceptionOrNull()?.message
+                        anyErrorMsg = audioResult.exceptionOrNull()?.message
                             ?: "Microsoft Edge TTS ($canonicalVoice) synthesis failed"
                         Log.w(HYBRID_TTS_TAG, "Strict Edge TTS chunk ${idx + 1}/${chunks.size} failed: $anyErrorMsg")
+                        break
                     }
 
                     if (nextDeferred != null) {
@@ -366,7 +427,23 @@ class NeuralHybridTtsSpeaker(
                     isLoading = false,
                     activeParagraphIndex = null,
                     hasBurmeseVoice = true,
-                    statusNotice = anyErrorMsg,
+                    statusNotice = null,
+                    errorMessage = anyErrorMsg,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val errMsg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Microsoft Edge TTS ($canonicalVoice) synthesis failed"
+                Log.w(HYBRID_TTS_TAG, "speakStrictEdgeBurmese aborted: $errMsg", e)
+                _cloudState.value = TtsPlaybackState(
+                    isReady = true,
+                    isSpeaking = false,
+                    isLoading = false,
+                    activeParagraphIndex = null,
+                    hasBurmeseVoice = true,
+                    statusNotice = null,
+                    errorMessage = errMsg,
                 )
             } finally {
                 activePrefetches.forEach { deferred ->
@@ -515,6 +592,7 @@ class NeuralHybridTtsSpeaker(
                 activeParagraphIndex = null,
                 hasBurmeseVoice = true,
                 statusNotice = "${config.engine.displayName} • ${config.activeVoiceLabel(profile)}",
+                errorMessage = null,
             )
             val rate = speechRateOverride ?: 1.0f
             val tempMp3 = File(cacheDir, "cue_${System.nanoTime()}.mp3")
@@ -538,14 +616,19 @@ class NeuralHybridTtsSpeaker(
             if (audioFile != null) {
                 _cloudState.value = _cloudState.value.copy(isLoading = false)
                 try {
-                    val playedOk = playWavFileSuspending(audioFile)
-                    if (!playedOk) {
+                    val playError = playAudioFileSuspending(audioFile)
+                    if (playError != null) {
                         _cloudState.value = _cloudState.value.copy(
                             isSpeaking = false,
-                            statusNotice = appContext.getString(R.string.tts_playback_failed),
+                            statusNotice = null,
+                            errorMessage = playError,
                         )
                     } else {
-                        _cloudState.value = _cloudState.value.copy(isSpeaking = false)
+                        _cloudState.value = _cloudState.value.copy(
+                            isSpeaking = false,
+                            statusNotice = null,
+                            errorMessage = null,
+                        )
                     }
                 } finally {
                     runCatching { audioFile.delete() }
@@ -559,7 +642,8 @@ class NeuralHybridTtsSpeaker(
                 _cloudState.value = _cloudState.value.copy(
                     isSpeaking = false,
                     isLoading = false,
-                    statusNotice = errMsg,
+                    statusNotice = null,
+                    errorMessage = errMsg,
                 )
                 if (config.autoFallbackToDevice && fallbackTts.state.value.hasBurmeseVoice) {
                     fallbackTts.speakCueAligned(cleaned, utteranceId, profile, speechRateOverride, pitchMultiplier)
@@ -838,10 +922,11 @@ class NeuralHybridTtsSpeaker(
         return !fallbackTts.state.value.hasBurmeseVoice
     }
 
-    private suspend fun playWavFileSuspending(wavFile: File): Boolean = suspendCancellableCoroutine { cont ->
+    private suspend fun playAudioFileSuspending(wavFile: File): String? = suspendCancellableCoroutine { cont ->
         if (!wavFile.exists() || wavFile.length() <= 32L) {
+            val msg = "Audio file missing or empty (${wavFile.name})"
             Log.w(HYBRID_TTS_TAG, "Audio file missing or empty: ${wavFile.absolutePath}")
-            if (cont.isActive) cont.resume(false)
+            if (cont.isActive) cont.resume(msg)
             return@suspendCancellableCoroutine
         }
         val player = MediaPlayer()
@@ -867,31 +952,34 @@ class NeuralHybridTtsSpeaker(
             player.setDataSource(wavFile.absolutePath)
             player.setOnPreparedListener { mp ->
                 runCatching { mp.start() }.onFailure { err ->
-                    Log.w(HYBRID_TTS_TAG, "MediaPlayer start failed: ${err.message}")
+                    val msg = "MediaPlayer start failed: ${err.message ?: err.javaClass.simpleName}"
+                    Log.w(HYBRID_TTS_TAG, msg)
                     runCatching { mp.release() }
                     if (activeMediaPlayer === mp) activeMediaPlayer = null
-                    if (cont.isActive) cont.resume(false)
+                    if (cont.isActive) cont.resume(msg)
                 }
             }
             player.setOnCompletionListener {
                 runCatching { it.release() }
                 if (activeMediaPlayer === it) activeMediaPlayer = null
-                if (cont.isActive) cont.resume(true)
+                if (cont.isActive) cont.resume(null)
             }
             player.setOnErrorListener { mp, what, extra ->
-                Log.w(HYBRID_TTS_TAG, "MediaPlayer error what=$what extra=$extra file=${wavFile.name}")
+                val msg = "MediaPlayer error (what=$what, extra=$extra)"
+                Log.w(HYBRID_TTS_TAG, "$msg file=${wavFile.name}")
                 runCatching { mp.release() }
                 if (activeMediaPlayer === mp) activeMediaPlayer = null
-                if (cont.isActive) cont.resume(false)
+                if (cont.isActive) cont.resume(msg)
                 true
             }
             player.prepareAsync()
         }.onFailure { e ->
             if (e is CancellationException) throw e
-            Log.w(HYBRID_TTS_TAG, "MediaPlayer setup failed: ${e.message}")
+            val msg = "MediaPlayer setup failed: ${e.message ?: e.javaClass.simpleName}"
+            Log.w(HYBRID_TTS_TAG, msg)
             runCatching { player.release() }
             if (activeMediaPlayer === player) activeMediaPlayer = null
-            if (cont.isActive) cont.resume(false)
+            if (cont.isActive) cont.resume(msg)
         }
     }
 
@@ -910,6 +998,8 @@ class NeuralHybridTtsSpeaker(
             isSpeaking = false,
             isLoading = false,
             activeParagraphIndex = null,
+            statusNotice = null,
+            errorMessage = null,
         )
     }
 

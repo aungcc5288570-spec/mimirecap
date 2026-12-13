@@ -83,10 +83,10 @@ class VideoAudioMuxer @JvmOverloads constructor(
         val hybridSpeaker = ttsSpeaker as? NeuralHybridTtsSpeaker
 
         if (allowParallelSynthesis && cues.size > 1) {
-            val ttsSemaphore = Semaphore(4)
+            val ttsSemaphore = Semaphore(6)
             val mapMutex = Mutex()
             val doneCounter = AtomicInteger(0)
-            onProgress("Synthesizing ${cues.size} cues (4x Parallel Cloud Voice)…", 0.04f)
+            onProgress("Synthesizing ${cues.size} cues (6x Parallel Voice)…", 0.04f)
             coroutineScope {
                 cues.map { cue ->
                     async {
@@ -127,7 +127,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
                             val done = doneCounter.incrementAndGet()
                             val fraction = (done.toFloat() / max(1, cues.size)) * 0.45f
                             val voiceLabel = cueAssignment?.config?.activeVoiceLabel(cueProfile) ?: cueProfile.shortBurmeseName
-                            onProgress("Synthesizing $voiceLabel cue $done/${cues.size} (4x Turbo)", fraction)
+                            onProgress("Synthesizing $voiceLabel cue $done/${cues.size} (6x Turbo)", fraction)
                         }
                     }
                 }.awaitAll()
@@ -251,8 +251,34 @@ class VideoAudioMuxer @JvmOverloads constructor(
             onProgress = onProgress,
         )
 
-        onProgress("Decoding original video audio track", 0.58f)
-        val decodedMainAudio = extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
+        muxVideoWithPreparedTimeline(
+            sourceVideoUri = sourceVideoUri,
+            prepared = prepared,
+            config = config,
+            climaxIntroPlan = climaxIntroPlan,
+            includeImpactSfx = includeImpactSfx,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
+     * Reuses an already-synthesized [PreparedVoiceTimeline] directly for MP4 muxing so the pipeline
+     * never pays for duplicate TTS synthesis passes.
+     */
+    suspend fun muxVideoWithPreparedTimeline(
+        sourceVideoUri: Uri,
+        prepared: PreparedVoiceTimeline,
+        config: AudioVideoSyncConfig,
+        climaxIntroPlan: ClimaxIntroPlan? = null,
+        includeImpactSfx: Boolean = true,
+        onProgress: (String, Float) -> Unit,
+    ): MuxOutputResult = withContext(ioDispatcher) {
+        val decodedMainAudio = if (!config.duckOriginalAudio && config.originalAudioGain <= 0.01f) {
+            null
+        } else {
+            onProgress("Decoding original video audio track", 0.58f)
+            extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
+        }
         val originalDecoded = if (climaxIntroPlan != null && decodedMainAudio != null) {
             val introPad = ((climaxIntroPlan.durationMs / 1000.0) * prepared.sampleRate).toInt().coerceAtLeast(0)
             ShortArray(introPad + decodedMainAudio.size).also { shifted ->
@@ -373,7 +399,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
             try {
                 while (!outputDone) {
                     if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        val inIdx = codec.dequeueInputBuffer(2_000L)
                         if (inIdx >= 0) {
                             val inBuf = codec.getInputBuffer(inIdx) ?: continue
                             val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -387,9 +413,9 @@ class VideoAudioMuxer @JvmOverloads constructor(
                         }
                     }
 
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    var outIdx = codec.dequeueOutputBuffer(bufferInfo, 2_000L)
+                    while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             val newFmt = codec.outputFormat
                             if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                                 outputSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -397,8 +423,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
                             if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                                 decodedChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                             }
-                        }
-                        outIdx >= 0 -> {
+                        } else if (outIdx >= 0) {
                             val outBuf = codec.getOutputBuffer(outIdx)
                             if (outBuf != null && bufferInfo.size > 0) {
                                 val chunk = ByteArray(bufferInfo.size)
@@ -409,8 +434,10 @@ class VideoAudioMuxer @JvmOverloads constructor(
                             codec.releaseOutputBuffer(outIdx, false)
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                 outputDone = true
+                                break
                             }
                         }
+                        outIdx = codec.dequeueOutputBuffer(bufferInfo, 0L)
                     }
                 }
             } finally {
@@ -621,7 +648,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
 
         while (!outputDone) {
             if (!inputDone) {
-                val inIdx = encoder.dequeueInputBuffer(10_000L)
+                val inIdx = encoder.dequeueInputBuffer(2_000L)
                 if (inIdx >= 0) {
                     val inBuf = encoder.getInputBuffer(inIdx) ?: continue
                     inBuf.clear()
@@ -650,8 +677,8 @@ class VideoAudioMuxer @JvmOverloads constructor(
                 }
             }
 
-            val outIdx = encoder.dequeueOutputBuffer(outInfo, 10_000L)
-            if (outIdx >= 0) {
+            var outIdx = encoder.dequeueOutputBuffer(outInfo, 2_000L)
+            while (outIdx >= 0) {
                 val outBuf = encoder.getOutputBuffer(outIdx)
                 if (outBuf != null && outInfo.size > 0) {
                     val packet = ByteArray(outInfo.size)
@@ -665,7 +692,9 @@ class VideoAudioMuxer @JvmOverloads constructor(
                 encoder.releaseOutputBuffer(outIdx, false)
                 if ((outInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                     outputDone = true
+                    break
                 }
+                outIdx = encoder.dequeueOutputBuffer(outInfo, 0L)
             }
         }
     }

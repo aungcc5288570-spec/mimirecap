@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.model.AudioEnergyBucket
 import com.example.model.AutoSocialKit
 import com.example.model.DashboardTool
 import com.example.model.ManualAiPromptPreset
@@ -196,6 +197,57 @@ object ManualGeminiTranslateEngine {
         return out
     }
 
+    /**
+     * Generates full-duration timed scene beat lines for ChatGPT / Manual Gemini when the user
+     * selects a local video or URL without an AssemblyAI key or imported .srt file.
+     * Covers the entire timeline edge-to-edge (e.g. ~23 timed beats for a 5-minute video).
+     */
+    fun buildAutoTimedSceneTranscript(
+        durationMs: Long,
+        sourceTitle: String,
+        audioBuckets: List<AudioEnergyBucket> = emptyList(),
+        contextSummary: String = "",
+    ): List<ManualTranscriptLine> {
+        val safeDurationMs = durationMs.coerceIn(15_000L, 900_000L)
+        val beatCount = LocalAutoRecapEngine.recommendedBeatCountForDuration(safeDurationMs)
+            .coerceIn(6, 36)
+        val stepMs = max(1_000L, safeDurationMs / beatCount)
+        val avgEnergy = if (audioBuckets.isNotEmpty()) {
+            audioBuckets.map { it.normalizedEnergy.toDouble() }.average().toFloat()
+        } else {
+            0.35f
+        }
+        val cleanTitle = sourceTitle.trim().ifBlank { "Video" }
+        val cleanSummary = contextSummary.trim().take(180)
+
+        return (0 until beatCount).map { idx ->
+            val start = idx * stepMs
+            val end = if (idx == beatCount - 1) safeDurationMs else ((idx + 1) * stepMs)
+            val localPeak = audioBuckets
+                .filter { it.endMs >= start && it.startMs <= end }
+                .maxOfOrNull { it.normalizedEnergy } ?: 0.3f
+            val isClimax = localPeak >= max(0.58f, avgEnergy * 1.45f)
+            val ratio = idx.toFloat() / max(1, beatCount - 1).toFloat()
+
+            val beatLabel = when {
+                idx == 0 -> "Opening hook & setup for \"$cleanTitle\"${if (cleanSummary.isNotBlank()) " ($cleanSummary)" else ""}"
+                idx == beatCount - 1 -> "Closing climax outcome & final recap ending (${formatCompactMs(safeDurationMs)} full finish)"
+                isClimax -> "High-energy climax / dramatic spike beat (${(localPeak * 100).toInt()}% audio intensity)"
+                ratio < 0.28f -> "Early act character & conflict introduction"
+                ratio < 0.62f -> "Middle turning point & escalating confrontation"
+                else -> "Late-stage tension buildup toward finale"
+            }
+
+            ManualTranscriptLine(
+                lineNumber = idx + 1,
+                startMs = start,
+                endMs = end,
+                timestampLabel = "${formatCompactMs(start)} - ${formatCompactMs(end)}",
+                text = beatLabel,
+            )
+        }
+    }
+
     fun defaultPresetForTool(toolUsed: DashboardTool): ManualAiPromptPreset = when (toolUsed) {
         DashboardTool.SUBTITLES,
         DashboardTool.SRT -> ManualAiPromptPreset.SUBTITLES
@@ -278,7 +330,13 @@ object ManualGeminiTranslateEngine {
             } else {
                 append("1) Keep the EXACT line count: you MUST output $lineCount translated lines (Line 1 to Line $lineCount) in the same order — do NOT merge, skip, or add lines.\n")
                 if (hasTimestamps) {
-                    append("2) Preserve meaning anchored to each line's timestamp/line number.\n")
+                    val spanEnd = sourceLines.lastOrNull()?.endMs
+                    val spanNote = if (spanEnd != null && spanEnd >= 120_000L) {
+                        " Cover the FULL ${formatCompactMs(spanEnd)} timeline cleanly from start to finish."
+                    } else {
+                        ""
+                    }
+                    append("2) Preserve meaning anchored to each line's timestamp/line number.$spanNote\n")
                     append("3) Also generate 3 catchy viral Hook Titles in \"titles\" and set \"title\" to the best one.\n")
                     append("4) Output clean JSON ONLY (preferred) using this schema:\n")
                 } else {

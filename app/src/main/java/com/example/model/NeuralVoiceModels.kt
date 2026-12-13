@@ -920,9 +920,7 @@ object NeuralVoicePresets {
     fun selectableEnginesFor(config: NeuralVoiceConfig): List<NeuralVoiceEngineType> {
         return buildList {
             add(NeuralVoiceEngineType.EDGE_TTS)
-            if (config.readyNaraVoices.isNotEmpty()) {
-                add(NeuralVoiceEngineType.NARA_MINI)
-            }
+            add(NeuralVoiceEngineType.NARA_MINI)
             if (config.hasElevenLabsKey) {
                 add(NeuralVoiceEngineType.ELEVENLABS)
             }
@@ -1176,10 +1174,15 @@ data class NeuralVoiceConfig(
             }
             NeuralVoiceEngineType.NARA_MINI -> {
                 val raw = naraVoiceId.trim().ifBlank { NeuralVoicePresets.defaultVoiceFor(engine, profile) }
+                val readySameGender = readyNaraVoices.firstOrNull { candidate ->
+                    NeuralVoicePresets.isFemaleVoice(engine, candidate, wantFemale) == wantFemale
+                }
                 if (NeuralVoicePresets.isFemaleVoice(engine, raw, wantFemale) != wantFemale) {
-                    NeuralVoicePresets.defaultVoiceFor(engine, profile)
-                } else {
+                    readySameGender ?: NeuralVoicePresets.defaultVoiceFor(engine, profile)
+                } else if (isNaraVoiceReady(raw) || readySameGender == null) {
                     raw
+                } else {
+                    readySameGender
                 }
             }
         }

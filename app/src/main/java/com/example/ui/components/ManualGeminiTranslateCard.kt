@@ -107,6 +107,7 @@ fun ManualGeminiTranslateCard(
     onToggleChunkMode: (Boolean) -> Unit = {},
     onSelectChunkIndex: (Int) -> Unit = {},
     onToggleSpeakerContext: (Boolean) -> Unit = {},
+    onAutoTimedContinueClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -976,6 +977,45 @@ fun ManualGeminiTranslateCard(
                                                     color = PureWhite,
                                                     modifier = Modifier.testTag("manual_gemini_mismatch_text"),
                                                 )
+                                                if (parsed.canApplyAutoTimedFallback) {
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.manual_gemini_auto_timed_hint),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Slate200,
+                                                    )
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Button(
+                                                        onClick = onAutoTimedContinueClick,
+                                                        shape = MaterialTheme.shapes.small,
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = EmeraldSuccessDark,
+                                                            contentColor = Obsidian950,
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(48.dp)
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("manual_gemini_auto_timed_btn"),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AutoAwesome,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = stringResource(
+                                                                R.string.manual_gemini_auto_timed_btn,
+                                                                parsed.actualLineCount,
+                                                            ),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
                                             }
                                             ManualGeminiValidationStatus.EMPTY -> {
                                                 Text(

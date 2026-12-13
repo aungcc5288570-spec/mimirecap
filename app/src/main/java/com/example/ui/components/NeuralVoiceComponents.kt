@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -116,6 +117,7 @@ fun NeuralVoiceQuickBar(
     onSelectEdgeVoice: (String) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     isPreviewSpeaking: Boolean = false,
+    isPreviewLoading: Boolean = false,
     onPreviewVoice: () -> Unit = {},
     onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
     naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
@@ -484,7 +486,14 @@ fun NeuralVoiceQuickBar(
 
             OutlinedButton(
                 onClick = onPreviewVoice,
-                border = BorderStroke(1.dp, if (isPreviewSpeaking) CrimsonErrorDark else Gold400.copy(alpha = 0.65f)),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isPreviewLoading -> Gold400
+                        isPreviewSpeaking -> CrimsonErrorDark
+                        else -> Gold400.copy(alpha = 0.65f)
+                    },
+                ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -492,22 +501,30 @@ fun NeuralVoiceQuickBar(
                     .minimumInteractiveComponentSize()
                     .testTag("nv_quick_preview_button"),
             ) {
-                Icon(
-                    imageVector = if (isPreviewSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = if (isPreviewSpeaking) CrimsonErrorDark else Gold400,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isPreviewLoading) {
+                    CircularProgressIndicator(
+                        color = Gold400,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPreviewSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = if (isPreviewSpeaking) CrimsonErrorDark else Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isPreviewSpeaking) {
-                        stringResource(R.string.nv_preview_stop_btn)
-                    } else {
-                        stringResource(R.string.nv_preview_btn)
+                    text = when {
+                        isPreviewLoading -> stringResource(R.string.tts_generating_audio_spinner)
+                        isPreviewSpeaking -> stringResource(R.string.nv_preview_stop_btn)
+                        else -> stringResource(R.string.nv_preview_btn)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (isPreviewSpeaking) CrimsonErrorDark else Gold300,
+                    color = if (isPreviewSpeaking && !isPreviewLoading) CrimsonErrorDark else Gold300,
                 )
             }
         }
@@ -544,6 +561,7 @@ fun PreRecapVoicePreviewCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var sampleDraft by rememberSaveable { mutableStateOf(defaultSample) }
     val isSpeaking = ttsState.isSpeaking
+    val isLoading = ttsState.isLoading
 
     Surface(
         color = Obsidian950,
@@ -598,14 +616,14 @@ fun PreRecapVoicePreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Surface(
-                        color = if (isSpeaking) CrimsonTintDark else GoldTintDark,
+                        color = if (isSpeaking && !isLoading) CrimsonTintDark else GoldTintDark,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, if (isSpeaking) CrimsonErrorDark else Gold400),
+                        border = BorderStroke(1.dp, if (isSpeaking && !isLoading) CrimsonErrorDark else Gold400),
                         modifier = Modifier
                             .clip(CircleShape)
                             .minimumInteractiveComponentSize()
                             .clickable(enabled = enabled) {
-                                if (isSpeaking) {
+                                if (isSpeaking || isLoading) {
                                     onStopPreview()
                                 } else {
                                     onPreviewSample(sampleDraft, null)
@@ -618,19 +636,33 @@ fun PreRecapVoicePreviewCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = stringResource(
-                                    if (isSpeaking) R.string.nv_preview_stop_btn else R.string.nv_preview_btn
-                                ),
-                                tint = if (isSpeaking) CrimsonErrorDark else Gold300,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = Gold400,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .testTag("prerecap_quick_play_spinner"),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(
+                                        if (isSpeaking) R.string.nv_preview_stop_btn else R.string.nv_preview_btn
+                                    ),
+                                    tint = if (isSpeaking) CrimsonErrorDark else Gold300,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                             Text(
-                                text = if (isSpeaking) "Stop" else "Listen",
+                                text = when {
+                                    isLoading -> "Loading"
+                                    isSpeaking -> "Stop"
+                                    else -> "Listen"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isSpeaking) CrimsonErrorDark else Gold300,
+                                color = if (isSpeaking && !isLoading) CrimsonErrorDark else Gold300,
                             )
                         }
                     }
@@ -640,6 +672,35 @@ fun PreRecapVoicePreviewCard(
                             imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
                             tint = Slate400,
+                        )
+                    }
+                }
+            }
+
+            if (!ttsState.errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = CrimsonTintDark,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("prerecap_tts_error_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = CrimsonErrorDark,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = ttsState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrimsonErrorDark,
                         )
                     }
                 }
@@ -1143,6 +1204,7 @@ fun NeuralVoiceAccountCard(
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
     onDownloadAllNaraVoices: () -> Unit = {},
+    onDownloadNaraPair: (() -> Unit)? = null,
     onCancelNaraDownload: (String) -> Unit = {},
     onDeleteNaraVoice: (String) -> Unit = {},
 ) {
@@ -1922,6 +1984,7 @@ fun NeuralVoiceAccountCard(
                 onDownloadAllVoices = onDownloadAllNaraVoices,
                 onCancelDownload = onCancelNaraDownload,
                 onDeleteVoice = onDeleteNaraVoice,
+                onDownloadPair = onDownloadNaraPair,
             )
 
             // Free Edge Neural TTS Voices (Zero API Key)
