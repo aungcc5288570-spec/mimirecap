@@ -86,6 +86,7 @@ import com.example.data.GeminiApiKeyValidator
 import com.example.data.GeminiKeySlot
 import com.example.data.GeminiKeySlotStatus
 import com.example.data.GeminiModelOption
+import com.example.data.GeminiRelayRouter
 import com.example.data.NaraVoiceDownloadState
 import com.example.data.WatchlistNoteEntity
 import com.example.model.AppLanguage
@@ -444,6 +445,10 @@ fun WalletTab(
     onSelectGeminiSlot: (Int) -> Unit = {},
     onResetGeminiLimits: () -> Unit = {},
     onToggleGeminiQuotaSaver: (Boolean) -> Unit = {},
+    onSaveCustomRelayUrl: (String) -> Boolean = { true },
+    onToggleAutoRelayOnGeoBlock: (Boolean) -> Unit = {},
+    onTogglePreferRelayFirst: (Boolean) -> Unit = {},
+    onSaveLocalLlmEndpointUrl: (String) -> Boolean = { true },
     onOpenFullApiSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -564,6 +569,10 @@ fun WalletTab(
             onSelectGeminiSlot = onSelectGeminiSlot,
             onResetGeminiLimits = onResetGeminiLimits,
             onToggleGeminiQuotaSaver = onToggleGeminiQuotaSaver,
+            onSaveCustomRelayUrl = onSaveCustomRelayUrl,
+            onToggleAutoRelayOnGeoBlock = onToggleAutoRelayOnGeoBlock,
+            onTogglePreferRelayFirst = onTogglePreferRelayFirst,
+            onSaveLocalLlmEndpointUrl = onSaveLocalLlmEndpointUrl,
             onOpenFullApiSettings = onOpenFullApiSettings,
         )
 
@@ -614,6 +623,10 @@ private fun WalletGeminiPoolCard(
     onSelectGeminiSlot: (Int) -> Unit,
     onResetGeminiLimits: () -> Unit,
     onToggleGeminiQuotaSaver: (Boolean) -> Unit,
+    onSaveCustomRelayUrl: (String) -> Boolean = { true },
+    onToggleAutoRelayOnGeoBlock: (Boolean) -> Unit = {},
+    onTogglePreferRelayFirst: (Boolean) -> Unit = {},
+    onSaveLocalLlmEndpointUrl: (String) -> Boolean = { true },
     onOpenFullApiSettings: () -> Unit,
 ) {
     var feedbackMsg by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -728,6 +741,10 @@ private fun WalletGeminiPoolCard(
                 onSelectActiveSlot = onSelectGeminiSlot,
                 onResetLimits = onResetGeminiLimits,
                 onToggleQuotaSaver = onToggleGeminiQuotaSaver,
+                onSaveCustomRelayUrl = onSaveCustomRelayUrl,
+                onToggleAutoRelayOnGeoBlock = onToggleAutoRelayOnGeoBlock,
+                onTogglePreferRelayFirst = onTogglePreferRelayFirst,
+                onSaveLocalLlmEndpointUrl = onSaveLocalLlmEndpointUrl,
                 onFeedback = { msg, success -> feedbackMsg = msg to success },
             )
 
@@ -843,6 +860,10 @@ fun AccountTab(
     onSelectGeminiSlot: (Int) -> Unit = {},
     onResetGeminiLimits: () -> Unit = {},
     onToggleGeminiQuotaSaver: (Boolean) -> Unit = {},
+    onSaveCustomRelayUrl: (String) -> Boolean = { true },
+    onToggleAutoRelayOnGeoBlock: (Boolean) -> Unit = {},
+    onTogglePreferRelayFirst: (Boolean) -> Unit = {},
+    onSaveLocalLlmEndpointUrl: (String) -> Boolean = { true },
     onSaveAssemblyKey: (String) -> Unit = {},
     onClearAssemblyKey: () -> Unit = {},
     onSaveAssemblyKeySlot: (Int, String) -> Unit = { slotIdx, key ->
@@ -1222,6 +1243,10 @@ fun AccountTab(
             onSelectGeminiSlot = onSelectGeminiSlot,
             onResetGeminiLimits = onResetGeminiLimits,
             onToggleGeminiQuotaSaver = onToggleGeminiQuotaSaver,
+            onSaveCustomRelayUrl = onSaveCustomRelayUrl,
+            onToggleAutoRelayOnGeoBlock = onToggleAutoRelayOnGeoBlock,
+            onTogglePreferRelayFirst = onTogglePreferRelayFirst,
+            onSaveLocalLlmEndpointUrl = onSaveLocalLlmEndpointUrl,
             onSaveAssemblyKey = onSaveAssemblyKey,
             onClearAssemblyKey = onClearAssemblyKey,
             onSaveAssemblyKeySlot = onSaveAssemblyKeySlot,
@@ -1335,6 +1360,10 @@ private fun MultiProviderApiKeyCard(
     onSelectGeminiSlot: (Int) -> Unit,
     onResetGeminiLimits: () -> Unit,
     onToggleGeminiQuotaSaver: (Boolean) -> Unit,
+    onSaveCustomRelayUrl: (String) -> Boolean = { true },
+    onToggleAutoRelayOnGeoBlock: (Boolean) -> Unit = {},
+    onTogglePreferRelayFirst: (Boolean) -> Unit = {},
+    onSaveLocalLlmEndpointUrl: (String) -> Boolean = { true },
     onSaveAssemblyKey: (String) -> Unit,
     onClearAssemblyKey: () -> Unit,
     onSaveAssemblyKeySlot: (Int, String) -> Unit,
@@ -1510,6 +1539,10 @@ private fun MultiProviderApiKeyCard(
                 onSelectActiveSlot = onSelectGeminiSlot,
                 onResetLimits = onResetGeminiLimits,
                 onToggleQuotaSaver = onToggleGeminiQuotaSaver,
+                onSaveCustomRelayUrl = onSaveCustomRelayUrl,
+                onToggleAutoRelayOnGeoBlock = onToggleAutoRelayOnGeoBlock,
+                onTogglePreferRelayFirst = onTogglePreferRelayFirst,
+                onSaveLocalLlmEndpointUrl = onSaveLocalLlmEndpointUrl,
                 onFeedback = { msg, success -> inlineFeedback = msg to success },
             )
 
@@ -1539,6 +1572,10 @@ private fun GeminiMultiKeyPoolSection(
     onSelectActiveSlot: (Int) -> Unit,
     onResetLimits: () -> Unit,
     onToggleQuotaSaver: (Boolean) -> Unit,
+    onSaveCustomRelayUrl: (String) -> Boolean = { true },
+    onToggleAutoRelayOnGeoBlock: (Boolean) -> Unit = {},
+    onTogglePreferRelayFirst: (Boolean) -> Unit = {},
+    onSaveLocalLlmEndpointUrl: (String) -> Boolean = { true },
     onFeedback: (String, Boolean) -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -1670,6 +1707,301 @@ private fun GeminiMultiKeyPoolSection(
                         ),
                         modifier = Modifier.testTag("${tagPrefix}gemini_quota_saver_switch"),
                     )
+                }
+            }
+
+            // System #5: Multi-Relay Geo-Block Bypass & Local Story LLM Settings
+            var showRelayConfig by remember {
+                mutableStateOf(apiKeyState.hasCustomRelayConfigured || apiKeyState.hasLocalLlmConfigured)
+            }
+            var relayDraft by remember(apiKeyState.customGeminiRelayUrl) {
+                mutableStateOf(apiKeyState.customGeminiRelayUrl)
+            }
+            var localLlmDraft by remember(apiKeyState.localLlmEndpointUrl) {
+                mutableStateOf(apiKeyState.localLlmEndpointUrl)
+            }
+            val relaySavedMsg = stringResource(R.string.msg_relay_url_saved)
+            val relayInvalidMsg = stringResource(R.string.msg_relay_url_invalid)
+            val relayClearedMsg = stringResource(R.string.msg_relay_url_cleared)
+            val localLlmSavedMsg = stringResource(R.string.msg_local_llm_saved)
+            val localLlmClearedMsg = stringResource(R.string.msg_local_llm_cleared)
+
+            Surface(
+                color = if (apiKeyState.hasCustomRelayConfigured || apiKeyState.hasLocalLlmConfigured) {
+                    GoldTintDark.copy(alpha = 0.25f)
+                } else {
+                    PurpleCardSurface
+                },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (apiKeyState.hasCustomRelayConfigured || apiKeyState.hasLocalLlmConfigured) {
+                        Gold400.copy(alpha = 0.65f)
+                    } else {
+                        PurpleBorder
+                    },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${tagPrefix}gemini_relay_config_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { showRelayConfig = !showRelayConfig }
+                            .testTag("${tagPrefix}gemini_relay_expand_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.relay_section_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                            Text(
+                                text = when {
+                                    apiKeyState.hasCustomRelayConfigured && apiKeyState.hasLocalLlmConfigured ->
+                                        "Relay Active + Local LLM Ready"
+                                    apiKeyState.hasCustomRelayConfigured ->
+                                        "Custom Relay Configured (${apiKeyState.customGeminiRelayUrl})"
+                                    apiKeyState.hasLocalLlmConfigured ->
+                                        "Local LLM Endpoint Ready"
+                                    else -> stringResource(R.string.relay_section_subtitle)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                                maxLines = if (showRelayConfig) 4 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (showRelayConfig) "▲" else "▼",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Gold300,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+
+                    if (showRelayConfig) {
+                        Text(
+                            text = stringResource(R.string.relay_url_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        OutlinedTextField(
+                            value = relayDraft,
+                            onValueChange = { relayDraft = it },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.relay_url_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate400,
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Gold400,
+                                unfocusedBorderColor = PurpleBorder,
+                                focusedTextColor = PureWhite,
+                                unfocusedTextColor = PureWhite,
+                                focusedContainerColor = Obsidian950,
+                                unfocusedContainerColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${tagPrefix}custom_relay_url_input"),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    val cleaned = relayDraft.trim()
+                                    if (cleaned.isEmpty()) {
+                                        onSaveCustomRelayUrl("")
+                                        onFeedback(relayClearedMsg, false)
+                                    } else if (GeminiRelayRouter.isValidRelayUrl(cleaned)) {
+                                        onSaveCustomRelayUrl(cleaned)
+                                        onFeedback(relaySavedMsg, true)
+                                    } else {
+                                        onFeedback(relayInvalidMsg, false)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Gold400,
+                                    contentColor = Obsidian950,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${tagPrefix}custom_relay_save_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.relay_save_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    relayDraft = ""
+                                    onSaveCustomRelayUrl("")
+                                    onFeedback(relayClearedMsg, false)
+                                },
+                                border = BorderStroke(1.dp, PurpleBorder),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${tagPrefix}custom_relay_clear_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.relay_clear_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate400,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.relay_auto_failover_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PureWhite,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Switch(
+                                checked = apiKeyState.autoRelayOnGeoBlock,
+                                onCheckedChange = onToggleAutoRelayOnGeoBlock,
+                                modifier = Modifier.testTag("${tagPrefix}auto_relay_geo_switch"),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.relay_prefer_first_label),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
+                            Switch(
+                                checked = apiKeyState.preferRelayFirst,
+                                onCheckedChange = onTogglePreferRelayFirst,
+                                modifier = Modifier.testTag("${tagPrefix}prefer_relay_first_switch"),
+                            )
+                        }
+
+                        HorizontalDivider(color = PurpleBorder)
+
+                        Text(
+                            text = stringResource(R.string.local_llm_url_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        OutlinedTextField(
+                            value = localLlmDraft,
+                            onValueChange = { localLlmDraft = it },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.local_llm_url_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate400,
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldSuccessDark,
+                                unfocusedBorderColor = PurpleBorder,
+                                focusedTextColor = PureWhite,
+                                unfocusedTextColor = PureWhite,
+                                focusedContainerColor = Obsidian950,
+                                unfocusedContainerColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${tagPrefix}local_llm_url_input"),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    val cleaned = localLlmDraft.trim()
+                                    if (cleaned.isEmpty()) {
+                                        onSaveLocalLlmEndpointUrl("")
+                                        onFeedback(localLlmClearedMsg, false)
+                                    } else if (GeminiRelayRouter.normalizeLocalLlmEndpoint(cleaned).isNotEmpty()) {
+                                        onSaveLocalLlmEndpointUrl(cleaned)
+                                        onFeedback(localLlmSavedMsg, true)
+                                    } else {
+                                        onFeedback(relayInvalidMsg, false)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldSuccessDark,
+                                    contentColor = Obsidian950,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${tagPrefix}local_llm_save_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.local_llm_save_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    localLlmDraft = ""
+                                    onSaveLocalLlmEndpointUrl("")
+                                    onFeedback(localLlmClearedMsg, false)
+                                },
+                                border = BorderStroke(1.dp, PurpleBorder),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("${tagPrefix}local_llm_clear_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.relay_clear_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate400,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

@@ -46,7 +46,13 @@ data class ZeroKeyAutoPipelineState(
     val config: ZeroKeyAutoPipelineConfig = ZeroKeyAutoPipelineConfig(),
     val status: ZeroKeyAutoPipelineStatus = ZeroKeyAutoPipelineStatus.Idle,
     val activeClimaxIntro: ClimaxIntroPlan? = null,
+    val resumableCheckpointLabel: String? = null,
+    val resumableCheckpointStageLabel: String? = null,
+    val renderSafetyBadge: String? = null,
 ) {
     val isRunning: Boolean
         get() = status is ZeroKeyAutoPipelineStatus.Running
+
+    val hasResumableCheckpoint: Boolean
+        get() = !resumableCheckpointLabel.isNullOrBlank()
 }

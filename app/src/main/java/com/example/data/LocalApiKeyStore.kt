@@ -77,7 +77,17 @@ data class ApiKeyConfigState(
     val assemblySlots: List<AssemblyKeySlot> = List(TOTAL_ASSEMBLY_SLOTS) { AssemblyKeySlot(slotIndex = it) },
     val activeAssemblySlotIndex: Int = 0,
     val geminiQuotaSaverEnabled: Boolean = true,
+    val customGeminiRelayUrl: String = "",
+    val autoRelayOnGeoBlock: Boolean = true,
+    val preferRelayFirst: Boolean = false,
+    val localLlmEndpointUrl: String = "",
 ) {
+    val hasCustomRelayConfigured: Boolean
+        get() = GeminiRelayRouter.isValidRelayUrl(customGeminiRelayUrl)
+
+    val hasLocalLlmConfigured: Boolean
+        get() = GeminiRelayRouter.normalizeLocalLlmEndpoint(localLlmEndpointUrl).isNotEmpty()
+
     val isConfigured: Boolean
         get() = activeSource != ApiKeySource.NONE
 
@@ -168,6 +178,10 @@ interface LocalApiKeyStore {
 
     fun selectGeminiModel(model: GeminiModelOption)
     fun setGeminiQuotaSaverEnabled(enabled: Boolean) {}
+    fun saveCustomGeminiRelayUrl(rawUrl: String) {}
+    fun setAutoRelayOnGeoBlock(enabled: Boolean) {}
+    fun setPreferRelayFirst(enabled: Boolean) {}
+    fun saveLocalLlmEndpointUrl(rawUrl: String) {}
 }
 
 class SharedPreferencesApiKeyStore @JvmOverloads constructor(
@@ -485,6 +499,42 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         _state.value = computeState()
     }
 
+    override fun saveCustomGeminiRelayUrl(rawUrl: String) {
+        val cleaned = rawUrl.trim()
+        if (cleaned.isEmpty()) {
+            prefs.edit().remove(KEY_CUSTOM_GEMINI_RELAY).apply()
+        } else {
+            val normalized = GeminiRelayRouter.normalizeRelayBaseUrl(cleaned)
+            if (normalized.isNotEmpty()) {
+                prefs.edit().putString(KEY_CUSTOM_GEMINI_RELAY, normalized).apply()
+            }
+        }
+        _state.value = computeState()
+    }
+
+    override fun setAutoRelayOnGeoBlock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_RELAY_ON_GEO, enabled).apply()
+        _state.value = computeState()
+    }
+
+    override fun setPreferRelayFirst(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_RELAY_FIRST, enabled).apply()
+        _state.value = computeState()
+    }
+
+    override fun saveLocalLlmEndpointUrl(rawUrl: String) {
+        val cleaned = rawUrl.trim()
+        if (cleaned.isEmpty()) {
+            prefs.edit().remove(KEY_LOCAL_LLM_ENDPOINT).apply()
+        } else {
+            val normalized = GeminiRelayRouter.normalizeLocalLlmEndpoint(cleaned)
+            if (normalized.isNotEmpty()) {
+                prefs.edit().putString(KEY_LOCAL_LLM_ENDPOINT, normalized).apply()
+            }
+        }
+        _state.value = computeState()
+    }
+
     private fun readValidGeminiSlotKey(slotIndex: Int): String {
         val raw = prefs.getString(geminiPrefKeyForSlot(slotIndex), "").orEmpty().trim()
         return if (GeminiApiKeyValidator.isValid(raw)) raw else ""
@@ -644,6 +694,10 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
             assemblySlots = assemblySlotList,
             activeAssemblySlotIndex = activeAssemblySlot,
             geminiQuotaSaverEnabled = prefs.getBoolean(KEY_GEMINI_QUOTA_SAVER, true),
+            customGeminiRelayUrl = prefs.getString(KEY_CUSTOM_GEMINI_RELAY, "").orEmpty(),
+            autoRelayOnGeoBlock = prefs.getBoolean(KEY_AUTO_RELAY_ON_GEO, true),
+            preferRelayFirst = prefs.getBoolean(KEY_PREFER_RELAY_FIRST, false),
+            localLlmEndpointUrl = prefs.getString(KEY_LOCAL_LLM_ENDPOINT, "").orEmpty(),
         )
     }
 
@@ -674,6 +728,10 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
         private const val KEY_ASSEMBLY_LIMITED_SLOTS = "assembly_limited_slots"
         private const val KEY_GEMINI_MODEL = "gemini_model_option"
         private const val KEY_GEMINI_QUOTA_SAVER = "gemini_quota_saver_enabled"
+        private const val KEY_CUSTOM_GEMINI_RELAY = "custom_gemini_relay_url"
+        private const val KEY_AUTO_RELAY_ON_GEO = "auto_relay_on_geo_block"
+        private const val KEY_PREFER_RELAY_FIRST = "prefer_gemini_relay_first"
+        private const val KEY_LOCAL_LLM_ENDPOINT = "local_llm_endpoint_url"
         private const val PLACEHOLDER_GEMINI_KEY = "MY_GEMINI_API_KEY"
         private const val PLACEHOLDER_ASSEMBLY_KEY = "MY_ASSEMBLY_API_KEY"
     }

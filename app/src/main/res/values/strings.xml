@@ -1003,4 +1003,48 @@
     <string name="batch_queue_config_karaoke">✨ Burn-In Word-by-Word Viral Karaoke</string>
     <string name="batch_queue_config_autosave">💾 ပြီးတိုင်း Gallery (Movies/MiniRecap) သို့ Auto Save</string>
     <string name="batch_queue_banner_running">⚡ Batch Auto-Queue Running (%1$d/%2$d) — ကြည့်ရန် နှိပ်ပါ</string>
+
+    <!-- Crash Recovery Checkpoint, Thermal/RAM Guard & Geo-Block Proxy Relay + Local Story LLM -->
+    <string name="checkpoint_resume_banner_title">♻️ မပြီးသေးသော Checkpoint တွေ့ရှိ (%1$s)</string>
+    <string name="checkpoint_resume_btn">Checkpoint မှ ဆက်လုပ်မည်</string>
+    <string name="checkpoint_discard_btn">ဖျက်ပစ်မည်</string>
+    <string name="checkpoint_restored_recap_msg">Checkpoint မှ Recap စာသား (%1$d ပိုဒ်) ကို ပြန်ယူပြီး ဆက်လုပ်နေသည် ✓</string>
+    <string name="checkpoint_restored_voice_msg">Checkpoint မှ မြန်မာအသံ (.wav) ကို ပြန်ယူပြီး ဆက်လုပ်နေသည် ✓</string>
+    <string name="checkpoint_discarded_msg">သိမ်းဆည်းထားသော Checkpoint ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="render_safety_guard_prefix">🛡️ Device Guard:</string>
+    <string name="relay_section_title">🌐 Geo-Block Proxy Relay &amp; Local Story LLM</string>
+    <string name="relay_section_subtitle">VPN မလိုဘဲ Region ကန့်သတ်မှု ကျော်လွှားရန် Custom Cloudflare/Vercel Relay URL သို့မဟုတ် စက်တွင်း Local LLM Endpoint ထည့်သွင်းနိုင်ပါသည်</string>
+    <string name="relay_url_label">Custom Gemini Proxy Relay URL</string>
+    <string name="relay_url_hint">https://your-gemini-proxy.workers.dev</string>
+    <string name="relay_save_btn">Relay သိမ်းမည်</string>
+    <string name="relay_clear_btn">ရှင်းမည်</string>
+    <string name="relay_auto_failover_label">Geo-Block (400 Location Error) ဖြစ်ပါက Relay သို့ Auto ပြောင်းမည်</string>
+    <string name="relay_prefer_first_label">Relay Route ကို အမြဲဦးစားပေးသုံးမည်</string>
+    <string name="local_llm_url_label">Local / LAN Story LLM Endpoint (Termux Ollama / OpenAI-API)</string>
+    <string name="local_llm_url_hint">http://127.0.0.1:11434/v1/chat/completions</string>
+    <string name="local_llm_save_btn">Local LLM သိမ်းမည်</string>
+    <string name="msg_relay_url_saved">✓ Custom Proxy Relay URL ကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_relay_url_invalid">URL ပုံစံ မမှန်ကန်ပါ (https://example.workers.dev ကဲ့သို့ ထည့်ပါ)</string>
+    <string name="msg_relay_url_cleared">Proxy Relay URL ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="msg_local_llm_saved">✓ Local Story LLM Endpoint ကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="msg_local_llm_cleared">Local LLM Endpoint ကို ဖယ်ရှားပြီးပါပြီ</string>
+
+    <!-- Overnight Auto-Pilot Multi-Movie Queue (#5) -->
+    <string name="batch_queue_add_urls_btn">🔗 URL များစွာ ထည့်မည်</string>
+    <string name="batch_queue_add_urls_dialog_title">Video / Episode URL များ တန်းစီထည့်ရန်</string>
+    <string name="batch_queue_add_urls_dialog_hint">တစ်ကြောင်းလျှင် Link တစ်ခုစီ ကူးထည့်ပါ (တစ်ညလုံး Auto Recap + MP4 ထုတ်ပေးမည်)</string>
+    <string name="batch_queue_add_urls_placeholder">https://...\nhttps://...</string>
+    <string name="batch_queue_add_urls_confirm">Queue ထဲထည့်မည်</string>
+    <string name="batch_queue_add_urls_cancel">ပိတ်မည်</string>
+    <string name="batch_queue_add_urls_none_valid">မှန်ကန်သော http/https Video URL မတွေ့ပါ</string>
+    <string name="batch_queue_config_thermal_cooldown">🌡️ Thermal Guard (တစ်ကားပြီးတိုင်း စက်အပူအေးအောင် Auto Pause)</string>
+    <string name="batch_queue_config_auto_thumb">🖼️ ပြီးတိုင်း Climax Cover Thumbnail PNG Auto ထုတ်မည်</string>
+    <string name="batch_queue_config_auto_social">📱 Viral Title + Hook + Hashtags (Social Kit) Auto ရေးမည်</string>
+    <string name="batch_queue_config_auto_split">✂️ ပြီးတိုင်း TikTok/Reels Parts (%1$ds စီ) Auto ခွဲထုတ်မည်</string>
+    <string name="batch_queue_cooldown_banner">🌡️ Thermal Cooldown Guard — နောက်တစ်ကား မစမီ %1$d စက္ကန့် အပူလျှော့နားနေသည်…</string>
+    <string name="batch_queue_copy_social_btn">Social Kit ကူးယူ</string>
+    <string name="batch_queue_social_copied_msg">✓ Viral Title, Hook &amp; Hashtags ကို Clipboard သို့ ကူးယူပြီးပါပြီ</string>
+    <string name="batch_queue_badge_cover_ready">🖼️ Cover PNG ✓</string>
+    <string name="batch_queue_badge_parts_ready">✂️ %1$d Parts ✓</string>
+    <string name="batch_queue_item_resume_ready">Checkpoint / Queue ပြန်ဆက်ရန် အဆင်သင့်</string>
 </resources>

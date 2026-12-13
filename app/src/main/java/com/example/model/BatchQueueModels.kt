@@ -29,6 +29,10 @@ data class BatchQueueItem(
     val errorMessage: String? = null,
     val cueCount: Int = 0,
     val recapResult: RecapResult? = null,
+    val thumbnailPath: String? = null,
+    val thumbnailSavedToGallery: Boolean = false,
+    val socialKitCopyText: String? = null,
+    val splitPartCount: Int = 0,
 ) {
     val isFinished: Boolean
         get() = status == BatchQueueItemStatus.COMPLETED || status == BatchQueueItemStatus.FAILED
@@ -41,6 +45,11 @@ data class BatchQueueConfig(
     val burnKaraokeSubtitles: Boolean = true,
     val karaokePreset: CapCutCaptionPreset = CapCutCaptionPreset.VIRAL_KARAOKE_PILL,
     val autoSaveToGallery: Boolean = true,
+    val thermalSafeInterJobCooldown: Boolean = true,
+    val autoExportThumbnailCover: Boolean = true,
+    val autoGenerateSocialKit: Boolean = true,
+    val autoSplitPartsEnabled: Boolean = false,
+    val splitPartDurationSec: Int = 180,
 )
 
 data class BatchAutoQueueState(
@@ -53,6 +62,9 @@ data class BatchAutoQueueState(
     val statusSummary: String = "",
     val lastCompletedSummary: String? = null,
     val lastError: String? = null,
+    val thermalGuardBadge: String = "",
+    val cooldownRemainingSec: Int = 0,
+    val cooldownBannerMessage: String? = null,
 ) {
     val totalCount: Int
         get() = items.size

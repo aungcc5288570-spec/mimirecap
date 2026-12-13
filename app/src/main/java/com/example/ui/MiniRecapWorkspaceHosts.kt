@@ -210,6 +210,7 @@ internal fun UploadSectionHost(
         onCancelZeroKeyFullAuto = viewModel::cancelZeroKeyFullAutoPipeline,
         onOpenZeroKeyTimeline = viewModel::openTimelineEditor,
         onSaveZeroKeyMp4ToGallery = viewModel::saveMuxedVideoToGallery,
+        onDiscardZeroKeyCheckpoint = viewModel::discardResumableCheckpoint,
     )
 
     ProcessingSection(
@@ -527,6 +528,10 @@ internal fun AccountTabHost(
         onSelectGeminiSlot = viewModel::selectActiveGeminiSlot,
         onResetGeminiLimits = viewModel::resetGeminiKeyLimits,
         onToggleGeminiQuotaSaver = viewModel::toggleGeminiQuotaSaver,
+        onSaveCustomRelayUrl = viewModel::saveCustomGeminiRelayUrl,
+        onToggleAutoRelayOnGeoBlock = viewModel::toggleAutoRelayOnGeoBlock,
+        onTogglePreferRelayFirst = viewModel::togglePreferRelayFirst,
+        onSaveLocalLlmEndpointUrl = viewModel::saveLocalLlmEndpointUrl,
         onSaveAssemblyKey = viewModel::saveLocalAssemblyKey,
         onClearAssemblyKey = viewModel::clearLocalAssemblyKey,
         onSaveAssemblyKeySlot = viewModel::saveLocalAssemblyKeyAtSlot,
@@ -874,6 +879,7 @@ internal fun FullScreenOverlaysHost(
             currentInputLabel = currentInputLabel,
             onClose = viewModel::closeBatchAutoQueue,
             onEnqueueVideos = viewModel::enqueueVideosToBatchQueue,
+            onEnqueueUrls = viewModel::enqueueBatchUrlsToQueue,
             onEnqueueCurrentInput = viewModel::enqueueCurrentInputToBatchQueue,
             onRemoveItem = viewModel::removeBatchQueueItem,
             onMoveItem = viewModel::moveBatchQueueItem,
@@ -883,6 +889,7 @@ internal fun FullScreenOverlaysHost(
             onStartQueue = viewModel::startBatchAutoQueueProcessing,
             onCancelQueue = viewModel::cancelBatchAutoQueueProcessing,
             onSaveItemToGallery = viewModel::saveBatchQueueItemToGallery,
+            onCopySocialKit = viewModel::copyBatchItemSocialKit,
             onOpenItemInTimeline = viewModel::openBatchQueueItemInTimeline,
         )
     }

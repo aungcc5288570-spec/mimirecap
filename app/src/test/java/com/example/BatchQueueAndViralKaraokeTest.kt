@@ -1,7 +1,11 @@
 package com.example
 
 import com.example.data.AnimatedCaptionEngine
+import com.example.data.DeviceResourceGuard
+import com.example.data.DeviceThermalTier
+import com.example.data.OvernightAutoPilotEngine
 import com.example.model.AudioVideoSyncConfig
+import com.example.model.AutoSocialKit
 import com.example.model.BatchAutoQueueState
 import com.example.model.BatchQueueConfig
 import com.example.model.BatchQueueItem
@@ -10,13 +14,17 @@ import com.example.model.BatchQueueSourceKind
 import com.example.model.CapCutCaptionPreset
 import com.example.model.CaptionAnimationStyle
 import com.example.model.CaptionPhraseGrouping
+import com.example.model.RecapTargetLanguage
+import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.io.path.createTempDirectory
 
 class BatchQueueAndViralKaraokeTest {
 
@@ -143,5 +151,118 @@ class BatchQueueAndViralKaraokeTest {
         assertEquals(1, state.failedCount)
         assertTrue(state.config.burnKaraokeSubtitles)
         assertEquals(CapCutCaptionPreset.VIRAL_KARAOKE_PILL, state.config.karaokePreset)
+        assertTrue(state.config.thermalSafeInterJobCooldown)
+        assertTrue(state.config.autoExportThumbnailCover)
+        assertTrue(state.config.autoGenerateSocialKit)
+    }
+
+    @Test
+    fun `OvernightAutoPilotEngine persists queue and resets crashed PROCESSING items to PENDING`() {
+        val tempDir = createTempDirectory("overnight_queue_test").toFile()
+        try {
+            val items = listOf(
+                BatchQueueItem(
+                    id = "m1",
+                    title = "Movie One.mp4",
+                    sourceKind = BatchQueueSourceKind.VIDEO_URL,
+                    videoUrl = "https://example.com/movie1.mp4",
+                    status = BatchQueueItemStatus.PROCESSING,
+                    progress = 0.62f,
+                    stageLabel = "Rendering MP4...",
+                ),
+                BatchQueueItem(
+                    id = "m2",
+                    title = "Movie Two.mp4",
+                    sourceKind = BatchQueueSourceKind.VIDEO_URL,
+                    videoUrl = "https://example.com/movie2.mp4",
+                    status = BatchQueueItemStatus.COMPLETED,
+                    progress = 1f,
+                    socialKitCopyText = "🎬 Movie Two",
+                    splitPartCount = 3,
+                ),
+            )
+            val cfg = BatchQueueConfig(
+                thermalSafeInterJobCooldown = true,
+                autoExportThumbnailCover = true,
+                autoGenerateSocialKit = true,
+                autoSplitPartsEnabled = true,
+                splitPartDurationSec = 90,
+            )
+
+            OvernightAutoPilotEngine.saveQueueState(tempDir, items, cfg)
+            val loaded = OvernightAutoPilotEngine.loadQueueState(tempDir, pendingResetLabel = "Ready to Resume")
+
+            assertNotNull(loaded)
+            assertEquals(2, loaded?.items?.size)
+            val resumed = loaded!!.items[0]
+            assertEquals(BatchQueueItemStatus.PENDING, resumed.status)
+            assertEquals(0f, resumed.progress, 0.001f)
+            assertEquals("Ready to Resume", resumed.stageLabel)
+
+            val done = loaded.items[1]
+            assertEquals(BatchQueueItemStatus.COMPLETED, done.status)
+            assertEquals("🎬 Movie Two", done.socialKitCopyText)
+            assertEquals(3, done.splitPartCount)
+            assertTrue(loaded.config.autoSplitPartsEnabled)
+            assertEquals(90, loaded.config.splitPartDurationSec)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `OvernightAutoPilotEngine parses multi-line URLs and computes thermal cooldowns accurately`() {
+        val parsed = OvernightAutoPilotEngine.parseMultiUrlInput(
+            rawText = """
+                https://cdn.example.com/ep1.mp4
+                not_a_valid_url
+                https://cdn.example.com/ep2.mp4
+                https://cdn.example.com/ep1.mp4
+                http://192.168.1.50/ep3.mp4
+            """.trimIndent(),
+            existingUrls = setOf("http://192.168.1.50/ep3.mp4"),
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("https://cdn.example.com/ep1.mp4", parsed[0].videoUrl)
+        assertEquals("https://cdn.example.com/ep2.mp4", parsed[1].videoUrl)
+
+        val coolProfile = DeviceResourceGuard.computeProfileFromMetrics(
+            totalTimelineDurationMs = 120_000L,
+            availableRamMb = 2_400L,
+            isLowMemory = false,
+            thermalTier = DeviceThermalTier.COOL,
+        )
+        val warmProfile = DeviceResourceGuard.computeProfileFromMetrics(
+            totalTimelineDurationMs = 120_000L,
+            availableRamMb = 1_500L,
+            isLowMemory = false,
+            thermalTier = DeviceThermalTier.WARM,
+        )
+        val hotProfile = DeviceResourceGuard.computeProfileFromMetrics(
+            totalTimelineDurationMs = 120_000L,
+            availableRamMb = 500L,
+            isLowMemory = true,
+            thermalTier = DeviceThermalTier.THROTTLING,
+        )
+
+        assertEquals(0, OvernightAutoPilotEngine.computeInterJobCooldownSeconds(coolProfile))
+        assertEquals(9, OvernightAutoPilotEngine.computeInterJobCooldownSeconds(warmProfile))
+        assertEquals(16, OvernightAutoPilotEngine.computeInterJobCooldownSeconds(hotProfile))
+
+        val bundle = OvernightAutoPilotEngine.formatSocialKitClipboardBundle(
+            sourceTitle = "Action Ep 1",
+            kit = AutoSocialKit(
+                titles = listOf("မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်း 🔥"),
+                openingHook = "၃ စက္ကန့်အတွင်း ရင်ခုန်သွားမယ်!",
+                thumbnailTexts = listOf("SECRET"),
+                captionPost = "Full Burmese Recap",
+                hashtags = listOf("#MiniRecap", "#MovieRecapMM"),
+                platform = SocialPlatformPreset.TIKTOK_REELS,
+                targetLanguage = RecapTargetLanguage.MYANMAR,
+                isAiGenerated = false,
+            ),
+        )
+        assertTrue(bundle.contains("မထင်မှတ်ထားတဲ့ ဇာတ်သိမ်း"))
+        assertTrue(bundle.contains("#MiniRecap"))
     }
 }

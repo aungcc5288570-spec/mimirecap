@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
@@ -47,9 +48,12 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VideoSettings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -57,6 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -65,7 +71,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -121,6 +130,7 @@ fun BatchAutoQueueScreen(
     currentInputLabel: String?,
     onClose: () -> Unit,
     onEnqueueVideos: (List<android.net.Uri>) -> Unit,
+    onEnqueueUrls: (String) -> Unit,
     onEnqueueCurrentInput: () -> Unit,
     onRemoveItem: (String) -> Unit,
     onMoveItem: (String, Int) -> Unit,
@@ -130,10 +140,14 @@ fun BatchAutoQueueScreen(
     onStartQueue: () -> Unit,
     onCancelQueue: () -> Unit,
     onSaveItemToGallery: (String) -> Unit,
+    onCopySocialKit: (String) -> Unit,
     onOpenItemInTimeline: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
+
+    var showMultiUrlDialog by remember { mutableStateOf(false) }
+    var multiUrlDraft by remember { mutableStateOf("") }
 
     val multiVideoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
@@ -147,6 +161,82 @@ fun BatchAutoQueueScreen(
     val startBatchWithNotificationPermission = rememberBackgroundExportStarter(
         onLaunchExport = onStartQueue,
     )
+
+    if (showMultiUrlDialog) {
+        AlertDialog(
+            onDismissRequest = { showMultiUrlDialog = false },
+            containerColor = PurpleCardElevated,
+            titleContentColor = PureWhite,
+            textContentColor = Slate200,
+            title = {
+                Text(
+                    text = stringResource(R.string.batch_queue_add_urls_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.batch_queue_add_urls_dialog_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                    )
+                    OutlinedTextField(
+                        value = multiUrlDraft,
+                        onValueChange = { multiUrlDraft = it },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.batch_queue_add_urls_placeholder),
+                                color = Slate400,
+                            )
+                        },
+                        minLines = 4,
+                        maxLines = 8,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("batch_queue_multi_url_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onEnqueueUrls(multiUrlDraft)
+                        multiUrlDraft = ""
+                        showMultiUrlDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold400,
+                        contentColor = Obsidian950,
+                    ),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.batch_queue_add_urls_confirm),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showMultiUrlDialog = false },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.batch_queue_add_urls_cancel),
+                        color = Slate200,
+                    )
+                }
+            },
+        )
+    }
 
     Scaffold(
         containerColor = Obsidian950,
@@ -335,6 +425,37 @@ fun BatchAutoQueueScreen(
                                 color = Slate200,
                             )
 
+                            if (state.thermalGuardBadge.isNotBlank()) {
+                                Surface(
+                                    color = Obsidian900.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("batch_queue_thermal_guard_badge"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = null,
+                                            tint = EmeraldSuccessDark,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "${stringResource(R.string.render_safety_guard_prefix)} ${state.thermalGuardBadge}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldSuccessDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -370,6 +491,31 @@ fun BatchAutoQueueScreen(
                                     )
                                 }
 
+                                OutlinedButton(
+                                    onClick = { showMultiUrlDialog = true },
+                                    enabled = !state.isRunning,
+                                    border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.7f)),
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("batch_queue_add_urls_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Link,
+                                        contentDescription = null,
+                                        tint = PurpleAccent300,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.batch_queue_add_urls_btn),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PurpleAccent300,
+                                    )
+                                }
+
                                 if (canAddCurrentInput) {
                                     OutlinedButton(
                                         onClick = onEnqueueCurrentInput,
@@ -399,6 +545,39 @@ fun BatchAutoQueueScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Live Thermal Cooldown Guard Banner (when cooling down between consecutive movies)
+                if (state.cooldownRemainingSec > 0 && !state.cooldownBannerMessage.isNullOrBlank()) {
+                    item {
+                        Surface(
+                            color = GoldTintDark,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("batch_queue_cooldown_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Thermostat,
+                                    contentDescription = null,
+                                    tint = Gold300,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = state.cooldownBannerMessage,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
                             }
                         }
                     }
@@ -599,6 +778,7 @@ fun BatchAutoQueueScreen(
                             onMoveDown = { onMoveItem(item.id, +1) },
                             onRemove = { onRemoveItem(item.id) },
                             onSaveToGallery = { onSaveItemToGallery(item.id) },
+                            onCopySocialKit = { onCopySocialKit(item.id) },
                             onOpenInTimeline = { onOpenItemInTimeline(item.id) },
                         )
                     }
@@ -714,6 +894,69 @@ private fun BatchQueueConfigCard(
                 onCheckedChange = { checked -> onUpdateConfig { it.copy(autoSaveToGallery = checked) } },
                 testTag = "batch_config_autosave_switch",
             )
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_thermal_cooldown),
+                checked = config.thermalSafeInterJobCooldown,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(thermalSafeInterJobCooldown = checked) } },
+                testTag = "batch_config_thermal_cooldown_switch",
+            )
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_auto_thumb),
+                checked = config.autoExportThumbnailCover,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(autoExportThumbnailCover = checked) } },
+                testTag = "batch_config_auto_thumb_switch",
+            )
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_auto_social),
+                checked = config.autoGenerateSocialKit,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(autoGenerateSocialKit = checked) } },
+                testTag = "batch_config_auto_social_switch",
+            )
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_auto_split, config.splitPartDurationSec),
+                checked = config.autoSplitPartsEnabled,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(autoSplitPartsEnabled = checked) } },
+                testTag = "batch_config_auto_split_switch",
+            )
+            if (config.autoSplitPartsEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(60, 90, 180).forEach { sec ->
+                        val selected = config.splitPartDurationSec == sec
+                        Surface(
+                            color = if (selected) GoldTintDark else Obsidian950,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = if (selected) 1.4.dp else 1.dp,
+                                color = if (selected) Gold400 else PurpleBorder,
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .minimumInteractiveComponentSize()
+                                .clickable(enabled = enabled) {
+                                    onUpdateConfig { it.copy(splitPartDurationSec = sec) }
+                                }
+                                .testTag("batch_split_duration_${sec}"),
+                        ) {
+                            Text(
+                                text = if (sec >= 60 && sec % 60 == 0) "${sec / 60}m Parts" else "${sec}s Parts",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Gold300 else Slate200,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -764,6 +1007,7 @@ private fun BatchQueueItemCard(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
     onSaveToGallery: () -> Unit,
+    onCopySocialKit: () -> Unit,
     onOpenInTimeline: () -> Unit,
 ) {
     val borderColor = when (item.status) {
@@ -921,6 +1165,43 @@ private fun BatchQueueItemCard(
             }
 
             if (item.status == BatchQueueItemStatus.COMPLETED) {
+                if (item.thumbnailPath != null || item.splitPartCount > 0) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (item.thumbnailPath != null) {
+                            Surface(
+                                color = PurpleTintDark,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.5f)),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.batch_queue_badge_cover_ready),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PurpleAccent300,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        if (item.splitPartCount > 0) {
+                            Surface(
+                                color = GoldTintDark,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.5f)),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.batch_queue_badge_parts_ready, item.splitPartCount),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Gold300,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -943,6 +1224,29 @@ private fun BatchQueueItemCard(
                                 text = if (item.savedToGallery) "Saved ✓" else stringResource(R.string.save_to_gallery_btn),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = EmeraldSuccessDark,
+                            )
+                        }
+                    }
+
+                    if (!item.socialKitCopyText.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = onCopySocialKit,
+                            border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("batch_queue_copy_social_${index}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                tint = PurpleAccent300,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.batch_queue_copy_social_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PurpleAccent300,
                             )
                         }
                     }

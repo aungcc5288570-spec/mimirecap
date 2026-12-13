@@ -74,10 +74,18 @@ class GeminiRecapAiRepository(
         visualFrames: List<LongFormRecapEngine.VideoSceneFrame>,
         inlineAudioWavBytes: ByteArray?,
     ) -> String)? = null,
+    private val customRelayUrlProvider: () -> String = { "" },
+    private val autoRelayOnGeoBlockProvider: () -> Boolean = { true },
+    private val preferRelayFirstProvider: () -> Boolean = { false },
+    private val localLlmEndpointProvider: () -> String = { "" },
 ) : RecapAiRepository {
 
     private fun hasFirebaseAiFallback(): Boolean =
         firebaseAiAvailableProvider() && firebaseAiTextGenerator != null
+
+    private fun hasLocalLlmFallback(): Boolean =
+        GeminiRelayRouter.normalizeLocalLlmEndpoint(localLlmEndpointProvider()).isNotEmpty()
+
 
     internal var nowMsProvider: () -> Long = { System.currentTimeMillis() }
     internal var allowPassRetryInTests: Boolean = false
@@ -107,22 +115,47 @@ class GeminiRecapAiRepository(
         val cleanModel = modelId.trim().removePrefix("models/")
             .ifBlank { GeminiModelOption.FLASH_2_5.modelId }
         val encodedKey = URLEncoder.encode(activeKey, "UTF-8")
-        val url = "$GEMINI_REST_BASE/$cleanModel:generateContent?key=$encodedKey"
         val payloadJson = buildMultimodalGenerateContentJsonPayload(prompt, visualFrames, inlineAudioWavBytes)
+        val routes = GeminiRelayRouter.resolveCandidateBaseUrls(
+            customRelayUrl = customRelayUrlProvider(),
+            autoRelayOnGeoBlock = autoRelayOnGeoBlockProvider(),
+            preferRelayFirst = preferRelayFirstProvider(),
+        )
 
-        val request = Request.Builder()
-            .url(url)
-            .header("Content-Type", "application/json")
-            .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+        var lastRouteError: Exception? = null
+        for ((rIdx, route) in routes.withIndex()) {
+            val (baseUrl, routeMode) = route
+            val url = "${baseUrl.trimEnd('/')}/$cleanModel:generateContent?key=$encodedKey"
+            val request = Request.Builder()
+                .url(url)
+                .header("Content-Type", "application/json")
+                .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw parseGeminiErrorResponseSafely(response.code, rawBody)
+            try {
+                httpClient.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw parseGeminiErrorResponseSafely(response.code, rawBody)
+                    }
+                    return parseGeminiGenerateContentTextSafely(rawBody)
+                }
+            } catch (e: Exception) {
+                lastRouteError = e
+                val hasNextRoute = rIdx < routes.lastIndex
+                val shouldFailoverRoute = hasNextRoute && (
+                    isGeoLocationBlockedError(e) ||
+                        e is java.io.IOException ||
+                        isModelOverloadedOrUnavailableError(e)
+                    )
+                if (shouldFailoverRoute) {
+                    logWarn("Route ${routeMode.displayLabel} failed (${e.message}); switching to ${routes[rIdx + 1].second.displayLabel}")
+                    continue
+                }
+                throw e
             }
-            return parseGeminiGenerateContentTextSafely(rawBody)
         }
+        throw (lastRouteError ?: IllegalStateException("All Gemini routes failed"))
     }
 
     override suspend fun generateBurmeseRecap(
@@ -138,11 +171,11 @@ class GeminiRecapAiRepository(
     ): RecapResult = withContext(Dispatchers.IO) {
         onProgressDetail(ProcessingStage.EXTRACTING_AUDIO, 0.12f, "Analyzing source duration & language…")
 
-        // Ensure at least one valid user Gemini key OR Built-in Firebase AI Logic is available
+        // Ensure at least one valid user Gemini key, Built-in Firebase AI Logic, or Local LLM endpoint is available
         val initialGeminiCandidates = geminiFailoverCandidatesProvider()
             .map { it.first to it.second.trim() }
             .filter { GeminiApiKeyValidator.isValid(it.second) }
-        if (initialGeminiCandidates.isEmpty() && !hasFirebaseAiFallback()) {
+        if (initialGeminiCandidates.isEmpty() && !hasFirebaseAiFallback() && !hasLocalLlmFallback()) {
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
 
@@ -775,6 +808,15 @@ class GeminiRecapAiRepository(
                 }
                 return generated
             }
+            val localEndpoint = GeminiRelayRouter.normalizeLocalLlmEndpoint(localLlmEndpointProvider())
+            if (localEndpoint.isNotEmpty()) {
+                onKeySwitchedMessage?.invoke("No Gemini Key — routing story synthesis to Local Story LLM…")
+                return LocalLlmStoryBridge.generateViaLocalEndpointBlocking(
+                    httpClient = httpClient,
+                    endpointUrl = localEndpoint,
+                    prompt = prompt,
+                )
+            }
             throw IllegalStateException(ApiKeyConfigState.MISSING_GEMINI_KEY_PROMPT)
         }
         val preferredModelId = modelProvider().modelId
@@ -882,6 +924,19 @@ class GeminiRecapAiRepository(
                     } catch (e: Exception) {
                         lastError = e
                         if (isGeoLocationBlockedError(e)) {
+                            val localEndpoint = GeminiRelayRouter.normalizeLocalLlmEndpoint(localLlmEndpointProvider())
+                            if (localEndpoint.isNotEmpty()) {
+                                runCatching {
+                                    onKeySwitchedMessage?.invoke("Geo-blocked — failing over to Local Story LLM…")
+                                    LocalLlmStoryBridge.generateViaLocalEndpointBlocking(
+                                        httpClient = httpClient,
+                                        endpointUrl = localEndpoint,
+                                        prompt = prompt,
+                                    )
+                                }.getOrNull()?.takeIf { it.isNotBlank() }?.let { recovered ->
+                                    return recovered
+                                }
+                            }
                             logWarn(
                                 "Gemini API rejected request due to unsupported user location/region ($activeModelId); aborting failover cleanly without penalizing keys",
                                 e,
@@ -959,6 +1014,25 @@ class GeminiRecapAiRepository(
             runCatching {
                 onKeySwitchedMessage?.invoke("User Gemini keys busy — switching to Built-in Gemini AI…")
                 firebaseGenerator.invoke(prompt, visualFrames, inlineAudioWavBytes).trim()
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { recovered ->
+                if (quotaSaverOn && inlineAudioWavBytes == null) {
+                    synchronized(responseCacheLock) {
+                        responseCache[cacheKey] = recovered
+                    }
+                }
+                return recovered
+            }
+        }
+
+        val localEndpoint = GeminiRelayRouter.normalizeLocalLlmEndpoint(localLlmEndpointProvider())
+        if (localEndpoint.isNotEmpty()) {
+            runCatching {
+                onKeySwitchedMessage?.invoke("Gemini unavailable — switching to Local Story LLM…")
+                LocalLlmStoryBridge.generateViaLocalEndpointBlocking(
+                    httpClient = httpClient,
+                    endpointUrl = localEndpoint,
+                    prompt = prompt,
+                )
             }.getOrNull()?.takeIf { it.isNotBlank() }?.let { recovered ->
                 if (quotaSaverOn && inlineAudioWavBytes == null) {
                     synchronized(responseCacheLock) {

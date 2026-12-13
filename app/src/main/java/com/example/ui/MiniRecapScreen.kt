@@ -271,6 +271,10 @@ fun MiniRecapScreen(
                                     onSelectGeminiSlot = viewModel::selectActiveGeminiSlot,
                                     onResetGeminiLimits = viewModel::resetGeminiKeyLimits,
                                     onToggleGeminiQuotaSaver = viewModel::toggleGeminiQuotaSaver,
+                                    onSaveCustomRelayUrl = viewModel::saveCustomGeminiRelayUrl,
+                                    onToggleAutoRelayOnGeoBlock = viewModel::toggleAutoRelayOnGeoBlock,
+                                    onTogglePreferRelayFirst = viewModel::togglePreferRelayFirst,
+                                    onSaveLocalLlmEndpointUrl = viewModel::saveLocalLlmEndpointUrl,
                                     onOpenFullApiSettings = { viewModel.selectTab(DashboardTab.ACCOUNT) },
                                 )
                             }

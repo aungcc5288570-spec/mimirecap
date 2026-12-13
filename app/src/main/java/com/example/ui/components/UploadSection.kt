@@ -220,6 +220,7 @@ fun UploadSection(
     onCancelZeroKeyFullAuto: () -> Unit = {},
     onOpenZeroKeyTimeline: () -> Unit = {},
     onSaveZeroKeyMp4ToGallery: () -> Unit = {},
+    onDiscardZeroKeyCheckpoint: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -685,6 +686,7 @@ fun UploadSection(
                 onCancelPipeline = onCancelZeroKeyFullAuto,
                 onOpenTimeline = onOpenZeroKeyTimeline,
                 onSaveToGallery = onSaveZeroKeyMp4ToGallery,
+                onDiscardCheckpoint = onDiscardZeroKeyCheckpoint,
                 onOpenManualGeminiClick = onOpenManualGeminiClick,
             )
         }
@@ -705,6 +707,7 @@ private fun ZeroKeyFullAutoPipelineCard(
     onCancelPipeline: () -> Unit,
     onOpenTimeline: () -> Unit,
     onSaveToGallery: () -> Unit,
+    onDiscardCheckpoint: () -> Unit = {},
     onOpenManualGeminiClick: () -> Unit,
 ) {
     val isRunning = state.status is ZeroKeyAutoPipelineStatus.Running
@@ -792,6 +795,99 @@ private fun ZeroKeyFullAutoPipelineCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate200,
             )
+
+            state.renderSafetyBadge?.let { guardBadge ->
+                Surface(
+                    color = PurpleCardElevated,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zero_key_device_guard_badge"),
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.render_safety_guard_prefix)} $guardBadge",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSuccessDark,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            if (state.hasResumableCheckpoint && !isRunning) {
+                Surface(
+                    color = GoldTintDark.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zero_key_checkpoint_resume_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.checkpoint_resume_banner_title,
+                                state.resumableCheckpointLabel.orEmpty(),
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                        state.resumableCheckpointStageLabel?.let { stageLabel ->
+                            Text(
+                                text = stageLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PureWhite,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onStartPipeline,
+                                enabled = !isBusyElsewhere,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Gold400,
+                                    contentColor = Obsidian950,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("zero_key_checkpoint_resume_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.checkpoint_resume_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onDiscardCheckpoint,
+                                enabled = !isBusyElsewhere,
+                                border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("zero_key_checkpoint_discard_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.checkpoint_discard_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonErrorDark,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Compact toggles for Feature #3 (Auto 3s Climax Intro) & Final MP4 Export
             Surface(

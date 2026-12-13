@@ -63,6 +63,8 @@ class TimelineVideoExporter(
     suspend fun exportTimelineVideo(
         state: TimelineEditorState,
         outputFilePrefix: String = "mini_recap_edited",
+        checkpointFingerprint: String? = null,
+        onSegmentCheckpointSaved: (segmentIndex: Int, totalSegments: Int, file: File) -> Unit = { _, _, _ -> },
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.Main) {
         val validClips = state.clips.filter { it.sourceUri != null }
@@ -89,15 +91,6 @@ class TimelineVideoExporter(
             }
         }
 
-        val canvasFrameEffect = CanvasFrameGlEffect(
-            canvasRatio = state.canvasRatio,
-            scaleMode = state.scaleMode,
-            backgroundStyle = state.backgroundStyle,
-            cropSpec = state.cropSpec,
-            sourceWidthHint = state.sourceWidthPx,
-            sourceHeightHint = state.sourceHeightPx,
-        )
-
         val shield = state.copyrightShield
         val exportClips = if (shield.enabled) {
             val alreadySliced = validClips.all { it.id.startsWith("shield_slice_") }
@@ -118,8 +111,225 @@ class TimelineVideoExporter(
             validClips
         }
         val effectiveTotalDurationMs = exportClips.sumOf { it.effectiveDurationMs }
+        val effectiveCues = AutoDisclaimerFormatter.appendToCues(
+            cues = state.subtitleCues,
+            totalDurationMs = effectiveTotalDurationMs,
+            config = state.disclaimerConfig,
+        )
 
-        val editedItems = exportClips.map { clip ->
+        val sharedBeatPeaksMs: List<Long> = if (state.kenBurnsConfig.enabled) {
+            if (state.kenBurnsBeatPeaksMs.isNotEmpty()) {
+                state.kenBurnsBeatPeaksMs
+            } else {
+                val primaryUri = validClips.firstOrNull()?.sourceUri
+                val audioBuckets = if (primaryUri != null && state.kenBurnsConfig.punchZoomOnBeats) {
+                    withContext(Dispatchers.IO) {
+                        AutoHighlightEngine.scanVideoAudioEnergyBuckets(
+                            context = context,
+                            videoUri = primaryUri,
+                            durationMsHint = effectiveTotalDurationMs,
+                            bucketCount = 48,
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                KenBurnsMotionEngine.extractBeatPeaks(
+                    audioBuckets = audioBuckets,
+                    cues = effectiveCues,
+                    totalDurationMs = effectiveTotalDurationMs,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val safetyProfile = DeviceResourceGuard.evaluateRenderSafety(
+            context = context,
+            totalTimelineDurationMs = effectiveTotalDurationMs,
+        )
+
+        val normalizedState = state.copy(
+            clips = exportClips,
+            subtitleCues = effectiveCues,
+            kenBurnsBeatPeaksMs = sharedBeatPeaksMs,
+        )
+
+        val voiceOverFile = state.voiceOverWavPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() && it.length() > 44L }
+        val needsAudioEnvelopePass = state.bgmConfig.enabled ||
+            state.originalAudioEnvelope.needsAudioProcessing() ||
+            voiceOverFile != null ||
+            state.climaxRiserIntroMs > 0L
+
+        val videoRenderBudget = if (needsAudioEnvelopePass) 0.78f else 1.0f
+
+        val renderedVideoTemp = if (safetyProfile.useChunkedRendering) {
+            val segments = ChunkedTimelineRenderEngine.splitTimelineIntoSegments(
+                state = normalizedState,
+                segmentDurationMs = safetyProfile.segmentDurationMs,
+                allEffectiveCues = effectiveCues,
+            )
+            if (segments.size > 1) {
+                val segDir = if (!checkpointFingerprint.isNullOrBlank()) {
+                    RecapCheckpointEngine.checkpointDirFor(
+                        RecapCheckpointEngine.checkpointRootDir(context),
+                        checkpointFingerprint,
+                    )
+                } else {
+                    File(exportDir, "chunks_${System.currentTimeMillis()}").apply { mkdirs() }
+                }
+                val segFiles = ArrayList<File>(segments.size)
+                val renderSpan = videoRenderBudget * 0.90f
+
+                try {
+                    segments.forEachIndexed { idx, segment ->
+                        val segFile = File(segDir, "render_seg_${idx}.mp4")
+                        val alreadyValid = !checkpointFingerprint.isNullOrBlank() &&
+                            segFile.exists() &&
+                            segFile.length() > 4_096L
+                        if (!alreadyValid) {
+                            if (segFile.exists()) segFile.delete()
+                            val segCompo = buildCompositionForState(
+                                state = segment.segmentState,
+                                effectiveCues = segment.segmentState.subtitleCues,
+                                beatPeaksMs = segment.segmentState.kenBurnsBeatPeaksMs,
+                                watermarkLogoBitmap = watermarkLogoBitmap,
+                                maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+                            )
+                            runTransformer(segCompo, segFile) { segProg ->
+                                val overall = ((idx + segProg) / segments.size.toFloat()) * renderSpan
+                                onProgress(overall.coerceIn(0f, renderSpan))
+                            }
+                            onSegmentCheckpointSaved(idx, segments.size, segFile)
+                            if (safetyProfile.cooldownPauseMs > 0L && idx < segments.lastIndex) {
+                                delay(safetyProfile.cooldownPauseMs)
+                            }
+                        } else {
+                            val overall = ((idx + 1f) / segments.size.toFloat()) * renderSpan
+                            onProgress(overall.coerceIn(0f, renderSpan))
+                        }
+                        segFiles += segFile
+                    }
+
+                    val stitchedTarget = if (needsAudioEnvelopePass) {
+                        File(exportDir, "tmp_stitched_${System.currentTimeMillis()}.mp4")
+                    } else {
+                        outputFile
+                    }
+                    ChunkedTimelineRenderEngine.stitchMp4SegmentsLosslessly(
+                        segmentFiles = segFiles,
+                        outputFile = stitchedTarget,
+                    ) { stitchProg ->
+                        val overall = renderSpan + stitchProg * (videoRenderBudget - renderSpan)
+                        onProgress(overall.coerceIn(renderSpan, videoRenderBudget))
+                    }
+                    stitchedTarget
+                } finally {
+                    if (checkpointFingerprint.isNullOrBlank()) {
+                        runCatching { segDir.deleteRecursively() }
+                    }
+                }
+            } else {
+                val target = if (needsAudioEnvelopePass) {
+                    File(exportDir, "tmp_timeline_${System.currentTimeMillis()}.mp4")
+                } else {
+                    outputFile
+                }
+                val compo = buildCompositionForState(
+                    state = normalizedState,
+                    effectiveCues = effectiveCues,
+                    beatPeaksMs = sharedBeatPeaksMs,
+                    watermarkLogoBitmap = watermarkLogoBitmap,
+                    maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+                )
+                runTransformer(compo, target) { p ->
+                    onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
+                }
+                target
+            }
+        } else {
+            val target = if (needsAudioEnvelopePass) {
+                File(exportDir, "tmp_timeline_${System.currentTimeMillis()}.mp4")
+            } else {
+                outputFile
+            }
+            val compo = buildCompositionForState(
+                state = normalizedState,
+                effectiveCues = effectiveCues,
+                beatPeaksMs = sharedBeatPeaksMs,
+                watermarkLogoBitmap = watermarkLogoBitmap,
+                maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+            )
+            runTransformer(compo, target) { p ->
+                onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
+            }
+            target
+        }
+
+        if (!needsAudioEnvelopePass) {
+            onProgress(1f)
+            outputFile
+        } else {
+            try {
+                onProgress(0.84f)
+                val didMix = AndroidAudioCodecHelper.mixBgmIntoRenderedMp4(
+                    context = context,
+                    renderedVideoFile = renderedVideoTemp,
+                    subtitleCues = effectiveCues,
+                    timelineDurationMs = effectiveTotalDurationMs,
+                    bgmConfig = state.bgmConfig,
+                    outputFile = outputFile,
+                    originalAudioEnvelope = state.originalAudioEnvelope,
+                    voiceOverWavFile = voiceOverFile,
+                    climaxRiserIntroMs = state.climaxRiserIntroMs,
+                )
+                if (!didMix) {
+                    renderedVideoTemp.copyTo(outputFile, overwrite = true)
+                }
+                onProgress(1f)
+            } finally {
+                if (renderedVideoTemp.absolutePath != outputFile.absolutePath) {
+                    runCatching { renderedVideoTemp.delete() }
+                }
+            }
+            outputFile
+        }
+    }
+
+    private fun buildCompositionForState(
+        state: TimelineEditorState,
+        effectiveCues: List<SrtCue>,
+        beatPeaksMs: List<Long>,
+        watermarkLogoBitmap: Bitmap?,
+        maxLongEdgePx: Int,
+    ): Composition {
+        val validClips = state.clips.filter { it.sourceUri != null }
+        val boundedW = if (state.sourceWidthPx >= state.sourceHeightPx) {
+            state.sourceWidthPx.coerceAtMost(maxLongEdgePx)
+        } else {
+            ((state.sourceWidthPx.toFloat() / state.sourceHeightPx.coerceAtLeast(1)) * maxLongEdgePx)
+                .roundToInt()
+                .coerceAtLeast(360)
+        }
+        val boundedH = if (state.sourceHeightPx > state.sourceWidthPx) {
+            state.sourceHeightPx.coerceAtMost(maxLongEdgePx)
+        } else {
+            ((state.sourceHeightPx.toFloat() / state.sourceWidthPx.coerceAtLeast(1)) * maxLongEdgePx)
+                .roundToInt()
+                .coerceAtLeast(360)
+        }
+
+        val canvasFrameEffect = CanvasFrameGlEffect(
+            canvasRatio = state.canvasRatio,
+            scaleMode = state.scaleMode,
+            backgroundStyle = state.backgroundStyle,
+            cropSpec = state.cropSpec,
+            sourceWidthHint = boundedW,
+            sourceHeightHint = boundedH,
+        )
+
+        val editedItems = validClips.map { clip ->
             val mediaItem = MediaItem.Builder()
                 .setUri(clip.sourceUri!!)
                 .setClippingConfiguration(
@@ -150,37 +360,8 @@ class TimelineVideoExporter(
                 .build()
         }
 
-        val effectiveCues = AutoDisclaimerFormatter.appendToCues(
-            cues = state.subtitleCues,
-            totalDurationMs = effectiveTotalDurationMs,
-            config = state.disclaimerConfig,
-        )
-
         val compositionVideoEffects = mutableListOf<Effect>()
-
         if (state.kenBurnsConfig.enabled) {
-            val beatPeaksMs = if (state.kenBurnsBeatPeaksMs.isNotEmpty()) {
-                state.kenBurnsBeatPeaksMs
-            } else {
-                val primaryUri = validClips.firstOrNull()?.sourceUri
-                val audioBuckets = if (primaryUri != null && state.kenBurnsConfig.punchZoomOnBeats) {
-                    withContext(Dispatchers.IO) {
-                        AutoHighlightEngine.scanVideoAudioEnergyBuckets(
-                            context = context,
-                            videoUri = primaryUri,
-                            durationMsHint = effectiveTotalDurationMs,
-                            bucketCount = 48,
-                        )
-                    }
-                } else {
-                    emptyList()
-                }
-                KenBurnsMotionEngine.extractBeatPeaks(
-                    audioBuckets = audioBuckets,
-                    cues = effectiveCues,
-                    totalDurationMs = effectiveTotalDurationMs,
-                )
-            }
             compositionVideoEffects.add(
                 KenBurnsMotionGlEffect(
                     config = state.kenBurnsConfig,
@@ -188,11 +369,9 @@ class TimelineVideoExporter(
                 )
             )
         }
-
-        if (shield.enabled) {
-            compositionVideoEffects.add(CopyrightShieldGlEffect(shield))
+        if (state.copyrightShield.enabled) {
+            compositionVideoEffects.add(CopyrightShieldGlEffect(state.copyrightShield))
         }
-
         val mask = state.hardsubMask
         if (mask.enabled && (mask.mode == HardsubMaskMode.BLUR_MASK || mask.mode == HardsubMaskMode.MOSAIC_PIXEL)) {
             compositionVideoEffects.add(HardsubBlurGlEffect(mask))
@@ -200,8 +379,8 @@ class TimelineVideoExporter(
 
         val initialExportSize = CanvasLayoutMath.computeExportDimensions(
             canvasRatio = state.canvasRatio,
-            sourceWidth = state.sourceWidthPx,
-            sourceHeight = state.sourceHeightPx,
+            sourceWidth = boundedW,
+            sourceHeight = boundedH,
         )
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         if (mask.enabled && (mask.mode == HardsubMaskMode.SOLID_BAR || mask.mode == HardsubMaskMode.FEATHERED_BAR)) {
@@ -252,47 +431,9 @@ class TimelineVideoExporter(
         }
 
         val sequence = EditedMediaItemSequence.Builder(editedItems).build()
-        val composition = Composition.Builder(listOf(sequence))
+        return Composition.Builder(listOf(sequence))
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
-
-        val voiceOverFile = state.voiceOverWavPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?.takeIf { it.exists() && it.length() > 44L }
-        val needsAudioEnvelopePass = state.bgmConfig.enabled ||
-            state.originalAudioEnvelope.needsAudioProcessing() ||
-            voiceOverFile != null ||
-            state.climaxRiserIntroMs > 0L
-        if (!needsAudioEnvelopePass) {
-            runTransformer(composition, outputFile, onProgress)
-            outputFile
-        } else {
-            val renderedTemp = File(exportDir, "tmp_timeline_${System.currentTimeMillis()}.mp4")
-            if (renderedTemp.exists()) renderedTemp.delete()
-            try {
-                runTransformer(composition, renderedTemp) { progress ->
-                    onProgress((progress * 0.78f).coerceIn(0f, 0.78f))
-                }
-                onProgress(0.84f)
-                val didMix = AndroidAudioCodecHelper.mixBgmIntoRenderedMp4(
-                    context = context,
-                    renderedVideoFile = renderedTemp,
-                    subtitleCues = effectiveCues,
-                    timelineDurationMs = effectiveTotalDurationMs,
-                    bgmConfig = state.bgmConfig,
-                    outputFile = outputFile,
-                    originalAudioEnvelope = state.originalAudioEnvelope,
-                    voiceOverWavFile = voiceOverFile,
-                    climaxRiserIntroMs = state.climaxRiserIntroMs,
-                )
-                if (!didMix) {
-                    renderedTemp.copyTo(outputFile, overwrite = true)
-                }
-                onProgress(1f)
-            } finally {
-                runCatching { renderedTemp.delete() }
-            }
-            outputFile
-        }
     }
 
     private suspend fun runTransformer(

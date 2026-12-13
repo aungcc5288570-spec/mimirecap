@@ -128,14 +128,49 @@ object LocalAutoRecapEngine {
 
         onProgressDetail(
             ProcessingStage.WRITING_BURMESE_SCRIPT,
-            0.64f,
-            "No-Key Auto Recap • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} အပြည့် ဇာတ်ညွှန်းစီနေသည်…",
+            0.52f,
+            "Vocal Isolation & Speech Cadence • စကားပြောသံနှင့် Climax ခွဲခြမ်းစိတ်ဖြာနေသည်…",
         )
 
         val targetBeats = recommendedBeatCountForDuration(effectiveDurationMs)
 
+        val speechAnalysis: VideoSpeechAnalysisResult = when {
+            request is RecapRequest.LocalVideo && context != null -> {
+                withContext(Dispatchers.IO) {
+                    val decoded = runCatching {
+                        OnDeviceSpeechAndVocalEngine.analyzeVideoSpeechWindows(
+                            context = context,
+                            videoUri = request.info.uri,
+                            durationMsHint = effectiveDurationMs,
+                            targetWindows = targetBeats.coerceIn(8, 28),
+                        )
+                    }.getOrNull()
+                    if (decoded != null && decoded.isolatedVocalSamplesCount > 0) {
+                        decoded
+                    } else {
+                        OnDeviceSpeechAndVocalEngine.buildInsightsFromEnergyBuckets(
+                            buckets = audioBuckets,
+                            totalDurationMs = effectiveDurationMs,
+                            windowCount = targetBeats,
+                        )
+                    }
+                }
+            }
+            else -> OnDeviceSpeechAndVocalEngine.buildInsightsFromEnergyBuckets(
+                buckets = audioBuckets,
+                totalDurationMs = effectiveDurationMs,
+                windowCount = targetBeats,
+            )
+        }
+
+        onProgressDetail(
+            ProcessingStage.WRITING_BURMESE_SCRIPT,
+            0.68f,
+            "On-Device Story LLM (${speechAnalysis.dominantSceneType.name}) • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} ဇာတ်ညွှန်းစီနေသည်…",
+        )
+
         // Derive paragraphs & time-aligned cues across the FULL effective duration
-        val (paragraphs, cues) = when {
+        val (paragraphs, rawCues) = when {
             request is RecapRequest.TextInput -> {
                 val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
                     rawText = request.text,
@@ -180,32 +215,39 @@ object LocalAutoRecapEngine {
                 )
             }
             else -> {
-                val sceneLines = buildTimelineBeatsForMedia(
+                val sceneLines = OnDeviceStoryLlmEngine.synthesizeStoryBeats(
                     sourceTitle = sourceTitle,
                     effectiveDurationMs = effectiveDurationMs,
                     targetBeats = targetBeats,
-                    windows = cappedPlan.windows,
+                    speechAnalysis = speechAnalysis,
                     audioBuckets = audioBuckets,
                     toolUsed = toolUsed,
                     targetLang = targetLang,
                     tone = viralConfig.narrativeTone,
+                    windows = cappedPlan.windows,
                 )
                 val builtCues = SrtFormatter.buildCues(sceneLines, effectiveDurationMs)
                 sceneLines to builtCues
             }
         }
 
+        val cues = if (targetLang == RecapTargetLanguage.MYANMAR) {
+            OnDeviceStoryLlmEngine.applyNaturalPacingToResultCues(rawCues)
+        } else {
+            rawCues
+        }
+        val finalParagraphs = if (cues.size == paragraphs.size) cues.map { it.text } else paragraphs
         val srtContent = SrtFormatter.renderSrt(cues)
         onProgressDetail(
             ProcessingStage.BUILDING_SUBTITLES,
             1.0f,
-            "${paragraphs.size} ပိုဒ် • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} အပြည့် အဆင်သင့် ✓",
+            "${finalParagraphs.size} ပိုဒ် • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} အပြည့် အဆင်သင့် ✓",
         )
 
         return RecapResult(
             sourceTitle = sourceTitle,
             durationMs = effectiveDurationMs,
-            paragraphs = paragraphs,
+            paragraphs = finalParagraphs,
             srtCues = cues,
             srtContent = srtContent,
             isDemoOutput = false,
