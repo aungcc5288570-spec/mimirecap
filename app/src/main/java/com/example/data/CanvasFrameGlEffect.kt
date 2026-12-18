@@ -35,6 +35,7 @@ class CanvasFrameGlEffect(
     private val cropSpec: CropSpec,
     private val sourceWidthHint: Int = 0,
     private val sourceHeightHint: Int = 0,
+    private val targetLongEdgePx: Int = 0,
 ) : GlEffect {
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
@@ -45,7 +46,12 @@ class CanvasFrameGlEffect(
             cropSpec.bottom < 0.995f ||
             abs(cropSpec.zoomScale - 1.0f) > 0.01f
         if (hasCropOrZoom) return false
-        val target = CanvasLayoutMath.computeExportDimensions(canvasRatio, inputWidth, inputHeight)
+        val target = CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = canvasRatio,
+            sourceWidth = inputWidth,
+            sourceHeight = inputHeight,
+            targetLongEdgePx = targetLongEdgePx,
+        )
         return target.width == inputWidth && target.height == inputHeight
     }
 
@@ -59,6 +65,7 @@ class CanvasFrameGlEffect(
             cropSpec = cropSpec,
             sourceWidthHint = sourceWidthHint,
             sourceHeightHint = sourceHeightHint,
+            targetLongEdgePx = targetLongEdgePx,
         )
     }
 }
@@ -72,6 +79,7 @@ private class CanvasFrameShaderProgram(
     private val cropSpec: CropSpec,
     private val sourceWidthHint: Int,
     private val sourceHeightHint: Int,
+    private val targetLongEdgePx: Int,
 ) : BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
 
     private var glProgram: GlProgram? = null
@@ -120,6 +128,7 @@ private class CanvasFrameShaderProgram(
             canvasRatio = canvasRatio,
             sourceWidth = dimHintW,
             sourceHeight = dimHintH,
+            targetLongEdgePx = targetLongEdgePx,
         )
         outWidth = exportSize.width
         outHeight = exportSize.height

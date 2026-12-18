@@ -5,13 +5,13 @@
 
     <string name="section_upload_step">၁</string>
     <string name="section_upload_title">ဗီဒီယို ထည့်သွင်းရန်</string>
-    <string name="section_upload_subtitle">ဘာသာပြန်/Recap အတွက် ၁၅ မိနစ်အထိ (သို့) ဗီဒီယိုရှည် အပိုင်းခွဲနိုင်ပါသည်</string>
+    <string name="section_upload_subtitle">ဘာသာပြန်/Recap အတွက် ၃ နာရီအထိ (သို့) ဗီဒီယိုရှည် အပိုင်းခွဲနိုင်ပါသည်</string>
 
     <string name="tab_file_upload">ဗီဒီယိုဖိုင် ရွေးမယ်</string>
     <string name="tab_url_input">ဗီဒီယိုလင့်ခ် ထည့်မယ်</string>
 
     <string name="pick_video_title">စက်ထဲမှ ဗီဒီယို ရွေးချယ်ပါ</string>
-    <string name="pick_video_hint">ဘာသာပြန်/Recap ၁၅ မိနစ်အထိ • Auto Split ၃ နာရီအထိ • စက်ထဲတွင်သာ ထားရှိပါသည်</string>
+    <string name="pick_video_hint">ဘာသာပြန်/Recap ၃ နာရီအထိ • Auto Split ၃ နာရီအထိ • စက်ထဲတွင်သာ ထားရှိပါသည်</string>
     <string name="pick_video_button">ဗီဒီယို ရွေးချယ်မယ်</string>
     <string name="change_video_button">ပြောင်းမယ်</string>
     <string name="clear_video_cd">ရွေးချယ်ထားသော ဗီဒီယိုကို ဖယ်ရှားမယ်</string>
@@ -29,7 +29,7 @@
     <string name="section_processing_step">၂</string>
     <string name="section_processing_title">စီစဉ်ဆောင်ရွက်ခြင်း</string>
     <string name="section_processing_idle">ဗီဒီယိုထည့်ပြီး "Recap &amp; Translate လုပ်မယ်" ကို နှိပ်ပါ</string>
-    <string name="section_processing_done">၁၅ မိနစ်အထိ ဘာသာပြန် Recap နှင့် .srt စာတန်းထိုး ဖန်တီးပြီးပါပြီ</string>
+    <string name="section_processing_done">၃ နာရီအထိ ဘာသာပြန် Recap နှင့် .srt စာတန်းထိုး ဖန်တီးပြီးပါပြီ</string>
 
     <string name="stage_extracting">အသံနှင့် ဗီဒီယို အချက်အလက် စစ်ဆေးနေသည်…</string>
     <string name="stage_transcribing">စကားသံများကို စာသားဖော်နေသည်…</string>
@@ -39,7 +39,7 @@
     <string name="section_result_step">၃</string>
     <string name="section_result_title">ဘာသာပြန် Recap စာသားနှင့် .srt ရလဒ်</string>
     <string name="result_empty_title">Recap စာသား ဤနေရာတွင် ပေါ်လာပါမည်</string>
-    <string name="result_empty_body">၁၅ မိနစ်စာအထိ ဘာသာပြန်စကားပြေနှင့် ဒေါင်းလုဒ်ဆွဲနိုင်သော .srt စာတန်းထိုးဖိုင်ကို ရရှိပါမည်။</string>
+    <string name="result_empty_body">၃ နာရီစာအထိ ဘာသာပြန်စကားပြေနှင့် ဒေါင်းလုဒ်ဆွဲနိုင်သော .srt စာတန်းထိုးဖိုင်ကို ရရှိပါမည်။</string>
 
     <string name="demo_notice_title">Gemini API Key မထည့်သွင်းရသေးပါ</string>
     <string name="demo_notice_body">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
@@ -281,7 +281,7 @@
     <string name="gemini_text_key_needed">Gemini API Key (AIza...) အနည်းဆုံး ၁ ခုကို Wallet/အကောင့် ထဲတွင် ထည့်သွင်းပါ</string>
 
     <!-- 2–3 Hour Long-Form Translation & Recap -->
-    <string name="long_form_badge">RECAP CAP • 15 MIN (900s)</string>
+    <string name="long_form_badge">RECAP CAP • 3 HRS (3:00:00)</string>
     <string name="long_form_target_lang_label">ဘာသာပြန် Recap ဘာသာစကား (Target Language)</string>
     <string name="long_form_chunk_window_label">အပိုင်းခွဲနှုန်း (Chunk Window)</string>
     <string name="long_form_chunk_4m">4 min</string>
@@ -289,8 +289,9 @@
     <string name="long_form_chunk_7m">7 min</string>
     <string name="long_form_chunk_8m">8 min</string>
     <string name="long_form_chunk_10m">10 min</string>
-    <string name="long_form_long_text_hint">ဘာသာပြန်/Recap ကို ၁၅ မိနစ် (900s) အထိသာ ပြုလုပ်ပေးမည် • ၁၅ မိနစ်ထက်ရှည်လျှင် Auto Split ဖြင့် ခွဲထုတ်ပါ</string>
-    <string name="msg_recap_15min_limit_warning">ဘာသာပြန်/Recap ကို ၁၅ မိနစ်အထိသာ ကန့်သတ်ထားပါသည်</string>
+    <string name="long_form_chunk_15m">15 min</string>
+    <string name="long_form_long_text_hint">ဘာသာပြန်/Recap ကို ၃ နာရီ (3:00:00) အထိ အပိုင်းလိုက် အလိုအလျောက် ပြုလုပ်ပေးမည် • ၃ နာရီထက်ရှည်လျှင် Auto Split ဖြင့် ခွဲထုတ်ပါ</string>
+    <string name="msg_recap_15min_limit_warning">ဘာသာပြန်/Recap ကို ၃ နာရီ (3:00:00) အထိသာ ကန့်သတ်ထားပါသည်</string>
 
     <!-- AI Script & .srt Timeline Inline Editor -->
     <string name="inline_editor_title">Script &amp; .srt Timeline Editor</string>
@@ -1047,4 +1048,261 @@
     <string name="batch_queue_badge_cover_ready">🖼️ Cover PNG ✓</string>
     <string name="batch_queue_badge_parts_ready">✂️ %1$d Parts ✓</string>
     <string name="batch_queue_item_resume_ready">Checkpoint / Queue ပြန်ဆက်ရန် အဆင်သင့်</string>
+
+    <!-- Voice Clone Studio Mic + Recap Wiring -->
+    <string name="nv_clone_mic_start_btn">🎙️ မိုက်ဖြင့် ၁၀ စက္ကန့် အသံသွင်း Clone မည်</string>
+    <string name="nv_clone_mic_stop_btn">⏹️ ရပ်ပြီး Clone လုပ်မည် (%1$d/%2$ds)</string>
+    <string name="nv_clone_mic_cancel_btn">ဖျက်မည်</string>
+    <string name="nv_clone_mic_hint">သင့်အသံ သို့မဟုတ် Video Clip မှ ၃–၁၅ စက္ကန့် ထည့်လိုက်ရုံဖြင့် Recap / Listen / Video Export အားလုံးတွင် တစ်ခါတည်း သုံးနိုင်ပါသည်</string>
+    <string name="nv_clone_use_recap_btn">Recap တွင် သုံးမည်</string>
+    <string name="nv_clone_test_voice_btn">အသံစမ်းနားထောင်</string>
+    <string name="nv_clone_active_badge">✓ Active Recap Voice</string>
+    <string name="nv_mic_permission_denied">မိုက်ခရိုဖုန်း Permission ပေးမှ အသံသွင်း Clone နိုင်ပါမည်</string>
+
+    <!-- Feature #12: YouTube Dollar-Safe Censorship Engine -->
+    <string name="dollar_safe_card_title">🛡️ YouTube Dollar-Safe Censor (#12)</string>
+    <string name="dollar_safe_card_subtitle">အကြမ်းဖက်/ဆဲဆို စကားလုံးများကို Censor *** + Beep အသံ + သွေး/အနီရောင် Filter ဖြင့် ဝင်ငွေလမ်းကြောင်း (Monetization) ကာကွယ်ပါ</string>
+    <string name="dollar_safe_master_toggle">Dollar-Safe Mode ဖွင့်မည်</string>
+    <string name="dollar_safe_beep_toggle">🔊 Flagged စကားလုံးနေရာတွင် Beep အသံ (1kHz) အုပ်မည်</string>
+    <string name="dollar_safe_subtitle_toggle">📝 စာတန်း (.srt) နှင့် Script တွင် *** ဖြင့် ဖုံးမည်</string>
+    <string name="dollar_safe_blood_toggle">🩸 Blood / Gore Red Desaturate Filter (Video Export)</string>
+    <string name="dollar_safe_blood_strength">အနီရောင်/သွေး လျှော့ချအား (%1$d%%)</string>
+    <string name="dollar_safe_scan_btn">Script စစ်ဆေးမည်</string>
+    <string name="dollar_safe_apply_btn">*** Censor ပြင်မည်</string>
+    <string name="dollar_safe_clean_badge">✓ ဝင်ငွေလမ်းကြောင်း ဘေးကင်း (0 Sensitive Hits)</string>
+    <string name="dollar_safe_hits_badge">⚠️ Sensitive %1$d နေရာ တွေ့ရှိ (%2$d cues)</string>
+    <string name="shield_blood_filter_label">🩸 Blood / Red Gore Filter</string>
+    <string name="shield_blood_filter_hint">သွေးနှင့် အနီရောင်ပြင်းပြင်း Frame များကို Desaturate လုပ်ပြီး YouTube Yellow-Icon ကာကွယ်မည်</string>
+
+    <!-- Features #1, #6: AI Vocal Remover & 2.5D Cinema Parallax + 60fps Boost -->
+    <string name="vocal_remover_card_title">🎬 Pro SFX Stem &amp; 2.5D Cinema Studio (#1 &amp; #6)</string>
+    <string name="vocal_remover_card_subtitle">မူရင်းစကားသံဖျောက် Action SFX ယူ + 3D Depth Parallax Camera + 60fps ချောမွေ့ Export</string>
+    <string name="vocal_remover_toggle_label">🔇 AI Vocal Remover (မူရင်းစကားသံဖျောက် + SFX ယူ)</string>
+    <string name="vocal_remover_toggle_hint">နိုင်ငံခြားစကားသံ (220Hz–3.5kHz) ဖျောက်ပြီး သေနတ်သံ၊ ပေါက်ကွဲသံနှင့် Stereo BGM ချန်ထားမည်</string>
+    <string name="vocal_remover_strength_label">စကားသံဖျောက်အား (%1$d%%)</string>
+    <string name="vocal_remover_preview_btn">🎧 SFX Stem စမ်းနားထောင် (12s)</string>
+    <string name="vocal_remover_preview_stop_btn">⏹️ SFX Preview ရပ်မည်</string>
+    <string name="vocal_remover_previewing_btn">SFX Stem ခွဲထုတ်နေသည်…</string>
+    <string name="vocal_remover_no_video_msg">SFX Stem စမ်းနားထောင်ရန် Video ဖိုင် ဦးစွာရွေးချယ်ပါ</string>
+    <string name="vocal_remover_no_audio_msg">ဤဗီဒီယိုမှ Audio SFX Track ဖတ်၍မရပါ</string>
+
+    <string name="cinema_parallax_toggle_label">🎥 2.5D Cinema Parallax (3D Camera Move)</string>
+    <string name="cinema_parallax_hint">Depth Parallax ဖြင့် 3D Orbit ညင်သာစွာရွှေ့ပြီး Copyright &amp; Watch Retention မြှင့်မည်</string>
+    <string name="cinema_parallax_strength_label">3D Camera Parallax အရှိန် (%1$d%%)</string>
+    <string name="cinema_60fps_toggle_label">⚡ 60fps High-Bitrate Motion Boost</string>
+    <string name="cinema_60fps_hint">Optical Shutter Smoothing + 8Mbps 60fps Encoding ဖြင့် ချောမွေ့စွာ Export ထုတ်မည်</string>
+
+    <!-- Feature #8 & #15: Global 5-Language Cultural Slang & Multi-Lang Dubbing Studio -->
+    <string name="dubbing_factory_title">🌍 Global 5-Lang Cultural Slang Studio (#8 &amp; #15)</string>
+    <string name="dubbing_factory_subtitle">🇲🇲 MM • 🇺🇸 EN • 🇹🇭 TH • 🇮🇩 ID (Gaul) • 🇯🇵 JP — ဘာသာ ၅ မျိုး Dub + Viral Hook/Tags တစ်ပြိုင်နက်ထုတ်</string>
+    <string name="dubbing_slang_toggle_label">🔥 Cultural Slang Mode (ဒေသသုံး ဗန်းစကား &amp; Viral Hook)</string>
+    <string name="dubbing_slang_toggle_hint">US / Thai / Indo Bahasa Gaul / JP ဖန်တီးသူပုံစံ ဗန်းစကားနှင့် Title/Hook/Hashtags ပါ ထုတ်မည်</string>
+    <string name="dubbing_generate_btn">🎙️ ရွေးထားသော ဘာသာများ Dub ထုတ်မည်</string>
+    <string name="dubbing_generating_label">Multi-Language Dubbing ထုတ်နေသည်…</string>
+    <string name="dubbing_play_btn">နားထောင်</string>
+    <string name="dubbing_stop_btn">ရပ်</string>
+    <string name="dubbing_save_wav_btn">WAV သိမ်း</string>
+    <string name="dubbing_save_srt_btn">SRT သိမ်း</string>
+    <string name="dubbing_mux_mp4_btn">MP4 Dub ထုတ်</string>
+    <string name="dubbing_copy_viral_pack_btn">Hook+Tags ကူး</string>
+
+    <!-- Feature #16: AI Video Super-Resolution & 4K Crisp Upscaler -->
+    <string name="super_res_toggle_label">✨ AI 4K Crisp &amp; Super-Res Upscaler (#16)</string>
+    <string name="super_res_toggle_hint">480p/720p ဝါးနေသော ဗီဒီယိုများကို Deblock Denoise + CAS Detail ပြန်ဖြည့်ပြီး 1080p / 2K / 4K ကြည်လင်စွာ ထုတ်ပေးမည်</string>
+    <string name="super_res_target_label">Target Upscale Resolution</string>
+    <string name="super_res_detail_label">AI Detail &amp; Edge Crispness (%1$d%%)</string>
+    <string name="super_res_deblock_label">Compression Deblock &amp; Denoise (%1$d%%)</string>
+
+    <!-- Feature #11: AI Voice Emotion & Breathing Reality Engine -->
+    <string name="nv_mode_reality_title">🎭 AI Emotion &amp; Breathing Reality (#11)</string>
+    <string name="nv_mode_reality_desc">ဇာတ်ကွက်အလိုက် Suspense / Action / Drama လေယူလေသိမ်း + သဘာဝအသက်ရှူသံ ထည့်ပေးမည်</string>
+    <string name="nv_emotion_expr_label">စိတ်ခံစားချက် အတက်အကျ (Emotion Expressiveness)</string>
+    <string name="nv_breathing_realism_label">လူသားအသက်ရှူသံ (Human Breathing Realism)</string>
+
+    <!-- Feature #10: PDF / Novel / Manhwa-Comic Panel to Video Recap -->
+    <string name="tab_comic_pdf_short">PDF/Comic</string>
+    <string name="comic_pdf_card_title">📚 PDF / Novel / Manhwa Comic Recap (#10)</string>
+    <string name="comic_pdf_card_subtitle">PDF စာအုပ် သို့မဟုတ် Manhwa / Manga ပုံများ (24 ပုံအထိ) ကို Ken-Burns ဗီဒီယိုလုပ်ပြီး မြန်မာ Recap တန်းထုတ်ပါ</string>
+    <string name="comic_pdf_pick_images_btn">🖼️ Manhwa / Comic ပုံများရွေး</string>
+    <string name="comic_pdf_pick_pdf_btn">📄 PDF / ဝတ္ထုဖိုင်ရွေး</string>
+    <string name="comic_pdf_aspect_label">ဗီဒီယိုအချိုး (Ratio)</string>
+    <string name="comic_pdf_pace_label">တစ်ကွက်ကြာချိန် (%1$.1fs / panel)</string>
+    <string name="comic_pdf_notes_label">ဇာတ်လမ်းအကျဉ်း (Optional — မထည့်လည်း AI က ပုံကြည့်ပြောပေးမည်)</string>
+    <string name="comic_pdf_notes_placeholder">ဥပမာ - မင်းသားက လျှို့ဝှက်စွမ်းအားနိုးထလာပြီး ရန်သူတွေကို အနိုင်ယူခန်း...</string>
+    <string name="comic_pdf_build_video_btn">🎬 Ken-Burns ဗီဒီယို ဖန်တီးမည် (%1$d Panels)</string>
+    <string name="comic_pdf_building_btn">Ken-Burns ဗီဒီယို တည်ဆောက်နေသည်… %1$d%%</string>
+    <string name="comic_pdf_ready_badge">✓ ဗီဒီယိုအဆင်သင့် (%1$s • %2$d Panels) — Recap စနှိပ်နိုင်ပါပြီ</string>
+    <string name="comic_pdf_clear_btn">ရှင်းမည်</string>
+
+    <!-- Feature #19: Hardware-Accelerated Fast Proxy Timeline Editor -->
+    <string name="timeline_proxy_toggle_on">⚡ 480p Proxy</string>
+    <string name="timeline_proxy_toggle_off">🎬 Full Res</string>
+    <string name="timeline_proxy_building">⚡ Proxy %1$d%%</string>
+    <string name="timeline_proxy_preview_badge">⚡ Fast 480p Proxy Preview (Export = Full Original Res)</string>
+    <string name="timeline_fullres_preview_badge">🎬 Original Full-Res Preview</string>
+
+    <!-- Video Search (YouTube / Bilibili) -->
+    <string name="video_search_screen_title">Video Search</string>
+    <string name="video_search_screen_subtitle">Bilibili / YouTube ဗီဒီယိုရှာ &amp; Preview</string>
+    <string name="video_search_placeholder">ရုပ်ရှင် / Manhwa / ဇာတ်လမ်း နာမည် ရိုက်ရှာပါ…</string>
+    <string name="video_search_go_btn">ရှာမယ်</string>
+    <string name="video_search_quick_chips_title">အမြန်ရှာရန် Topic များ</string>
+    <string name="video_search_loading">Bilibili နှင့် YouTube မှ ဗီဒီယိုများ ရှာဖွေနေသည်…</string>
+    <string name="video_search_empty_results">ရှာဖွေထားသော စကားလုံးအတွက် ဗီဒီယို မတွေ့ပါ</string>
+    <string name="video_search_preview_loading">တိုက်ရိုက် Video Preview ချိတ်ဆက်နေသည်…</string>
+    <string name="video_search_external_preview_note">ဤဗီဒီယိုကို တိုက်ရိုက် Recap / Split / Download သို့ ပို့နိုင်သည် (သို့) Browser တွင် ဖွင့်ကြည့်နိုင်သည်။</string>
+    <string name="video_search_recent_title">မကြာသေးမီ ရှာထားသော စကားလုံးများ</string>
+    <string name="video_search_clear_history">ရှင်းမယ်</string>
+    <string name="splitter_peakcut_pick_first_hint">ဗီဒီယိုဖိုင် ရွေးချယ်ပြီးတာနဲ့ AI PeakCut က အကောင်းဆုံး Climax အခန်းများကို အလိုအလျောက် ရှာဖွေပေးပါမယ်။</string>
+
+    <!-- Upgraded Long Video Splitter + 1m-90m Presets + AI PeakCut + Per-Episode AI Bar -->
+    <string name="splitter_video_title_label">ဗီဒီယို ခေါင်းစဉ်</string>
+    <string name="splitter_minute_part_count_fmt">%1$d မိနစ်စီ · %2$d ပိုင်း</string>
+    <string name="splitter_minute_only_fmt">%1$d မိနစ်စီ</string>
+    <string name="splitter_part_header_ratio">အပိုင်း %1$d / %2$d · %3$s</string>
+    <string name="splitter_part_tool_ready_badge">အဆင်သင့်ဖြစ်ပါပြီ</string>
+    <string name="splitter_peakcut_title">🔥 AI PeakCut Clips (အကောင်းဆုံးအပိုင်းများ)</string>
+    <string name="splitter_peakcut_desc">ဗီဒီယိုရှည်ထဲမှ အသံအမြင့်ဆုံး Climax / Action / Peak အခန်းများကို AI ဖြင့် ရှာဖွေပြီး တိုက်ရိုက် Recap သို့မဟုတ် Cut လုပ်နိုင်သည်</string>
+    <string name="splitter_peakcut_cta_btn">🔥 AI နဲ့ အကောင်းဆုံးအပိုင်းများ ရှာမယ်</string>
+    <string name="splitter_peakcut_scanning_btn">PeakCut စစ်ဆေးနေသည်…</string>
+    <string name="splitter_peakcut_found_msg">🔥 AI PeakCut အကောင်းဆုံးအပိုင်း %1$d ခု တွေ့ရှိပါပြီ ✓</string>
+    <string name="splitter_peakcut_no_video_msg">PeakCut စစ်ဆေးရန် Video ဖိုင် ဦးစွာရွေးချယ်ပါ</string>
+    <string name="splitter_peakcut_empty_msg">ဤဗီဒီယိုတွင် Peak / Climax အပိုင်း ခွဲထုတ်၍မရပါ</string>
+
+    <!-- Dedicated Manual AI Studio Screen -->
+    <string name="manual_ai_screen_title">Manual AI</string>
+    <string name="manual_ai_screen_subtitle">ChatGPT / Gemini App နဲ့ Script တောင်းမယ်</string>
+    <string name="manual_ai_part_ratio">အပိုင်း : %1$d / %2$d</string>
+    <string name="manual_ai_part_hint">အပိုင်းတိုင်းကို AI စကားဝိုင်း တစ်ခုတည်းမှာ ဆက်ပို့ပါ။</string>
+    <string name="manual_ai_step1_card_title">AI အတွက်စာ Copy ယူပြီး ပို့ပါ</string>
+    <string name="manual_ai_step1_copy_btn">၁ · AI အတွက်စာ Copy ယူမယ်</string>
+    <string name="manual_ai_open_chatgpt_btn">ChatGPT ↗</string>
+    <string name="manual_ai_open_gemini_btn">Gemini ↗</string>
+    <string name="manual_ai_step2_card_title">AI ရဲ့ အဖြေကို Paste လုပ်ပါ</string>
+    <string name="manual_ai_step2_empty_hint">AI အဖြေ မထည့်ရသေးပါ။ အောက်က \"၂ · AI အဖြေ Paste လုပ်မယ်\" ကို နှိပ်ပါ။</string>
+    <string name="manual_ai_step2_paste_btn">၂ · AI အဖြေ Paste လုပ်မယ်</string>
+    <string name="manual_ai_edit_btn">စာသားကြည့် /\nပြင်မယ်</string>
+    <string name="manual_ai_clear_btn">ရှင်းမယ်</string>
+    <string name="manual_ai_step3_continue_btn">၃ · သိမ်းပြီး ဆက်သွားမယ်</string>
+    <string name="manual_ai_prev_part_btn">‹ ရှေ့တစ်ပိုင်း</string>
+    <string name="manual_ai_next_part_btn">နောက်တစ်ပိုင်း ›</string>
+    <string name="manual_ai_character_glossary_toggle">ဇာတ်ကောင်အမည် · နောက်ထပ် (လိုမှသာ)</string>
+    <string name="manual_ai_character_glossary_label">ဇာတ်ကောင်အမည် / ဝေါဟာရ မှတ်စု (Optional)</string>
+    <string name="manual_ai_character_glossary_hint">ဥပမာ - Lin Feng = လင်းဖုန်း၊ Sect = ဂိုဏ်း</string>
+    <string name="manual_ai_edit_modal_title">AI အဖြေ စာသားကြည့် / ပြင်ဆင်ရန်</string>
+    <string name="manual_ai_edit_modal_save">သိမ်းမည်</string>
+    <string name="manual_ai_topic_label">ဇာတ်လမ်းအကြောင်းအရာ / Script ခေါင်းစဉ်</string>
+    <string name="manual_ai_topic_placeholder">ဥပမာ - Action Thriller ဇာတ်ကား Recap ၃ မိနစ်စာ ရေးပေးပါ…</string>
+
+    <!-- Quick Tools Hub Grid (အမြန်သုံး ကိရိယာများ) -->
+    <string name="quick_tools_section_title">အမြန်သုံး ကိရိယာများ</string>
+    <string name="quick_tool_free_badge">FREE</string>
+    <string name="quick_tool_free_wallet_badge">Free / Wallet</string>
+    <string name="quick_tool_video_search_title">Video Search</string>
+    <string name="quick_tool_video_search_desc">Bilibili / YouTube ဗီဒီယိုရှာ &amp; Preview</string>
+    <string name="quick_tool_video_search_note">🔍 Preview အခမဲ့</string>
+    <string name="quick_tool_download_title">Download</string>
+    <string name="quick_tool_download_desc">Video / Audio / SRT သိမ်းမယ်</string>
+    <string name="quick_tool_peakcut_title">AI PeakCut</string>
+    <string name="quick_tool_peakcut_desc">အကောင်းဆုံးအပိုင်း AI ဖြတ်</string>
+    <string name="quick_tool_splitter_title">ဗီဒီယို အပိုင်းခွဲ</string>
+    <string name="quick_tool_splitter_desc">ဗီဒီယိုရှည် အပိုင်းလိုက်ခွဲ</string>
+    <string name="quick_tool_srt_title">SRT Studio</string>
+    <string name="quick_tool_srt_desc">စာတန်းဖိုင် ထုတ်/ဘာသာပြန်</string>
+    <string name="quick_tool_tts_title">Text to Voice</string>
+    <string name="quick_tool_tts_desc">စာသားကို AI အသံထုတ်မယ်</string>
+    <string name="quick_tool_manual_ai_title">Manual AI</string>
+    <string name="quick_tool_manual_ai_desc">ChatGPT / Gemini Copy-Paste</string>
+    <string name="quick_tool_comic_pdf_title">Comic / PDF Video</string>
+    <string name="quick_tool_comic_pdf_desc">Manhwa / PDF -&gt; ဗီဒီယို</string>
+
+    <!-- Focused Download & Text-to-Voice CTAs, Video Search Errors/Pagination & Splitter Return -->
+    <string name="action_download_mp4_gallery">MP4 ဗီဒီယို ဖုန်းထဲဒေါင်းလုဒ်မယ်</string>
+    <string name="action_download_mp4_busy">MP4 ဗီဒီယို ဒေါင်းလုဒ်ဆွဲနေသည်…</string>
+    <string name="action_download_srt_recap_secondary">စာတန်းဖိုင် (SRT) / Audio ထုတ်မယ်</string>
+    <string name="msg_url_download_saved">MP4 ဗီဒီယိုကို ဖုန်း Gallery ထဲသိမ်းဆည်းပြီးပါပြီ ✓</string>
+    <string name="action_direct_text_to_voice">စာသားကို AI အသံတိုက်ရိုက်ထုတ်မယ်</string>
+    <string name="video_search_network_error">အင်တာနက် သို့မဟုတ် VPN ချိတ်ဆက်မှု မအောင်မြင်ပါ — ထပ်မံစမ်းသပ်ကြည့်ပါ</string>
+    <string name="video_search_load_more_btn">နောက်ထပ် ရှာမယ်</string>
+    <string name="video_search_link_copied">Video Link ကို Copy ကူးပြီးပါပြီ ✓</string>
+    <string name="result_return_to_splitter_btn">← ဗီဒီယိုရှည် အပိုင်းခွဲ (Episode Splitter) သို့ ပြန်သွားမယ်</string>
+
+    <!-- Timeline Safe-Zone Guide (TikTok / Reels / YouTube) -->
+    <string name="safe_zone_title">Safe-Zone ဘောင် (စာတန်းမကွယ်စေရန်)</string>
+    <string name="safe_zone_subtitle">TikTok / Reels / YouTube ခလုတ်နှင့် စာတန်းနေရာများကို ကြိုတင်စစ်ဆေးပါ (Export ထဲ မပါဝင်ပါ)</string>
+    <string name="safe_zone_chip_short">Safe Zone</string>
+    <string name="safe_zone_status_ok">Safe Area အတွင်း ရှိနေသည် ✓</string>
+    <string name="safe_zone_status_warn">UI ခလုတ်/Caption နှင့် ဖုံးကွယ်နိုင်သည် ⚠</string>
+    <string name="safe_zone_auto_snap_btn">Safe နေရာသို့ အလိုအလျောက် ရွှေ့မယ်</string>
+    <string name="safe_zone_bottom_caption_label">Caption / Controls Zone</string>
+    <string name="safe_zone_top_ui_label">Top UI</string>
+
+    <!-- Line-by-Line Voice Generation Studio (အသံထုတ်မယ်) -->
+    <string name="voice_batch_screen_title">အသံထုတ်မယ်</string>
+    <string name="voice_batch_screen_subtitle">တစ်ကြောင်းချင်း AI အသံထုတ် • စစ်ဆေး • ပြင်ဆင်</string>
+    <string name="voice_batch_done_badge">%1$d / %2$d ပြီး</string>
+    <string name="voice_batch_generate_all_btn">အားလုံးထုတ်မယ်</string>
+    <string name="voice_batch_continue_all_btn">ကျန်တဲ့ %1$d ကြောင်း ဆက်ထုတ်မယ်</string>
+    <string name="voice_batch_regenerate_all_btn">အားလုံး ပြန်ထုတ်မယ်</string>
+    <string name="voice_batch_stop_all_btn">ရပ်မယ် • အကြောင်း %1$d / %2$d</string>
+    <string name="voice_batch_edit_line_btn">စာပြင်မယ်</string>
+    <string name="voice_batch_gen_line_btn">အသံထုတ်</string>
+    <string name="voice_batch_generating_line_btn">ထုတ်နေ…</string>
+    <string name="voice_batch_regen_line_btn">ပြန်ထုတ်</string>
+    <string name="voice_batch_retry_line_btn">ထပ်စမ်း</string>
+    <string name="voice_batch_merge_hint">%1$d/%2$d အသံဖိုင် အဆင်သင့်ဖြစ်ပါပြီ — တစ်ဖိုင်တည်း ပေါင်းထုတ်နိုင်ပါသည်</string>
+    <string name="voice_batch_merged_ready_label">အသံဖိုင်အားလုံး ပေါင်းထုတ်ပြီးပါပြီ ✓ (Result/Timeline မှာ သိမ်းနိုင်)</string>
+    <string name="voice_batch_merge_btn">ပေါင်းထုတ်မယ်</string>
+    <string name="voice_batch_empty_title">အသံထုတ်ရန် စာကြောင်း မရှိသေးပါ</string>
+    <string name="voice_batch_empty_hint">Recap၊ Manual AI သို့မဟုတ် SRT စာသား တစ်ခုခု ထည့်ပြီး ပြန်ဖွင့်ပါ။</string>
+    <string name="voice_batch_edit_dialog_title">အကြောင်း %1$d စာပြင်မယ်</string>
+    <string name="voice_batch_edit_dialog_note">စာသားပြောင်းလိုက်ပါက ထိုအကြောင်း၏ အသံဖိုင်ဟောင်းကို ပြန်ထုတ်ရန် အသစ်သတ်မှတ်ပေးပါမည်။</string>
+    <string name="voice_batch_open_studio_btn">အသံထုတ်မယ် Studio (တစ်ကြောင်းချင်း)</string>
+    <string name="voice_batch_merged_snackbar">အသံဖိုင် %1$d ကြောင်းကို ပေါင်းထုတ်ပြီးပါပြီ ✓</string>
+    <string name="voice_batch_all_done_snackbar">အသံဖိုင် %1$d / %2$d ပြီးပါပြီ ✓</string>
+
+    <!-- Manual AI All-Parts-Done Completion Screen -->
+    <string name="manual_ai_all_done_title">အပိုင်းအားလုံး ထည့်ပြီးပါပြီ</string>
+    <string name="manual_ai_all_done_subtitle">အောက်ကခလုတ်ကို နှိပ်ပြီး ပရောဂျက်မှာ ဆက်လုပ်ပါ။</string>
+    <string name="manual_ai_all_done_confirm_btn">စာသား အတည်ပြုပြီး ဆက်လုပ်မယ်</string>
+    <string name="manual_ai_all_done_voice_btn">အသံထုတ်မယ် Studio သွားမယ်</string>
+    <string name="manual_ai_all_done_review_btn">သိမ်းထားတဲ့ စာသား ပြန်စစ်မယ်</string>
+    <string name="manual_ai_all_done_summary">%1$d ပိုင်း • စာကြောင်း %2$d ကြောင်း အဆင်သင့်</string>
+
+    <!-- Upload Warning & Active Splitter Part Context -->
+    <string name="upload_keep_original_video_warning">Video လုပ်နေစဉ် ဖုန်းထဲက မူရင်း Video ဖိုင်ကို မဖျက်ပါနဲ့။</string>
+    <string name="upload_active_splitter_part_label">ဗီဒီယိုရှည်ရဲ့ အပိုင်း: %1$d / %2$d • %3$s – %4$s</string>
+    <string name="upload_copyright_shield_quick_title">Copyright ကာကွယ်မှု</string>
+    <string name="upload_copyright_shield_quick_desc">Zoom / Color / Audio Fingerprint ကာကွယ်မှု ဖွင့်မယ်</string>
+
+    <!-- Voice Batch Studio Refinements (matching screenshots) -->
+    <string name="voice_batch_open_editor_btn">Editor ဖွင့်မယ်</string>
+    <string name="voice_batch_listen_btn">နားထောင်မယ်</string>
+    <string name="voice_batch_stop_listen_btn">ရပ်မယ်</string>
+    <string name="voice_batch_regen_all_short">ပြန်ထုတ်မယ်</string>
+
+    <!-- Timeline Editor Enhancements (matching screenshots) -->
+    <string name="timeline_retention_banner">ပြီးသွားတဲ့ Project ဖိုင်တွေကို ၆ နာရီအထိ သိမ်းထားပေးပါတယ်။ ပြီးတာနဲ့ Export ထုတ်ပြီး ဖုန်းထဲ သိမ်းထားပါ။</string>
+    <string name="timeline_voice_track_label">Voice</string>
+    <string name="timeline_clip_track_label">Video · %1$s</string>
+    <string name="timeline_undo_cd">Undo</string>
+    <string name="timeline_redo_cd">Redo</string>
+    <string name="timeline_fullscreen_cd">Fullscreen preview</string>
+    <string name="timeline_open_export_screen_btn">သင့်ဗီဒီယို ဖွင့်မယ်</string>
+    <string name="timeline_export_btn_short">EXPORT</string>
+
+    <!-- Export Complete Screen (သင့်ဗီဒီယို) -->
+    <string name="export_complete_back_btn">ပြန်သွားမယ်</string>
+    <string name="export_complete_title">သင့်ဗီဒီယို</string>
+    <string name="export_complete_subtitle">Video ထုတ်ပြီးရင် Gallery ထဲမှာ တွေ့နိုင်ပါတယ်။</string>
+    <string name="export_complete_done_status">Video ထုတ်ပြီးပါပြီ ✓</string>
+    <string name="export_complete_keep_originals_note">ပြင်ဆင်ချက်အသစ်ရှိလို့ မူရင်းဖိုင်များကို ထိန်းထားပါတယ်။</string>
+    <string name="export_complete_keep_originals_btn">မူရင်းဖိုင်များ ထိန်းထားမယ်</string>
+    <string name="export_complete_keep_originals_confirmed">မူရင်းဖိုင်များကို ထိန်းထားပြီးပါပြီ ✓</string>
+    <string name="export_complete_watch_btn">Video ကြည့်မယ်</string>
+    <string name="export_complete_share_btn">မျှဝေမယ်</string>
+    <string name="export_complete_home_btn">ပင်မစာမျက်နှာ</string>
+    <string name="export_complete_no_player">Video ဖွင့်ရန် Player app မတွေ့ပါ</string>
+    <string name="export_complete_file_missing">Video ဖိုင်ကို မတွေ့ပါ — ပြန်ထုတ်ပေးပါ</string>
 </resources>
+

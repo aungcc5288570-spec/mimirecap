@@ -536,7 +536,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     private fun readValidGeminiSlotKey(slotIndex: Int): String {
-        val raw = prefs.getString(geminiPrefKeyForSlot(slotIndex), "").orEmpty().trim()
+        val raw = prefs.safeString(geminiPrefKeyForSlot(slotIndex), "").orEmpty().trim()
         return if (GeminiApiKeyValidator.isValid(raw)) raw else ""
     }
 
@@ -545,13 +545,12 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     private fun getStoredActiveGeminiSlot(): Int {
-        return prefs.getInt(KEY_GEMINI_ACTIVE_SLOT, 0)
+        return prefs.safeInt(KEY_GEMINI_ACTIVE_SLOT, 0)
             .coerceIn(0, ApiKeyConfigState.TOTAL_GEMINI_SLOTS - 1)
     }
 
     private fun getLimitedGeminiSlotSet(): Set<Int> {
-        return prefs.getStringSet(KEY_GEMINI_LIMITED_SLOTS, emptySet())
-            .orEmpty()
+        return prefs.safeStringSet(KEY_GEMINI_LIMITED_SLOTS, emptySet())
             .mapNotNull { it.toIntOrNull() }
             .filter { it in 0 until ApiKeyConfigState.TOTAL_GEMINI_SLOTS }
             .toSet()
@@ -570,7 +569,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     private fun readAssemblySlotKey(slotIndex: Int): String {
-        return prefs.getString(assemblyPrefKeyForSlot(slotIndex), "").orEmpty().trim()
+        return prefs.safeString(assemblyPrefKeyForSlot(slotIndex), "").orEmpty().trim()
     }
 
     private fun assemblyPrefKeyForSlot(slotIndex: Int): String {
@@ -578,13 +577,12 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     private fun getStoredActiveAssemblySlot(): Int {
-        return prefs.getInt(KEY_ASSEMBLY_ACTIVE_SLOT, 0)
+        return prefs.safeInt(KEY_ASSEMBLY_ACTIVE_SLOT, 0)
             .coerceIn(0, ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS - 1)
     }
 
     private fun getLimitedAssemblySlotSet(): Set<Int> {
-        return prefs.getStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, emptySet())
-            .orEmpty()
+        return prefs.safeStringSet(KEY_ASSEMBLY_LIMITED_SLOTS, emptySet())
             .mapNotNull { it.toIntOrNull() }
             .filter { it in 0 until ApiKeyConfigState.TOTAL_ASSEMBLY_SLOTS }
             .toSet()
@@ -603,7 +601,7 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
     }
 
     private fun computeState(): ApiKeyConfigState {
-        val geminiModel = prefs.getString(KEY_GEMINI_MODEL, null)
+        val geminiModel = prefs.safeString(KEY_GEMINI_MODEL, null)
             ?.let { runCatching { GeminiModelOption.valueOf(it) }.getOrNull() }
             ?: GeminiModelOption.FLASH_2_5
 
@@ -693,11 +691,11 @@ class SharedPreferencesApiKeyStore @JvmOverloads constructor(
             assemblySource = assemblySource,
             assemblySlots = assemblySlotList,
             activeAssemblySlotIndex = activeAssemblySlot,
-            geminiQuotaSaverEnabled = prefs.getBoolean(KEY_GEMINI_QUOTA_SAVER, true),
-            customGeminiRelayUrl = prefs.getString(KEY_CUSTOM_GEMINI_RELAY, "").orEmpty(),
-            autoRelayOnGeoBlock = prefs.getBoolean(KEY_AUTO_RELAY_ON_GEO, true),
-            preferRelayFirst = prefs.getBoolean(KEY_PREFER_RELAY_FIRST, false),
-            localLlmEndpointUrl = prefs.getString(KEY_LOCAL_LLM_ENDPOINT, "").orEmpty(),
+            geminiQuotaSaverEnabled = prefs.safeBoolean(KEY_GEMINI_QUOTA_SAVER, true),
+            customGeminiRelayUrl = prefs.safeString(KEY_CUSTOM_GEMINI_RELAY, "").orEmpty(),
+            autoRelayOnGeoBlock = prefs.safeBoolean(KEY_AUTO_RELAY_ON_GEO, true),
+            preferRelayFirst = prefs.safeBoolean(KEY_PREFER_RELAY_FIRST, false),
+            localLlmEndpointUrl = prefs.safeString(KEY_LOCAL_LLM_ENDPOINT, "").orEmpty(),
         )
     }
 

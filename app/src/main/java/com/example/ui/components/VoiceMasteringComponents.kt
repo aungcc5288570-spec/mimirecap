@@ -19,6 +19,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -33,22 +35,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.EmotionRealityPreset
 import com.example.model.NeuralVoiceConfig
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold400
 import com.example.ui.theme.GoldTintDark
+import com.example.ui.theme.Obsidian700
 import com.example.ui.theme.Obsidian900
 import com.example.ui.theme.Obsidian950
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.PurpleAccent300
+import com.example.ui.theme.PurpleAccent400
 import com.example.ui.theme.PurpleBorder
 import com.example.ui.theme.PurpleCardElevated
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -58,10 +64,15 @@ fun VoiceMasteringModeCard(
     onCompressorStrengthChange: (Float) -> Unit,
     onToggleDeEsser: (Boolean) -> Unit,
     onDeEsserStrengthChange: (Float) -> Unit,
+    onToggleVoiceReality: (Boolean) -> Unit = {},
+    onBreathingRealismChange: (Float) -> Unit = {},
+    onEmotionExpressivenessChange: (Float) -> Unit = {},
+    onSelectEmotionPreset: (EmotionRealityPreset) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeCount = (if (config.autoLoudnessCompressorEnabled) 1 else 0) +
-        (if (config.softDeEsserEnabled) 1 else 0)
+        (if (config.softDeEsserEnabled) 1 else 0) +
+        (if (config.voiceRealityEnabled) 1 else 0)
 
     Surface(
         color = Obsidian900,
@@ -123,6 +134,121 @@ fun VoiceMasteringModeCard(
                     )
                 }
             }
+
+            // Mode 1: AI Voice Emotion & Breathing Reality (#11)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nv_mode_reality_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Gold300,
+                        )
+                        Text(
+                            text = stringResource(R.string.nv_mode_reality_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = config.voiceRealityEnabled,
+                        onCheckedChange = onToggleVoiceReality,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("tts_voice_reality_switch"),
+                    )
+                }
+
+                AnimatedVisibility(visible = config.voiceRealityEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            EmotionRealityPreset.entries.forEach { preset ->
+                                MasteringPresetChip(
+                                    label = preset.labelMm,
+                                    selected = config.emotionPreset == preset,
+                                    isGold = true,
+                                    onClick = { onSelectEmotionPreset(preset) },
+                                    modifier = Modifier.testTag("tts_emotion_preset_${preset.name}"),
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.nv_emotion_expr_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate200,
+                            )
+                            Text(
+                                text = "${(config.emotionExpressiveness * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Gold300,
+                            )
+                        }
+                        Slider(
+                            value = config.emotionExpressiveness,
+                            onValueChange = onEmotionExpressivenessChange,
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Gold400,
+                                activeTrackColor = Gold400,
+                                inactiveTrackColor = Obsidian700,
+                            ),
+                            modifier = Modifier.testTag("tts_emotion_expressiveness_slider"),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.nv_breathing_realism_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate200,
+                            )
+                            Text(
+                                text = "${(config.breathingRealism * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PurpleAccent300,
+                            )
+                        }
+                        Slider(
+                            value = config.breathingRealism,
+                            onValueChange = onBreathingRealismChange,
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = PurpleAccent400,
+                                activeTrackColor = PurpleAccent400,
+                                inactiveTrackColor = Obsidian700,
+                            ),
+                            modifier = Modifier.testTag("tts_breathing_realism_slider"),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = PurpleBorder.copy(alpha = 0.65f))
 
             // Mode 2: Auto Loudness & Voice Compressor
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -110,30 +110,55 @@ class VideoPartSplitterEngineTest {
     }
 
     @Test
-    fun repository_capsSelectedWindowsOver15MinAt900SecondsWithWarning() = runTest {
+    fun repository_allowsFull3HourSelectedWindowsAndCapsOver3HoursWithWarning() = runTest {
         val twoHoursMs = 7_200_000L
         val parts5m = VideoPartSplitterEngine.buildParts(twoHoursMs, chunkMinutes = 5)
-        // Select 4 parts = 20 minutes (> 15 min Recap limit)
-        val picked = parts5m.take(4)
-        val selectedWindows = VideoPartSplitterEngine.buildSelectedRecapWindows(picked)
+        // Select 4 parts = 20 minutes (now fully allowed under 3-hour Recap limit)
+        val picked20m = parts5m.take(4)
+        val selected20mWindows = VideoPartSplitterEngine.buildSelectedRecapWindows(picked20m)
 
         val repo = PlaceholderRecapAiRepository()
-        val result = repo.generateLongFormRecap(
+        val result20m = repo.generateLongFormRecap(
             request = RecapRequest.TextInput(
                 text = "20 minute selected slice sample.",
                 targetLanguage = RecapTargetLanguage.MYANMAR,
                 chunkWindowMinutes = 5,
-                selectedWindows = selectedWindows,
+                selectedWindows = selected20mWindows,
             ),
             onProgressDetail = { _, _, _ -> },
         )
 
-        assertTrue(result.isTruncatedAtMaxLimit)
-        assertEquals(MAX_RECAP_DURATION_MS, result.durationMs)
-        assertEquals(1_200_000L, result.sourceOriginalDurationMs)
-        assertEquals(RECAP_15_MIN_LIMIT_WARNING_MM, result.limitNoticeMessage)
-        assertEquals(3, result.processedChunkCount)
-        assertTrue(result.srtCues.isNotEmpty())
-        assertTrue(result.srtCues.last().endMs <= MAX_RECAP_DURATION_MS)
+        assertFalse(result20m.isTruncatedAtMaxLimit)
+        assertEquals(1_200_000L, result20m.durationMs)
+        assertEquals(4, result20m.processedChunkCount)
+        assertTrue(result20m.srtCues.isNotEmpty())
+        assertTrue(result20m.srtCues.last().endMs <= 1_200_000L)
+
+        // Select 13 × 15-min windows = 195 minutes (> 3-hour Recap limit -> caps cleanly at 3:00:00)
+        val fifteenMinMs = 15 * 60_000L
+        val selectedOver3h = (0 until 13).map { idx ->
+            com.example.model.RecapTimeWindow(
+                chunkIndex = idx,
+                totalChunks = 13,
+                startMs = idx * fifteenMinMs,
+                endMs = (idx + 1) * fifteenMinMs,
+                label = "Part ${idx + 1}",
+            )
+        }
+        val resultOver3h = repo.generateLongFormRecap(
+            request = RecapRequest.TextInput(
+                text = "Over 3 hour selected slice sample.",
+                targetLanguage = RecapTargetLanguage.MYANMAR,
+                chunkWindowMinutes = 15,
+                selectedWindows = selectedOver3h,
+            ),
+            onProgressDetail = { _, _, _ -> },
+        )
+        assertTrue(resultOver3h.isTruncatedAtMaxLimit)
+        assertEquals(MAX_RECAP_DURATION_MS, resultOver3h.durationMs)
+        assertEquals(11_700_000L, resultOver3h.sourceOriginalDurationMs)
+        assertEquals(RECAP_15_MIN_LIMIT_WARNING_MM, resultOver3h.limitNoticeMessage)
+        assertEquals(12, resultOver3h.processedChunkCount)
+        assertTrue(resultOver3h.srtCues.last().endMs <= MAX_RECAP_DURATION_MS)
     }
 }

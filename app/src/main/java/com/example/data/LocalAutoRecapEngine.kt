@@ -26,17 +26,17 @@ import kotlin.math.roundToInt
  * timed .srt cues, voiceover, and synced MP4 even with:
  * - No Gemini / AssemblyAI API keys
  * - Regional HTTP 400 FAILED_PRECONDITION blocks on Google Gemini servers
- * - Full 5-minute (and up to 15-minute) videos covered edge-to-edge without short-output truncation
+ * - Full 5-minute up to 3-hour videos covered edge-to-edge without short-output truncation
  */
 object LocalAutoRecapEngine {
 
     /**
      * Computes target recap beat/cue count proportional to duration so a 5-minute video (~300s)
-     * spans the entire 00:00..05:00 timeline with ~23 well-paced narration beats (~13s per beat).
+     * spans the entire 00:00..05:00 timeline with ~23 beats, scaling cleanly up to 180 beats for 3 hours.
      */
     fun recommendedBeatCountForDuration(durationMs: Long): Int {
         val safeMs = durationMs.coerceAtLeast(15_000L)
-        return ((safeMs / 13_000L).toInt()).coerceIn(6, 65)
+        return ((safeMs / 13_000L).toInt()).coerceIn(6, 180)
     }
 
     suspend fun generateOfflineAutoRecap(
@@ -114,7 +114,7 @@ object LocalAutoRecapEngine {
                             context = context,
                             videoUri = request.info.uri,
                             durationMsHint = effectiveDurationMs,
-                            bucketCount = ((effectiveDurationMs / 8_000L).toInt()).coerceIn(18, 64),
+                            bucketCount = ((effectiveDurationMs / 8_000L).toInt()).coerceIn(18, 96),
                         )
                     }.getOrDefault(emptyList())
                 }.also { scanned ->

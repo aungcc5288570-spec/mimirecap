@@ -44,7 +44,11 @@ class ExportProgressReporter internal constructor(
  * rendering.
  */
 object ExportJobRegistry {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+            android.util.Log.e("ExportJobRegistry", "Uncaught background export error", t)
+        }
+    )
 
     private val _state = MutableStateFlow(BackgroundExportJobState())
     val state: StateFlow<BackgroundExportJobState> = _state.asStateFlow()
@@ -108,7 +112,7 @@ object ExportJobRegistry {
                     wasCancelled = false,
                 )
             } catch (ce: CancellationException) {
-                onCancelled()
+                runCatching { onCancelled() }
                 _state.value = _state.value.copy(
                     isRunning = false,
                     wasCancelled = true,
@@ -116,8 +120,9 @@ object ExportJobRegistry {
                     completedMessage = null,
                 )
                 throw ce
-            } catch (e: Exception) {
-                val msg = e.message?.takeIf { it.isNotBlank() } ?: "MP4 Export failed"
+            } catch (t: Throwable) {
+                android.util.Log.e("ExportJobRegistry", "Background export failed", t)
+                val msg = t.message?.takeIf { it.isNotBlank() } ?: "MP4 Export failed"
                 _state.value = _state.value.copy(
                     isRunning = false,
                     errorMessage = msg,

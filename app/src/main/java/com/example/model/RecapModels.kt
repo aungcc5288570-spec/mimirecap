@@ -4,14 +4,15 @@ import android.graphics.Bitmap
 import android.net.Uri
 
 const val MAX_VIDEO_DURATION_MS = 10_800_000L // 3 hours (180 minutes) — supported for Auto Split / Timeline cutting
-const val MAX_RECAP_DURATION_MS = 900_000L // 15 minutes (900 seconds) — hard cap for Translation / Recap
+const val MAX_RECAP_DURATION_MS = MAX_VIDEO_DURATION_MS // 3 hours (10,800 seconds) — full-length Translation / Recap
 const val LONG_FORM_THRESHOLD_MS = 240_000L // 4+ minutes switches cleanly into chunked long-form translation/recap
-const val RECAP_15_MIN_LIMIT_WARNING_MM = "ဘာသာပြန်/Recap ကို ၁၅ မိနစ်အထိသာ ကန့်သတ်ထားပါသည်"
+const val RECAP_15_MIN_LIMIT_WARNING_MM = "ဘာသာပြန်/Recap ကို ၃ နာရီ (3:00:00) အထိသာ ကန့်သတ်ထားပါသည်"
 
 enum class InputMode {
     FILE,
     URL,
     TEXT,
+    COMIC_PDF,
 }
 
 enum class AppLanguage(val code: String) {
@@ -489,4 +490,31 @@ data class ProjectDraft(
             ?: importedSrtFileName
             ?: tool.subtitleEn
 }
+
+enum class ComicAspectMode(
+    val label: String,
+    val width: Int,
+    val height: Int,
+) {
+    PORTRAIT_9_16("9:16 Manhwa / Reels", 720, 1280),
+    LANDSCAPE_16_9("16:9 Cinema / Manga", 1280, 720),
+}
+
+data class ComicPdfStudioState(
+    val sourceLabel: String = "",
+    val sourceTypeLabel: String = "",
+    val panelCount: Int = 0,
+    val totalPagesAvailable: Int = 0,
+    val secondsPerPanel: Float = 4.0f,
+    val aspectMode: ComicAspectMode = ComicAspectMode.PORTRAIT_9_16,
+    val extraContextNotes: String = "",
+    val isLoadingPanels: Boolean = false,
+    val isBuildingVideo: Boolean = false,
+    val buildProgress: Float = 0f,
+    val buildStatusText: String = "",
+    val previewPanelBitmaps: List<Bitmap> = emptyList(),
+    val builtVideoInfo: SelectedVideoInfo? = null,
+    val errorMessage: String? = null,
+)
+
 

@@ -72,8 +72,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.MicVoiceSampleRecorder
 import com.example.data.NaraVoiceDownloadState
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClonedVoiceEntry
 import com.example.model.ElevenLabsModelOption
 import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
@@ -1199,6 +1201,10 @@ fun NeuralVoiceAccountCard(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceReality: (Boolean) -> Unit = {},
+    onBreathingRealismChange: (Float) -> Unit = {},
+    onEmotionExpressivenessChange: (Float) -> Unit = {},
+    onSelectEmotionPreset: (com.example.model.EmotionRealityPreset) -> Unit = {},
     onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
     naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
     onSelectNaraVoice: (String) -> Unit = {},
@@ -1207,6 +1213,12 @@ fun NeuralVoiceAccountCard(
     onDownloadNaraPair: (() -> Unit)? = null,
     onCancelNaraDownload: (String) -> Unit = {},
     onDeleteNaraVoice: (String) -> Unit = {},
+    isMicCloneRecording: Boolean = false,
+    micCloneElapsedSec: Int = 0,
+    onStartMicCloneRecord: (String) -> Unit = {},
+    onStopMicCloneRecord: (String) -> Unit = {},
+    onCancelMicCloneRecord: () -> Unit = {},
+    onSelectClonedVoiceForRecap: ((ClonedVoiceEntry) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -1421,6 +1433,10 @@ fun NeuralVoiceAccountCard(
                 onCompressorStrengthChange = onVoiceCompressorStrengthChange,
                 onToggleDeEsser = onToggleVoiceDeEsser,
                 onDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                onToggleVoiceReality = onToggleVoiceReality,
+                onBreathingRealismChange = onBreathingRealismChange,
+                onEmotionExpressivenessChange = onEmotionExpressivenessChange,
+                onSelectEmotionPreset = onSelectEmotionPreset,
             )
 
             // Test Current Voice Right in Account Studio
@@ -1733,7 +1749,7 @@ fun NeuralVoiceAccountCard(
                     }
 
                     Text(
-                        text = stringResource(R.string.nv_clone_studio_desc),
+                        text = stringResource(R.string.nv_clone_mic_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate400,
                     )
@@ -1767,13 +1783,84 @@ fun NeuralVoiceAccountCard(
                     )
 
                     val isCloning = cloneState is VoiceCloneUiState.Cloning
+
+                    // 1-Tap Direct Mic Voice Sample Recording
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = {
+                                val resolvedName = cloneVoiceNameDraft.trim().ifBlank { "My Recap Voice" }
+                                if (isMicCloneRecording) {
+                                    onStopMicCloneRecord(resolvedName)
+                                } else {
+                                    stopCreatorSamplePlayer()
+                                    onStartMicCloneRecord(resolvedName)
+                                }
+                            },
+                            enabled = !isCloning,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isMicCloneRecording) CrimsonTintDark else Gold400,
+                                contentColor = if (isMicCloneRecording) CrimsonErrorDark else Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_clone_mic_record_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isMicCloneRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isMicCloneRecording) {
+                                    stringResource(
+                                        R.string.nv_clone_mic_stop_btn,
+                                        micCloneElapsedSec,
+                                        MicVoiceSampleRecorder.MAX_DURATION_SEC,
+                                    )
+                                } else {
+                                    stringResource(R.string.nv_clone_mic_start_btn)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (isMicCloneRecording) {
+                            OutlinedButton(
+                                onClick = onCancelMicCloneRecord,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("nv_clone_mic_cancel_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.nv_clone_mic_cancel_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonErrorDark,
+                                )
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             onPickCloneAudioSample(
                                 cloneVoiceNameDraft.trim().ifBlank { "My Recap Voice" }
                             )
                         },
-                        enabled = !isCloning,
+                        enabled = !isCloning && !isMicCloneRecording,
                         shape = MaterialTheme.shapes.small,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PurpleAccent500,
@@ -1820,7 +1907,7 @@ fun NeuralVoiceAccountCard(
                                 cloneVoiceNameDraft.trim().ifBlank { "ချမ်း (Chan)" }
                             )
                         },
-                        enabled = !isCloning,
+                        enabled = !isCloning && !isMicCloneRecording,
                         shape = MaterialTheme.shapes.small,
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = GoldTintDark.copy(alpha = 0.35f)),
@@ -1904,29 +1991,33 @@ fun NeuralVoiceAccountCard(
                                     .clip(RoundedCornerShape(8.dp))
                                     .minimumInteractiveComponentSize()
                                     .clickable {
-                                        val clonePreset = NeuralVoicePreset(
-                                            id = "clone_${clone.voiceId}",
-                                            engine = clone.provider,
-                                            label = clone.name,
-                                            subtitle = "",
-                                            isFemale = NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId),
-                                            voiceIdOrName = clone.voiceId,
-                                            isBurmeseNative = true,
-                                        )
-                                        if (onSelectPresetAndPreview != null) {
-                                            onSelectPresetAndPreview(clonePreset)
+                                        if (onSelectClonedVoiceForRecap != null) {
+                                            onSelectClonedVoiceForRecap(clone)
                                         } else {
-                                            when (clone.provider) {
-                                                NeuralVoiceEngineType.EDGE_TTS -> {
-                                                    onSelectEdgeVoice(clone.voiceId)
-                                                    onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
-                                                }
-                                                NeuralVoiceEngineType.FISH_AUDIO -> {
-                                                    onSelectEngine(NeuralVoiceEngineType.FISH_AUDIO)
-                                                }
-                                                else -> {
-                                                    onSelectElevenLabsVoice(clone.voiceId)
-                                                    onSelectEngine(NeuralVoiceEngineType.ELEVENLABS)
+                                            val clonePreset = NeuralVoicePreset(
+                                                id = "clone_${clone.voiceId}",
+                                                engine = clone.provider,
+                                                label = clone.name,
+                                                subtitle = "",
+                                                isFemale = NeuralVoicePresets.isFemaleVoice(clone.provider, clone.voiceId),
+                                                voiceIdOrName = clone.voiceId,
+                                                isBurmeseNative = true,
+                                            )
+                                            if (onSelectPresetAndPreview != null) {
+                                                onSelectPresetAndPreview(clonePreset)
+                                            } else {
+                                                when (clone.provider) {
+                                                    NeuralVoiceEngineType.EDGE_TTS -> {
+                                                        onSelectEdgeVoice(clone.voiceId)
+                                                        onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                                    }
+                                                    NeuralVoiceEngineType.FISH_AUDIO -> {
+                                                        onSelectEngine(NeuralVoiceEngineType.FISH_AUDIO)
+                                                    }
+                                                    else -> {
+                                                        onSelectElevenLabsVoice(clone.voiceId)
+                                                        onSelectEngine(NeuralVoiceEngineType.ELEVENLABS)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1939,26 +2030,44 @@ fun NeuralVoiceAccountCard(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = clone.name,
+                                            text = if (isActiveClone) "${clone.name} • ✓" else clone.name,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isActiveClone) Gold300 else PureWhite,
                                         )
                                         Text(
-                                            text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
-                                                "Free Edge Clone (Key မလို)"
-                                            } else {
-                                                "ElevenLabs • ID: ${clone.voiceId.take(12)}…"
+                                            text = when {
+                                                isActiveClone -> stringResource(R.string.nv_clone_active_badge)
+                                                clone.provider == NeuralVoiceEngineType.EDGE_TTS -> "Free Edge Clone (Key မလို)"
+                                                else -> "ElevenLabs • ID: ${clone.voiceId.take(12)}…"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                            color = if (isActiveClone || clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
                                                 EmeraldSuccessDark
                                             } else {
                                                 Slate400
                                             },
                                         )
                                     }
-                                    IconButton(onClick = { onRemoveClonedVoice(clone.voiceId) }) {
+                                    if (onSelectClonedVoiceForRecap != null) {
+                                        IconButton(
+                                            onClick = { onSelectClonedVoiceForRecap(clone) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("nv_clone_test_btn_${clone.voiceId.take(16)}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = stringResource(R.string.nv_clone_test_voice_btn),
+                                                tint = Gold400,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveClonedVoice(clone.voiceId) },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = "Remove cloned voice ${clone.name}",

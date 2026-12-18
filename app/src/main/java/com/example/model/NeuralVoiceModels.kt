@@ -61,6 +61,79 @@ enum class GeminiTtsModelOption(
     ),
 }
 
+enum class SceneEmotion(
+    val labelMm: String,
+    val actingCueEn: String,
+    val rateMult: Float,
+    val pitchMult: Float,
+    val pauseMsAfter: Int,
+) {
+    NARRATION(
+        labelMm = "Storyteller",
+        actingCueEn = "Warm, poised cinematic movie-recap narration with steady storytelling rhythm.",
+        rateMult = 1.00f,
+        pitchMult = 1.00f,
+        pauseMsAfter = 90,
+    ),
+    SUSPENSE(
+        labelMm = "Suspense",
+        actingCueEn = "Tense, hushed thriller undertone, slower deliberate cadence, subtle breath before reveals.",
+        rateMult = 0.94f,
+        pitchMult = 0.97f,
+        pauseMsAfter = 170,
+    ),
+    ACTION(
+        labelMm = "Action",
+        actingCueEn = "Energetic, urgent high-stakes movie recap delivery with crisp punch and momentum.",
+        rateMult = 1.07f,
+        pitchMult = 1.04f,
+        pauseMsAfter = 65,
+    ),
+    SAD(
+        labelMm = "Emotional",
+        actingCueEn = "Heartfelt, tender, bittersweet emotional tone with soft breathing and gentle pauses.",
+        rateMult = 0.92f,
+        pitchMult = 0.96f,
+        pauseMsAfter = 210,
+    ),
+    PLOT_TWIST(
+        labelMm = "Plot Twist",
+        actingCueEn = "Dramatic astonishment and sharp intrigue, emphasizing shocking revelation.",
+        rateMult = 0.97f,
+        pitchMult = 1.05f,
+        pauseMsAfter = 190,
+    ),
+    ROMANCE_CALM(
+        labelMm = "Warm Calm",
+        actingCueEn = "Gentle, intimate, comforting warmth with smooth melodic phrasing.",
+        rateMult = 0.95f,
+        pitchMult = 1.01f,
+        pauseMsAfter = 135,
+    ),
+}
+
+enum class EmotionRealityPreset(
+    val labelMm: String,
+    val descriptionMm: String,
+) {
+    AUTO_SCENE_AWARE(
+        labelMm = "Auto Scene",
+        descriptionMm = "စာသား/ဇာတ်ကွက်အလိုက် Suspense / Action / Emotional အလိုအလျောက်ပြောင်းမည်",
+    ),
+    SUSPENSE_THRILLER(
+        labelMm = "Suspense",
+        descriptionMm = "လျှို့ဝှက်သည်းထိတ်ရင်ဖို Thriller အသံအနေအထား",
+    ),
+    HEARTFELT_DRAMA(
+        labelMm = "Drama",
+        descriptionMm = "ဝမ်းနည်းကြေကွဲ ခံစားချက်အပြည့် Drama အသံအနေအထား",
+    ),
+    HYPE_ACTION(
+        labelMm = "Hype Action",
+        descriptionMm = "တက်ကြွမြန်ဆန် Fight & Trailer အသံအနေအထား",
+    ),
+}
+
 enum class ElevenLabsModelOption(
     val modelId: String,
     val displayName: String,
@@ -1065,6 +1138,10 @@ data class NeuralVoiceConfig(
     val compressorStrength: Float = 0.65f,
     val softDeEsserEnabled: Boolean = true,
     val deEsserStrength: Float = 0.65f,
+    val voiceRealityEnabled: Boolean = true,
+    val breathingRealism: Float = 0.55f,
+    val emotionExpressiveness: Float = 0.70f,
+    val emotionPreset: EmotionRealityPreset = EmotionRealityPreset.AUTO_SCENE_AWARE,
 ) {
     val hasGeminiKey: Boolean
         get() = geminiApiKey.isNotBlank()
@@ -1082,7 +1159,7 @@ data class NeuralVoiceConfig(
         get() = openAiKey.isNotBlank()
 
     val isVoiceMasteringEnabled: Boolean
-        get() = autoLoudnessCompressorEnabled || softDeEsserEnabled
+        get() = autoLoudnessCompressorEnabled || softDeEsserEnabled || voiceRealityEnabled
 
     val masteringCacheKeySuffix: String
         get() {
@@ -1096,7 +1173,12 @@ data class NeuralVoiceConfig(
             } else {
                 "d0"
             }
-            return "$compCode|$deEssCode"
+            val emoCode = if (voiceRealityEnabled) {
+                "e${emotionPreset.ordinal}_${(emotionExpressiveness.coerceIn(0f, 1f) * 100f).toInt()}_${(breathingRealism.coerceIn(0f, 1f) * 100f).toInt()}"
+            } else {
+                "e0"
+            }
+            return "$compCode|$deEssCode|$emoCode"
         }
 
     fun isNaraVoiceReady(voiceId: String): Boolean =

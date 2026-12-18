@@ -68,6 +68,11 @@ data class EpisodeSplitterState(
     val singlePartActionPartNumber: Int? = null,
     val previewTarget: SplitterPreviewTarget? = null,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
+    val peakCutMoments: List<HighlightMoment> = emptyList(),
+    val isScanningPeakCut: Boolean = false,
+    val peakCutError: String? = null,
+    val autoRunPeakCutPending: Boolean = false,
+    val completedPartTools: Map<Int, Set<DashboardTool>> = emptyMap(),
     val errorMessage: String? = null,
 ) {
     val selectedParts: List<VideoSplitPart>

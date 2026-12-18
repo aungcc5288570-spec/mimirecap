@@ -88,6 +88,9 @@ fun HeaderBanner(
     ) {
         // Subtle ambient purple & gold radial glow
         Canvas(modifier = Modifier.matchParentSize()) {
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
+            val purpleRadius = (size.width * 0.50f).coerceAtLeast(1f)
+            val goldRadius = (size.width * 0.45f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -95,10 +98,10 @@ fun HeaderBanner(
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.14f, size.height * 0.15f),
-                    radius = size.width * 0.50f,
+                    radius = purpleRadius,
                 ),
                 center = Offset(size.width * 0.14f, size.height * 0.15f),
-                radius = size.width * 0.50f,
+                radius = purpleRadius,
             )
             drawCircle(
                 brush = Brush.radialGradient(
@@ -107,10 +110,10 @@ fun HeaderBanner(
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.88f, size.height * 0.25f),
-                    radius = size.width * 0.45f,
+                    radius = goldRadius,
                 ),
                 center = Offset(size.width * 0.88f, size.height * 0.25f),
-                radius = size.width * 0.45f,
+                radius = goldRadius,
             )
         }
 

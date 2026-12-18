@@ -70,6 +70,7 @@ data class NormalizedCanvasLayout(
 object CanvasLayoutMath {
 
     private const val MAX_EXPORT_DIM = 1920
+    private const val MAX_UPSCALE_DIM = 3840
 
     /**
      * Returns true visual display dimensions accounting for 90/270-degree container rotation metadata.
@@ -109,9 +110,35 @@ object CanvasLayoutMath {
         canvasRatio: CanvasAspectRatio,
         sourceWidth: Int,
         sourceHeight: Int,
+        targetLongEdgePx: Int = 0,
     ): ExportSize {
         val safeW = sourceWidth.coerceAtLeast(64)
         val safeH = sourceHeight.coerceAtLeast(64)
+        if (targetLongEdgePx > 0) {
+            val desiredLongEdge = makeEven(targetLongEdgePx.coerceIn(720, MAX_UPSCALE_DIM))
+            return when (canvasRatio) {
+                CanvasAspectRatio.RATIO_16_9 -> ExportSize(
+                    width = desiredLongEdge,
+                    height = makeEven((desiredLongEdge * 9f / 16f).roundToInt()),
+                )
+                CanvasAspectRatio.RATIO_9_16 -> ExportSize(
+                    width = makeEven((desiredLongEdge * 9f / 16f).roundToInt()),
+                    height = desiredLongEdge,
+                )
+                CanvasAspectRatio.RATIO_1_1 -> ExportSize(desiredLongEdge, desiredLongEdge)
+                CanvasAspectRatio.RATIO_4_5 -> ExportSize(
+                    width = makeEven((desiredLongEdge * 4f / 5f).roundToInt()),
+                    height = desiredLongEdge,
+                )
+                CanvasAspectRatio.ORIGINAL -> {
+                    val maxSrc = max(safeW, safeH).toFloat()
+                    val scale = desiredLongEdge.toFloat() / maxSrc
+                    val evenW = makeEven((safeW * scale).roundToInt().coerceAtLeast(64))
+                    val evenH = makeEven((safeH * scale).roundToInt().coerceAtLeast(64))
+                    ExportSize(evenW, evenH)
+                }
+            }
+        }
         val minSrc = min(safeW, safeH)
         val maxSrc = max(safeW, safeH)
         val use720pTier = minSrc <= 720 && maxSrc <= 1280

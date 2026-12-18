@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -87,6 +88,7 @@ import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 @Composable
@@ -103,14 +105,17 @@ fun BgmMixerControlPanel(
     val scope = rememberCoroutineScope()
     var isAuditionPlaying by remember { mutableStateOf(false) }
     var auditionPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    val auditionGen = remember { AtomicInteger(0) }
 
     fun stopAudition() {
-        runCatching {
-            auditionPlayer?.stop()
-            auditionPlayer?.release()
-        }
+        auditionGen.incrementAndGet()
+        val old = auditionPlayer
         auditionPlayer = null
         isAuditionPlaying = false
+        runCatching {
+            if (old?.isPlaying == true) old.stop()
+        }
+        runCatching { old?.release() }
     }
 
     DisposableEffect(Unit) {
@@ -279,25 +284,51 @@ fun BgmMixerControlPanel(
                                 return@launch
                             }
                             stopAudition()
+                            val myGen = auditionGen.incrementAndGet()
                             val mp = MediaPlayer()
+                            auditionPlayer = mp
                             runCatching {
+                                mp.setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .build()
+                                )
                                 mp.setDataSource(context, Uri.fromFile(file))
                                 mp.isLooping = true
                                 val vol = config.bgmVolume.coerceIn(0.05f, 1.0f)
                                 mp.setVolume(vol, vol)
-                                mp.prepare()
-                                val targetPitch = config.bgmPitchMultiplier.coerceIn(0.92f, 1.08f)
-                                if (kotlin.math.abs(targetPitch - 1.0f) >= 0.015f) {
+                                mp.setOnPreparedListener { preparedMp ->
+                                    if (auditionGen.get() != myGen || auditionPlayer !== preparedMp) {
+                                        runCatching { preparedMp.release() }
+                                        return@setOnPreparedListener
+                                    }
+                                    val targetPitch = config.bgmPitchMultiplier.coerceIn(0.92f, 1.08f)
+                                    if (kotlin.math.abs(targetPitch - 1.0f) >= 0.015f) {
+                                        runCatching {
+                                            preparedMp.playbackParams = PlaybackParams().setPitch(targetPitch)
+                                        }
+                                    }
                                     runCatching {
-                                        mp.playbackParams = PlaybackParams().setPitch(targetPitch)
+                                        preparedMp.start()
+                                        isAuditionPlaying = true
+                                    }.onFailure {
+                                        stopAudition()
                                     }
                                 }
-                                mp.start()
-                                auditionPlayer = mp
-                                isAuditionPlaying = true
+                                mp.setOnErrorListener { _, _, _ ->
+                                    if (auditionGen.get() == myGen) {
+                                        stopAudition()
+                                    }
+                                    true
+                                }
+                                mp.prepareAsync()
                             }.onFailure {
-                                runCatching { mp.release() }
-                                isAuditionPlaying = false
+                                if (auditionGen.get() == myGen) {
+                                    stopAudition()
+                                } else {
+                                    runCatching { mp.release() }
+                                }
                             }
                         }
                     }

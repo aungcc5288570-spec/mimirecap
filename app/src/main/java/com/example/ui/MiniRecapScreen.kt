@@ -255,6 +255,11 @@ fun MiniRecapScreen(
                                     onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
                                     onOpenViralPreCheck = viewModel::openViralPreCheck,
                                     onOpenBatchAutoQueue = viewModel::openBatchAutoQueue,
+                                    onOpenVideoSearch = viewModel::openVideoSearch,
+                                    onOpenAiPeakCut = viewModel::openAiPeakCutFlow,
+                                    onOpenTextToVoice = viewModel::openTextToVoiceQuickTool,
+                                    onOpenManualAi = { viewModel.openManualGeminiTranslate(allowStandaloneIfEmpty = true) },
+                                    onOpenComicPdfRecap = viewModel::openComicPdfQuickTool,
                                 )
                             }
 

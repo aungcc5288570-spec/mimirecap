@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,13 +13,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ApkInstallLaunchResult
 import com.example.data.AppUpdateManager
 import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
+import com.example.model.ComicAspectMode
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
+import com.example.model.DubbingLanguage
+import com.example.model.EmotionRealityPreset
 import com.example.model.ExternalWebAiTarget
 import com.example.model.InputMode
 import com.example.model.ProjectDraft
@@ -27,12 +33,19 @@ import com.example.ui.components.AppUpdateModalDialog
 import com.example.ui.components.BatchAutoQueueScreen
 import com.example.ui.components.DashboardHomeSection
 import com.example.ui.components.EpisodeSplitterScreen
+import com.example.ui.components.ManualAiStudioScreen
 import com.example.ui.components.ProcessingSection
 import com.example.ui.components.ResultSection
 import com.example.ui.components.ThumbnailMakerScreen
 import com.example.ui.components.UploadSection
+import com.example.ui.components.VideoSearchScreen
+import com.example.ui.components.ExportCompleteScreen
 import com.example.ui.components.VideoTimelineEditorScreen
 import com.example.ui.components.ViralPreCheckScreen
+import com.example.ui.components.VoiceBatchStudioScreen
+import com.example.model.formatVoiceCueRange
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import java.io.File
 
 @Composable
@@ -53,6 +66,11 @@ internal fun DashboardHomeHost(
         onOpenEpisodeSplitter = viewModel::openEpisodeSplitter,
         onOpenViralPreCheck = viewModel::openViralPreCheck,
         onOpenBatchAutoQueue = viewModel::openBatchAutoQueue,
+        onOpenVideoSearch = viewModel::openVideoSearch,
+        onOpenAiPeakCut = viewModel::openAiPeakCutFlow,
+        onOpenTextToVoice = viewModel::openTextToVoiceQuickTool,
+        onOpenManualAi = { viewModel.openManualGeminiTranslate(allowStandaloneIfEmpty = true) },
+        onOpenComicPdfRecap = viewModel::openComicPdfQuickTool,
         savedDrafts = savedDrafts,
         onResumeDraft = viewModel::resumeProjectDraft,
         onOpenProjectsTab = { viewModel.selectTab(DashboardTab.PROJECTS) },
@@ -88,6 +106,25 @@ internal fun UploadSectionHost(
     val activeTool by viewModel.activeTool.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val zeroKeyPipelineState by viewModel.zeroKeyPipelineState.collectAsStateWithLifecycle()
+    val comicPdfState by viewModel.comicPdfState.collectAsStateWithLifecycle()
+    val urlDirectDownloadState by viewModel.urlDirectDownloadState.collectAsStateWithLifecycle()
+    val cameFromEpisodeSplitter by viewModel.cameFromEpisodeSplitter.collectAsStateWithLifecycle()
+    val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
+    val copyrightShieldConfig by viewModel.copyrightShieldConfig.collectAsStateWithLifecycle()
+
+    val activeSplitterPartLabel = if (cameFromEpisodeSplitter && episodeSplitterState.parts.isNotEmpty()) {
+        val selectedPart = episodeSplitterState.parts.firstOrNull { it.partNumber in episodeSplitterState.selectedPartNumbers }
+        if (selectedPart != null) {
+            val range = formatVoiceCueRange(selectedPart.startMs, selectedPart.endMs).split("–")
+            stringResource(
+                R.string.upload_active_splitter_part_label,
+                selectedPart.partNumber,
+                episodeSplitterState.parts.size,
+                range.getOrElse(0) { "00:00" },
+                range.getOrElse(1) { "00:00" },
+            )
+        } else null
+    } else null
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -103,6 +140,24 @@ internal fun UploadSectionHost(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.importSrtFromUri(uri)
+            }
+        },
+    )
+
+    val comicImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 24),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                viewModel.onComicImagesPicked(uris)
+            }
+        },
+    )
+
+    val comicPdfDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.onPdfDocumentPicked(uri)
             }
         },
     )
@@ -211,6 +266,28 @@ internal fun UploadSectionHost(
         onOpenZeroKeyTimeline = viewModel::openTimelineEditor,
         onSaveZeroKeyMp4ToGallery = viewModel::saveMuxedVideoToGallery,
         onDiscardZeroKeyCheckpoint = viewModel::discardResumableCheckpoint,
+        comicPdfState = comicPdfState,
+        onPickComicImagesClick = {
+            comicImagePickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        },
+        onPickPdfFileClick = {
+            comicPdfDocumentLauncher.launch(arrayOf("application/pdf"))
+        },
+        onComicAspectChange = viewModel::updateComicAspectMode,
+        onComicSecondsPerPanelChange = viewModel::updateComicSecondsPerPanel,
+        onComicNotesChange = viewModel::updateComicExtraNotes,
+        onBuildComicVideoClick = { viewModel.buildVideoFromComicOrPdf() },
+        onClearComicPdfClick = viewModel::clearComicPdfSession,
+        urlDirectDownloadState = urlDirectDownloadState,
+        onDownloadUrlVideoToGallery = viewModel::downloadCurrentUrlVideoToGallery,
+        onDirectTextToVoiceClick = viewModel::generateDirectTextToVoice,
+        activeSplitterPartLabel = activeSplitterPartLabel,
+        copyrightShieldEnabled = copyrightShieldConfig.enabled,
+        onToggleCopyrightShield = { enabled ->
+            viewModel.updateCopyrightShield { it.copy(enabled = enabled) }
+        },
     )
 
     ProcessingSection(
@@ -271,6 +348,16 @@ internal fun ResultSectionHost(
     val voiceVarietyCastEnabled by viewModel.voiceVarietyCastEnabled.collectAsStateWithLifecycle()
     val zeroKeyPipelineState by viewModel.zeroKeyPipelineState.collectAsStateWithLifecycle()
     val timelineEditorState by viewModel.timelineEditorState.collectAsStateWithLifecycle()
+    val dollarSafeConfig by viewModel.dollarSafeConfig.collectAsStateWithLifecycle()
+    val dollarSafeReport by viewModel.dollarSafeReport.collectAsStateWithLifecycle()
+    val selectedDubLanguages by viewModel.selectedDubLanguages.collectAsStateWithLifecycle()
+    val useDubCulturalSlang by viewModel.useDubCulturalSlang.collectAsStateWithLifecycle()
+    val multiLangDubbingState by viewModel.multiLangDubbingState.collectAsStateWithLifecycle()
+    val copyrightShieldConfig by viewModel.copyrightShieldConfig.collectAsStateWithLifecycle()
+    val isExtractingSfxPreview by viewModel.isExtractingSfxPreview.collectAsStateWithLifecycle()
+    val isPlayingSfxPreview by viewModel.isPlayingSfxPreview.collectAsStateWithLifecycle()
+    val cameFromEpisodeSplitter by viewModel.cameFromEpisodeSplitter.collectAsStateWithLifecycle()
+    val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
 
     val createSrtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
@@ -313,6 +400,24 @@ internal fun ResultSectionHost(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.importBgmAudioFromUri(uri)
+            }
+        },
+    )
+
+    var pendingDubSaveLang by rememberSaveable { mutableStateOf(DubbingLanguage.BURMESE) }
+    val createDubWavLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/wav"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.saveDubbedAudioWavToUri(pendingDubSaveLang, uri)
+            }
+        },
+    )
+    val createDubSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
+        onResult = { uri ->
+            if (uri != null) {
+                viewModel.saveDubbedSrtToUri(pendingDubSaveLang, uri)
             }
         },
     )
@@ -448,6 +553,10 @@ internal fun ResultSectionHost(
         onVoiceCompressorStrengthChange = viewModel::updateCompressorStrength,
         onToggleVoiceDeEsser = viewModel::toggleSoftDeEsser,
         onVoiceDeEsserStrengthChange = viewModel::updateDeEsserStrength,
+        onToggleVoiceReality = viewModel::toggleVoiceReality,
+        onBreathingRealismChange = viewModel::updateBreathingRealism,
+        onEmotionExpressivenessChange = viewModel::updateEmotionExpressiveness,
+        onSelectEmotionPreset = viewModel::selectEmotionPreset,
         naraDownloadStates = naraDownloadStates,
         onSelectNaraVoice = viewModel::selectNaraVoice,
         onDownloadNaraVoice = viewModel::downloadNaraVoiceModel,
@@ -479,6 +588,50 @@ internal fun ResultSectionHost(
         subtitleStyle = timelineEditorState.subtitleStyle,
         onApplyQuickKaraokePreset = viewModel::applyQuickKaraokePreset,
         onToggleBurnKaraokeInMp4 = viewModel::toggleBurnKaraokeInMuxExport,
+        onSelectClonedVoice = { entry ->
+            viewModel.selectClonedVoiceForRecap(entry, speakSample = true)
+        },
+        dollarSafeConfig = dollarSafeConfig,
+        dollarSafeReport = dollarSafeReport,
+        onToggleDollarSafe = viewModel::toggleDollarSafeEnabled,
+        onToggleDollarSafeBeep = viewModel::toggleDollarSafeBeep,
+        onToggleDollarSafeSubs = viewModel::toggleDollarSafeSubtitleMask,
+        onToggleDollarSafeBlood = viewModel::toggleDollarSafeBloodFilter,
+        onDollarSafeBloodStrengthChange = viewModel::updateDollarSafeBloodStrength,
+        onScanDollarSafe = viewModel::scanScriptForDollarSafe,
+        onApplyDollarSafeToScript = viewModel::applyDollarSafeToScript,
+        selectedDubLanguages = selectedDubLanguages,
+        useDubCulturalSlang = useDubCulturalSlang,
+        multiLangDubbingState = multiLangDubbingState,
+        onToggleDubLanguage = viewModel::toggleDubbingLanguage,
+        onToggleDubCulturalSlang = viewModel::toggleDubbingCulturalSlang,
+        onGenerateMultiLangDubs = viewModel::generateMultiLanguageDubs,
+        onTogglePlayDub = viewModel::togglePlayDubbedAudio,
+        onSaveDubWav = { lang ->
+            pendingDubSaveLang = lang
+            createDubWavLauncher.launch("mini_recap_dub_${lang.code}.wav")
+        },
+        onSaveDubSrt = { lang ->
+            pendingDubSaveLang = lang
+            createDubSrtLauncher.launch("mini_recap_dub_${lang.code}.srt")
+        },
+        onMuxDubMp4 = viewModel::muxDubbedVideoMp4,
+        copyrightShieldConfig = copyrightShieldConfig,
+        isExtractingSfxPreview = isExtractingSfxPreview,
+        isPlayingSfxPreview = isPlayingSfxPreview,
+        onToggleVocalRemover = viewModel::toggleVocalRemover,
+        onVocalRemoverStrengthChange = viewModel::updateVocalRemoverStrength,
+        onTogglePreviewSfxStem = viewModel::togglePreviewMovieSfxStem,
+        onToggleCinemaParallax = viewModel::toggleCinemaParallax,
+        onCinemaParallaxStrengthChange = viewModel::updateCinemaParallaxStrength,
+        onToggleSmooth60Fps = viewModel::toggleSmooth60Fps,
+        onToggleAiSuperRes = viewModel::toggleAiSuperRes,
+        onSuperResStrengthChange = viewModel::updateSuperResStrength,
+        onDeblockStrengthChange = viewModel::updateDeblockDenoiseStrength,
+        onSelectUpscaleTarget = viewModel::selectVideoUpscaleTarget,
+        showReturnToSplitterButton = cameFromEpisodeSplitter && episodeSplitterState.parts.isNotEmpty(),
+        onReturnToEpisodeSplitter = viewModel::returnToEpisodeSplitterFromResult,
+        onOpenVoiceBatchStudio = viewModel::openVoiceBatchStudio,
     )
 }
 
@@ -499,13 +652,29 @@ internal fun AccountTabHost(
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val channelPresets by viewModel.channelPresets.collectAsStateWithLifecycle()
     val activeChannelPresetId by viewModel.activeChannelPresetId.collectAsStateWithLifecycle()
+    val isMicCloneRecording by viewModel.isMicCloneRecording.collectAsStateWithLifecycle()
+    val micCloneElapsedSec by viewModel.micCloneElapsedSec.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var pendingCloneVoiceName by rememberSaveable { mutableStateOf("My Recap Voice") }
+    var pendingMicVoiceName by rememberSaveable { mutableStateOf("My Recap Voice") }
+
     val pickCloneVoiceSampleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
                 viewModel.cloneVoiceFromAudioUri(uri, pendingCloneVoiceName)
+            }
+        },
+    )
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                viewModel.startMicCloneRecording(pendingMicVoiceName)
+            } else {
+                viewModel.notifyMicPermissionDenied()
             }
         },
     )
@@ -552,7 +721,7 @@ internal fun AccountTabHost(
         onSelectElevenLabsVoice = viewModel::selectElevenLabsVoice,
         onPickCloneAudioSample = { requestedName ->
             pendingCloneVoiceName = requestedName
-            pickCloneVoiceSampleLauncher.launch(arrayOf("audio/*"))
+            pickCloneVoiceSampleLauncher.launch(arrayOf("audio/*", "video/*"))
         },
         onRemoveClonedVoice = viewModel::removeClonedVoice,
         onSaveFishCredentials = viewModel::saveFishAudioCredentials,
@@ -574,6 +743,10 @@ internal fun AccountTabHost(
         onVoiceCompressorStrengthChange = viewModel::updateCompressorStrength,
         onToggleVoiceDeEsser = viewModel::toggleSoftDeEsser,
         onVoiceDeEsserStrengthChange = viewModel::updateDeEsserStrength,
+        onToggleVoiceReality = viewModel::toggleVoiceReality,
+        onBreathingRealismChange = viewModel::updateBreathingRealism,
+        onEmotionExpressivenessChange = viewModel::updateEmotionExpressiveness,
+        onSelectEmotionPreset = viewModel::selectEmotionPreset,
         onSelectPresetAndPreview = { preset -> viewModel.selectAndPreviewVoicePreset(preset) },
         naraDownloadStates = naraDownloadStates,
         onSelectNaraVoice = viewModel::selectNaraVoice,
@@ -582,6 +755,27 @@ internal fun AccountTabHost(
         onDownloadNaraPair = viewModel::downloadNaraPairModels,
         onCancelNaraDownload = viewModel::cancelNaraDownload,
         onDeleteNaraVoice = viewModel::deleteNaraVoiceModel,
+        isMicCloneRecording = isMicCloneRecording,
+        micCloneElapsedSec = micCloneElapsedSec,
+        onStartMicCloneRecord = { requestedName ->
+            pendingMicVoiceName = requestedName
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startMicCloneRecording(requestedName)
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+        onStopMicCloneRecord = { requestedName ->
+            viewModel.stopMicCloneRecordingAndClone(requestedName)
+        },
+        onCancelMicCloneRecord = viewModel::cancelMicCloneRecording,
+        onSelectClonedVoiceForRecap = { entry ->
+            viewModel.selectClonedVoiceForRecap(entry, speakSample = true)
+        },
         appUpdateState = appUpdateState,
         isCheckingUpdate = appUpdateState is AppUpdateUiState.Checking,
         onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
@@ -643,6 +837,9 @@ internal fun FullScreenOverlaysHost(
     val smartFairUseReport by viewModel.smartFairUseReport.collectAsStateWithLifecycle()
     val batchQueueState by viewModel.batchQueueState.collectAsStateWithLifecycle()
     val backgroundExportState by viewModel.backgroundExportState.collectAsStateWithLifecycle()
+    val videoSearchState by viewModel.videoSearchState.collectAsStateWithLifecycle()
+    val manualGeminiState by viewModel.manualGeminiState.collectAsStateWithLifecycle()
+    val voiceBatchStudioState by viewModel.voiceBatchStudioState.collectAsStateWithLifecycle()
     val inputMode by viewModel.inputMode.collectAsStateWithLifecycle()
     val videoUrl by viewModel.videoUrl.collectAsStateWithLifecycle()
 
@@ -778,6 +975,34 @@ internal fun FullScreenOverlaysHost(
             onExportBatchSplitParts = viewModel::exportTimelineBatchSplitParts,
             onSaveAllBatchPartsToGallery = viewModel::saveAllTimelineBatchPartsToGallery,
             onSaveSingleBatchPartToGallery = viewModel::saveSingleTimelineBatchPartToGallery,
+            onToggleFastProxy = viewModel::toggleTimelineFastProxy,
+            onSelectSafeZonePreset = viewModel::selectTimelineSafeZonePreset,
+            onCycleSafeZonePreset = viewModel::cycleTimelineSafeZonePreset,
+            onSnapSubtitleToSafeZone = viewModel::snapSubtitleToSafeZone,
+            onUndo = viewModel::undoTimelineEdit,
+            onRedo = viewModel::redoTimelineEdit,
+            onDismissRetentionBanner = viewModel::dismissTimelineRetentionBanner,
+            onOpenExportComplete = viewModel::openExportCompleteScreen,
+        )
+    }
+
+    val exportedPathForComplete = timelineEditorState.exportedFilePath
+    if (timelineEditorState.isOpen &&
+        timelineEditorState.showExportCompleteScreen &&
+        !exportedPathForComplete.isNullOrBlank()
+    ) {
+        ExportCompleteScreen(
+            sourceTitle = timelineEditorState.sourceTitle,
+            exportedFilePath = exportedPathForComplete,
+            keepOriginalFilesConfirmed = timelineEditorState.keepOriginalFilesConfirmed,
+            saveState = timelineEditorState.saveState,
+            onBackToEditor = viewModel::dismissExportCompleteScreen,
+            onKeepOriginalFiles = viewModel::confirmKeepOriginalFiles,
+            onSaveToGallery = viewModel::saveExportedTimelineToGallery,
+            onSaveToFiles = {
+                createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
+            },
+            onGoHome = viewModel::returnHomeFromExportComplete,
         )
     }
 
@@ -841,6 +1066,12 @@ internal fun FullScreenOverlaysHost(
             onSaveAllBatchPartsToGallery = viewModel::saveAllSplitterBatchPartsToGallery,
             onDownloadFullUrlVideo = viewModel::downloadFullSplitterUrlVideoToPhone,
             onCancelBackgroundExport = viewModel::cancelActiveBackgroundExport,
+            onSourceTitleChange = viewModel::updateSplitterSourceTitle,
+            onScanPeakCut = viewModel::scanSplitterPeakCut,
+            onPreviewPeakCutMoment = viewModel::previewSplitterPeakCutMoment,
+            onDownloadPeakCutMoment = viewModel::downloadSplitterPeakCutMoment,
+            onRecapPeakCutMoment = viewModel::recapSplitterPeakCutMoment,
+            onRunToolForPart = viewModel::runSplitterToolForPart,
         )
     }
 
@@ -891,6 +1122,60 @@ internal fun FullScreenOverlaysHost(
             onSaveItemToGallery = viewModel::saveBatchQueueItemToGallery,
             onCopySocialKit = viewModel::copyBatchItemSocialKit,
             onOpenItemInTimeline = viewModel::openBatchQueueItemInTimeline,
+        )
+    }
+
+    if (videoSearchState.isOpen) {
+        VideoSearchScreen(
+            state = videoSearchState,
+            onClose = viewModel::closeVideoSearch,
+            onQueryChange = viewModel::updateVideoSearchQuery,
+            onSelectPlatform = viewModel::selectVideoSearchPlatform,
+            onSelectDurationFilter = viewModel::selectVideoSearchDurationFilter,
+            onClearHistory = viewModel::clearVideoSearchHistory,
+            onSearchSubmit = viewModel::submitVideoSearch,
+            onPreviewItem = viewModel::previewVideoSearchItem,
+            onDismissPreview = viewModel::dismissVideoSearchPreview,
+            onSendToRecap = viewModel::sendVideoSearchItemToRecap,
+            onSendToSplitter = viewModel::sendVideoSearchItemToSplitter,
+            onSendToDownload = viewModel::sendVideoSearchItemToDownload,
+            onLoadMore = viewModel::loadMoreVideoSearchResults,
+            onCopyWatchUrl = { viewModel.notifyVideoSearchLinkCopied() },
+        )
+    }
+
+    if (manualGeminiState.isOpen) {
+        ManualAiStudioScreen(
+            state = manualGeminiState,
+            onClose = viewModel::stopManualGeminiWorkflow,
+            onSelectPromptPreset = viewModel::selectManualPromptPreset,
+            onStandaloneTopicChange = viewModel::updateManualStandaloneTopic,
+            onCharacterGlossaryChange = viewModel::updateManualCharacterGlossary,
+            onSelectChunkIndex = viewModel::selectManualChunkIndex,
+            onCopyMarked = viewModel::markManualGeminiCopied,
+            onPastedResponseChange = viewModel::updateManualGeminiPastedResponse,
+            onContinueClick = viewModel::applyManualGeminiTranslationAndContinue,
+            onAutoTimedContinueClick = viewModel::applyManualGeminiAutoTimedAndContinue,
+            onConfirmFinalClick = viewModel::confirmManualGeminiFinal,
+            onReviewSavedPartsClick = viewModel::reviewManualGeminiSavedParts,
+        )
+    }
+
+    if (voiceBatchStudioState.isOpen) {
+        VoiceBatchStudioScreen(
+            state = voiceBatchStudioState,
+            onClose = viewModel::closeVoiceBatchStudio,
+            onGenerateAll = viewModel::generateAllVoiceBatchCues,
+            onStopGeneration = viewModel::stopVoiceBatchGeneration,
+            onGenerateSingleCue = viewModel::generateSingleVoiceBatchCue,
+            onPlayOrStopCue = viewModel::playOrStopVoiceBatchCue,
+            onSelectPage = viewModel::setVoiceBatchStudioPage,
+            onStartEditCue = viewModel::startEditVoiceBatchCue,
+            onEditDraftChange = viewModel::updateVoiceBatchEditDraft,
+            onSaveCueEdit = viewModel::saveVoiceBatchCueEdit,
+            onDismissCueEdit = viewModel::dismissVoiceBatchCueEdit,
+            onMergeFinalAudio = viewModel::mergeVoiceBatchCuesToFinalWav,
+            onOpenEditor = viewModel::mergeVoiceBatchAndOpenEditor,
         )
     }
 }

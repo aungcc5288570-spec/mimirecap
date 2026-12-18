@@ -255,18 +255,18 @@ class SharedPreferencesKenBurnsStore(
     }
 
     private fun loadState(): KenBurnsMotionConfig {
-        val presetName = prefs.getString(KEY_PRESET, KenBurnsMotionPreset.OFF.name)
+        val presetName = prefs.safeString(KEY_PRESET, KenBurnsMotionPreset.OFF.name)
         val preset = KenBurnsMotionPreset.entries.firstOrNull { it.name == presetName }
             ?: KenBurnsMotionPreset.OFF
         return KenBurnsMotionEngine.sanitizeConfig(
             KenBurnsMotionConfig(
-                enabled = prefs.getBoolean(KEY_ENABLED, false),
+                enabled = prefs.safeBoolean(KEY_ENABLED, false),
                 preset = preset,
-                slowZoomAmount = prefs.getFloat(KEY_SLOW_ZOOM, 0.08f),
-                panDriftEnabled = prefs.getBoolean(KEY_PAN_DRIFT, true),
-                punchZoomOnBeats = prefs.getBoolean(KEY_PUNCH_BEATS, true),
-                punchStrength = prefs.getFloat(KEY_PUNCH_STRENGTH, 0.07f),
-                cycleDurationMs = prefs.getLong(KEY_CYCLE_MS, 8_000L),
+                slowZoomAmount = prefs.safeFloat(KEY_SLOW_ZOOM, 0.08f),
+                panDriftEnabled = prefs.safeBoolean(KEY_PAN_DRIFT, true),
+                punchZoomOnBeats = prefs.safeBoolean(KEY_PUNCH_BEATS, true),
+                punchStrength = prefs.safeFloat(KEY_PUNCH_STRENGTH, 0.07f),
+                cycleDurationMs = prefs.safeLong(KEY_CYCLE_MS, 8_000L),
             )
         )
     }

@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import com.example.model.SrtCue
 import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
@@ -257,9 +258,7 @@ object ChunkedTimelineRenderEngine {
                             bufferInfo.offset = 0
                             bufferInfo.size = sampleSize
                             bufferInfo.presentationTimeUs = ptsOffsetUs + relPts
-                            @Suppress("WrongConstant")
-                            val flags = extractor.sampleFlags
-                            bufferInfo.flags = flags
+                            bufferInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                             buffer.limit(sampleSize)
                             createdMuxer.writeSampleData(targetTrack, buffer, bufferInfo)
                         }
@@ -280,5 +279,21 @@ object ChunkedTimelineRenderEngine {
             }
             runCatching { muxer?.release() }
         }
+    }
+
+    internal fun mapExtractorFlagsToCodecFlags(
+        sampleFlags: Int,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Int {
+        var codecFlags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if (sdkInt >= Build.VERSION_CODES.O &&
+            (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
+        ) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return codecFlags
     }
 }

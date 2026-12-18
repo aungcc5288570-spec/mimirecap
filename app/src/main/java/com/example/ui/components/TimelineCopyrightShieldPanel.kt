@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
@@ -50,6 +51,7 @@ import com.example.data.CopyrightShieldEngine
 import com.example.model.CopyrightShieldConfig
 import com.example.model.CopyrightShieldPreset
 import com.example.model.ShieldColorTone
+import com.example.model.VideoUpscaleTarget
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
@@ -442,6 +444,301 @@ fun TimelineCopyrightShieldPanel(
                 onUpdateShield { it.copy(enabled = true, vignetteStrength = v) }
             },
         )
+
+        // Blood / Gore Red Desaturation Filter (#12 Dollar-Safe Video Guard)
+        Surface(
+            color = Obsidian950,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                1.dp,
+                if (config.bloodFilterEnabled) Gold400.copy(alpha = 0.7f) else PurpleBorder,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.shield_blood_filter_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.shield_blood_filter_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = config.bloodFilterEnabled,
+                        onCheckedChange = { blood ->
+                            onUpdateShield { it.copy(bloodFilterEnabled = blood) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("shield_blood_filter_switch"),
+                    )
+                }
+                if (config.bloodFilterEnabled) {
+                    ShieldLabeledSlider(
+                        label = stringResource(
+                            R.string.dollar_safe_blood_strength,
+                            (config.bloodFilterStrength * 100f).roundToInt(),
+                        ),
+                        valueText = "${(config.bloodFilterStrength * 100f).roundToInt()}%",
+                        value = config.bloodFilterStrength,
+                        valueRange = 0.20f..1.00f,
+                        onValueChange = { s ->
+                            onUpdateShield { it.copy(bloodFilterEnabled = true, bloodFilterStrength = s) }
+                        },
+                    )
+                }
+            }
+        }
+
+        // #6 — 2.5D Cinema Parallax & 60fps Smooth Boost
+        Surface(
+            color = Obsidian950,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                1.dp,
+                if (config.cinemaParallaxEnabled || config.smooth60FpsEnabled) Gold400.copy(alpha = 0.7f) else PurpleBorder,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.cinema_parallax_toggle_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.cinema_parallax_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = config.cinemaParallaxEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateShield { it.copy(cinemaParallaxEnabled = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("timeline_cinema_parallax_switch"),
+                    )
+                }
+                if (config.cinemaParallaxEnabled) {
+                    ShieldLabeledSlider(
+                        label = stringResource(
+                            R.string.cinema_parallax_strength_label,
+                            (config.cinemaParallaxStrength * 100f).roundToInt(),
+                        ),
+                        valueText = "${(config.cinemaParallaxStrength * 100f).roundToInt()}%",
+                        value = config.cinemaParallaxStrength,
+                        valueRange = 0.20f..1.00f,
+                        onValueChange = { p ->
+                            onUpdateShield { it.copy(cinemaParallaxEnabled = true, cinemaParallaxStrength = p) }
+                        },
+                    )
+                }
+                HorizontalDivider(color = PurpleBorder.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.cinema_60fps_toggle_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                        Text(
+                            text = stringResource(R.string.cinema_60fps_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                    }
+                    Switch(
+                        checked = config.smooth60FpsEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateShield { it.copy(smooth60FpsEnabled = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("timeline_cinema_60fps_switch"),
+                    )
+                }
+            }
+        }
+
+        // #16 — AI Video Super-Resolution & 4K Crisp Upscaler
+        Surface(
+            color = Obsidian950,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                1.dp,
+                if (config.aiSuperResEnabled) Gold400.copy(alpha = 0.75f) else PurpleBorder,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("timeline_ai_super_res_card"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HighQuality,
+                            contentDescription = null,
+                            tint = if (config.aiSuperResEnabled) Gold400 else Slate400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.super_res_toggle_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                            Text(
+                                text = stringResource(R.string.super_res_toggle_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = config.aiSuperResEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateShield { it.copy(aiSuperResEnabled = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Obsidian950,
+                            checkedTrackColor = Gold400,
+                        ),
+                        modifier = Modifier.testTag("timeline_ai_super_res_switch"),
+                    )
+                }
+
+                if (config.aiSuperResEnabled) {
+                    Text(
+                        text = stringResource(R.string.super_res_target_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate200,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VideoUpscaleTarget.entries.forEach { target ->
+                            val active = config.upscaleTarget == target
+                            Surface(
+                                color = if (active) GoldTintDark else Obsidian950,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    if (active) 1.4.dp else 1.dp,
+                                    if (active) Gold400 else PurpleBorder,
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        onUpdateShield { it.copy(aiSuperResEnabled = true, upscaleTarget = target) }
+                                    }
+                                    .testTag("timeline_upscale_target_${target.name}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = target.badge,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) Gold300 else PureWhite,
+                                    )
+                                    Text(
+                                        text = target.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) Gold400 else Slate400,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    ShieldLabeledSlider(
+                        label = stringResource(
+                            R.string.super_res_detail_label,
+                            (config.superResStrength * 100f).roundToInt(),
+                        ),
+                        valueText = "${(config.superResStrength * 100f).roundToInt()}%",
+                        value = config.superResStrength,
+                        valueRange = 0.20f..1.00f,
+                        onValueChange = { s ->
+                            onUpdateShield { it.copy(aiSuperResEnabled = true, superResStrength = s) }
+                        },
+                    )
+                    ShieldLabeledSlider(
+                        label = stringResource(
+                            R.string.super_res_deblock_label,
+                            (config.deblockDenoiseStrength * 100f).roundToInt(),
+                        ),
+                        valueText = "${(config.deblockDenoiseStrength * 100f).roundToInt()}%",
+                        value = config.deblockDenoiseStrength,
+                        valueRange = 0.00f..1.00f,
+                        onValueChange = { d ->
+                            onUpdateShield { it.copy(aiSuperResEnabled = true, deblockDenoiseStrength = d) }
+                        },
+                    )
+                }
+            }
+        }
 
         HorizontalDivider(color = PurpleBorder)
 

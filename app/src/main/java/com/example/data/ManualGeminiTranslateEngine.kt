@@ -7,6 +7,7 @@ import com.example.model.ManualAiPromptPreset
 import com.example.model.ManualGeminiParsedResult
 import com.example.model.ManualGeminiValidationStatus
 import com.example.model.ManualTranscriptLine
+import com.example.model.MAX_VIDEO_DURATION_MS
 import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
 import com.example.model.ScriptNarrativeTone
@@ -208,9 +209,9 @@ object ManualGeminiTranslateEngine {
         audioBuckets: List<AudioEnergyBucket> = emptyList(),
         contextSummary: String = "",
     ): List<ManualTranscriptLine> {
-        val safeDurationMs = durationMs.coerceIn(15_000L, 900_000L)
+        val safeDurationMs = durationMs.coerceIn(15_000L, MAX_VIDEO_DURATION_MS)
         val beatCount = LocalAutoRecapEngine.recommendedBeatCountForDuration(safeDurationMs)
-            .coerceIn(6, 36)
+            .coerceIn(6, 180)
         val stepMs = max(1_000L, safeDurationMs / beatCount)
         val avgEnergy = if (audioBuckets.isNotEmpty()) {
             audioBuckets.map { it.normalizedEnergy.toDouble() }.average().toFloat()
@@ -385,6 +386,34 @@ object ManualGeminiTranslateEngine {
                     append("$displayIdx. $speakerTag${line.text}\n")
                 }
             }
+        }.trimEnd()
+    }
+
+    fun buildStandaloneTopicPrompt(
+        topicOrNotes: String,
+        targetLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
+        narrativeTone: ScriptNarrativeTone = ScriptNarrativeTone.VIRAL_SUSPENSE,
+        promptPreset: ManualAiPromptPreset = ManualAiPromptPreset.RECAP,
+        characterGlossaryNotes: String = "",
+    ): String {
+        val langLabel = targetLanguage.promptName
+        val cleanTopic = topicOrNotes.trim().ifBlank { "Movie / Drama / Story Viral Recap" }
+        val cleanGlossary = characterGlossaryNotes.trim()
+        return buildString {
+            append("You are an expert $langLabel viral movie/story recap writer (${narrativeTone.shortLabel} tone).\n")
+            append("Mode: ${promptPreset.labelMm} (${promptPreset.badgeShort})\n")
+            append("Topic / Story Notes: $cleanTopic\n")
+            if (cleanGlossary.isNotEmpty()) {
+                append("Character Glossary / Extra Notes:\n$cleanGlossary\n")
+            }
+            append("\nOutput clean JSON with:\n")
+            append("{\n")
+            append("  \"title\": \"Best viral $langLabel hook title\",\n")
+            append("  \"titles\": [\"Hook 1\", \"Hook 2\", \"Hook 3\"],\n")
+            append("  \"caption\": \"Short 1-2 sentence social caption\",\n")
+            append("  \"hashtags\": [\"#MiniRecap\", \"#MovieRecap\"],\n")
+            append("  \"lines\": [\"1. natural spoken line 1\", \"2. natural spoken line 2\", \"...\"]\n")
+            append("}")
         }.trimEnd()
     }
 

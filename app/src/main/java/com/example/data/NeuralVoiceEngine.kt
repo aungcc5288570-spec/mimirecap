@@ -146,18 +146,55 @@ class NeuralVoiceEngine @JvmOverloads constructor(
 
         val cachedWav = cacheDir?.let { File(it, "nv6_$cacheKey.wav") }
         if (outWavFile != null && cachedWav != null && cachedWav.exists() && cachedWav.length() > 44L) {
-            outWavFile.parentFile?.mkdirs()
-            cachedWav.copyTo(outWavFile, overwrite = true)
-            return SynthesizedAudioFiles(wavFile = outWavFile, mp3File = null)
+            if (hasAudiblePcmSignal(cachedWav)) {
+                outWavFile.parentFile?.mkdirs()
+                cachedWav.copyTo(outWavFile, overwrite = true)
+                return SynthesizedAudioFiles(wavFile = outWavFile, mp3File = null)
+            } else {
+                runCatching { cachedWav.delete() }
+            }
         }
 
         val synthTargetFemale = (profile == BurmeseVoiceProfile.NILA)
+        val overallEmotion = if (config.voiceRealityEnabled) {
+            VoiceRealityEngine.detectSceneEmotion(cleaned, config.emotionPreset)
+        } else {
+            com.example.model.SceneEmotion.NARRATION
+        }
+        val overallTuning = if (config.voiceRealityEnabled) {
+            VoiceRealityEngine.computeProsodyTuning(overallEmotion, config.emotionExpressiveness)
+        } else {
+            VoiceRealityEngine.computeProsodyTuning(com.example.model.SceneEmotion.NARRATION, 0f)
+        }
         val paidSubChunks = EdgeFreeTtsClient.splitTextForFreeTts(cleaned, maxChars = 360)
             .ifEmpty { listOf(cleaned) }
         val paidResult = runCatching {
-            val pauseGap = ShortArray((NEURAL_PCM_SAMPLE_RATE * 90) / 1000)
+            val pauseGap = ShortArray((NEURAL_PCM_SAMPLE_RATE * overallTuning.pauseMsAfter) / 1000)
             val stitchedPaidPcm = mutableListOf<ShortArray>()
             for ((subIdx, subText) in paidSubChunks.withIndex()) {
+                val chunkEmotion = if (config.voiceRealityEnabled) {
+                    VoiceRealityEngine.detectSceneEmotion(subText, config.emotionPreset)
+                } else {
+                    com.example.model.SceneEmotion.NARRATION
+                }
+                val chunkTuning = if (config.voiceRealityEnabled) {
+                    VoiceRealityEngine.computeProsodyTuning(chunkEmotion, config.emotionExpressiveness)
+                } else {
+                    overallTuning
+                }
+                val expressiveRate = (speechRate * chunkTuning.rateMultiplier).coerceIn(0.65f, 1.50f)
+                val expressivePitch = (pitch * chunkTuning.pitchMultiplier).coerceIn(0.70f, 1.40f)
+                val expressiveGeminiStyle = VoiceRealityEngine.buildExpressiveActingStyle(
+                    baseStyle = config.geminiActingStyle,
+                    emotion = chunkEmotion,
+                    config = config,
+                )
+                val expressiveOpenAiStyle = VoiceRealityEngine.buildExpressiveActingStyle(
+                    baseStyle = config.openAiActingStyle,
+                    emotion = chunkEmotion,
+                    config = config,
+                )
+
                 var subBytes: ByteArray? = null
                 var subErr: Throwable? = null
                 for (attempt in 1..2) {
@@ -168,7 +205,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                                 apiKey = config.geminiApiKey.trim(),
                                 modelId = modelId,
                                 voiceName = activeVoiceId,
-                                actingStyle = config.geminiActingStyle,
+                                actingStyle = expressiveGeminiStyle,
                                 isFemale = synthTargetFemale,
                             )
                             NeuralVoiceEngineType.AZURE_NEURAL_MM -> synthesizeAzureWavBytes(
@@ -176,8 +213,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                                 apiKey = config.azureKey.trim(),
                                 region = config.azureRegion.trim(),
                                 voiceName = activeVoiceId,
-                                speechRate = speechRate,
-                                pitch = pitch,
+                                speechRate = expressiveRate,
+                                pitch = expressivePitch,
                             )
                             NeuralVoiceEngineType.ELEVENLABS -> synthesizeElevenLabsWavBytes(
                                 text = subText,
@@ -194,26 +231,28 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                                 text = subText,
                                 apiKey = config.openAiKey.trim(),
                                 voice = activeVoiceId,
-                                instructions = config.openAiActingStyle,
-                                speed = speechRate,
+                                instructions = expressiveOpenAiStyle,
+                                speed = expressiveRate,
                             )
                             NeuralVoiceEngineType.NARA_MINI -> synthesizeNaraMiniWavBytes(
                                 text = subText,
                                 voiceId = activeVoiceId,
-                                speechRate = speechRate,
+                                speechRate = expressiveRate,
                             )
                             NeuralVoiceEngineType.EDGE_TTS,
                             NeuralVoiceEngineType.DEVICE_TTS -> error("Unsupported")
                         }
                     }
-                    subBytes = attemptRes.getOrNull()
-                    if (subBytes != null && subBytes.size > 44) break
+                    subBytes = attemptRes.getOrNull()?.takeIf { hasAudiblePcmSignal(it) }
+                    if (subBytes != null) break
                     subErr = attemptRes.exceptionOrNull()
                 }
-                val validBytes = subBytes?.takeIf { it.size > 44 }
-                    ?: throw (subErr ?: IllegalStateException("Paid TTS empty audio on chunk ${subIdx + 1}"))
+                val validBytes = subBytes?.takeIf { hasAudiblePcmSignal(it) }
+                    ?: throw (subErr ?: IllegalStateException("TTS produced empty or silent audio on chunk ${subIdx + 1}"))
                 val parsed = PcmWavUtils.parseWavPcm(validBytes)
-                require(parsed.samplesMono.isNotEmpty()) { "Paid TTS decoded zero samples on chunk ${subIdx + 1}" }
+                require(parsed.samplesMono.isNotEmpty() && hasAudiblePcmSamples(parsed.samplesMono)) {
+                    "TTS decoded silent samples on chunk ${subIdx + 1}"
+                }
                 val uniform = if (parsed.sampleRate != NEURAL_PCM_SAMPLE_RATE) {
                     PcmWavUtils.resampleAndTimeScaleMono(
                         samples = parsed.samplesMono,
@@ -237,9 +276,20 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 block.copyInto(mergedMono, destinationOffset = cursor)
                 cursor += block.size
             }
-            val finalMono = if (config.isVoiceMasteringEnabled && mergedMono.isNotEmpty()) {
-                PcmWavUtils.masterVoicePcmMono(
+            val realityAppliedMono = if (config.voiceRealityEnabled && mergedMono.isNotEmpty()) {
+                VoiceRealityEngine.applyBreathingAndEmotionRealityMono(
                     samples = mergedMono,
+                    sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                    emotion = overallEmotion,
+                    breathingRealism = config.breathingRealism,
+                    expressiveness = config.emotionExpressiveness,
+                )
+            } else {
+                mergedMono
+            }
+            val finalMono = if ((config.autoLoudnessCompressorEnabled || config.softDeEsserEnabled) && realityAppliedMono.isNotEmpty()) {
+                PcmWavUtils.masterVoicePcmMono(
+                    samples = realityAppliedMono,
                     sampleRate = NEURAL_PCM_SAMPLE_RATE,
                     enableDeEsser = config.softDeEsserEnabled,
                     deEsserStrength = config.deEsserStrength,
@@ -247,8 +297,9 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     compressorStrength = config.compressorStrength,
                 )
             } else {
-                mergedMono
+                realityAppliedMono
             }
+            require(hasAudiblePcmSamples(finalMono)) { "Mastered voice PCM was silent" }
             val pcmBytes = ByteArray(finalMono.size * 2)
             for (i in finalMono.indices) {
                 val s = finalMono[i].toInt()
@@ -259,7 +310,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         }
 
         val synthBytes = paidResult.getOrNull()
-        if (synthBytes != null && synthBytes.size > 44) {
+        if (synthBytes != null && hasAudiblePcmSignal(synthBytes)) {
             val resolvedWav = outWavFile ?: File(cacheDir ?: File("."), "paid_$cacheKey.wav")
             resolvedWav.parentFile?.mkdirs()
             resolvedWav.writeBytes(synthBytes)
@@ -272,7 +323,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             return SynthesizedAudioFiles(wavFile = resolvedWav, mp3File = null)
         }
 
-        // Paid engine failed (e.g., Myanmar region / quota / key error) -> transparently route to Free Edge Neural TTS
+        // Paid or offline Nara engine failed/silent -> transparently route to Free Edge Neural TTS
         return synthesizeViaEdgeFreeBlocking(
             text = cleaned,
             outWavFile = outWavFile,
@@ -298,10 +349,22 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val targetIsFemale = (profile == BurmeseVoiceProfile.NILA)
         val edgeVoice = resolveFreeFallbackEdgeVoice(config, profile, text)
         val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(edgeVoice)
-        val effectiveRate = (speechRate * timbre.rateMultiplier).coerceIn(0.70f, 1.50f)
+        val overallEmotion = if (config.voiceRealityEnabled) {
+            VoiceRealityEngine.detectSceneEmotion(text, config.emotionPreset)
+        } else {
+            com.example.model.SceneEmotion.NARRATION
+        }
+        val overallTuning = if (config.voiceRealityEnabled) {
+            VoiceRealityEngine.computeProsodyTuning(overallEmotion, config.emotionExpressiveness)
+        } else {
+            VoiceRealityEngine.computeProsodyTuning(com.example.model.SceneEmotion.NARRATION, 0f)
+        }
+        val emotionAdjustedSpeechRate = (speechRate * overallTuning.rateMultiplier).coerceIn(0.65f, 1.50f)
+        val emotionAdjustedPitch = (pitch * overallTuning.pitchMultiplier).coerceIn(0.70f, 1.40f)
+        val effectiveRate = (emotionAdjustedSpeechRate * timbre.rateMultiplier).coerceIn(0.70f, 1.50f)
         val hasPersonaOrClone = edgeVoice.contains('#')
-        val desiredTotalPitch = (pitch * timbre.pitchMultiplier).coerceIn(0.56f, 1.38f)
-        val sentEdgeSsmlPitch = EdgeFreeTtsClient.computeEdgeSsmlPitch(edgeVoice, pitch)
+        val desiredTotalPitch = (emotionAdjustedPitch * timbre.pitchMultiplier).coerceIn(0.56f, 1.38f)
+        val sentEdgeSsmlPitch = EdgeFreeTtsClient.computeEdgeSsmlPitch(edgeVoice, emotionAdjustedPitch)
         val residualEdgeDspPitch = (desiredTotalPitch / sentEdgeSsmlPitch).coerceIn(0.58f, 1.38f)
 
         val ctx = context
@@ -309,18 +372,30 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             .ifEmpty { listOf(text.trim()) }
 
         // Decode & process EVERY sub-chunk individually so mixed Edge/Google frames never corrupt MediaExtractor
-        // and wide character pitch/EQ profiles apply cleanly without silent drops.
-        if (ctx != null && (outWavFile != null || textChunks.size > 1 || timbre.hasCustomEq || hasPersonaOrClone || !targetIsFemale || kotlin.math.abs(pitch - 1.0f) > 0.015f)) {
+        // and wide character pitch/EQ profiles + Emotion/Breathing reality apply cleanly without silent drops.
+        if (ctx != null && (outWavFile != null || textChunks.size > 1 || timbre.hasCustomEq || hasPersonaOrClone || !targetIsFemale || config.voiceRealityEnabled || kotlin.math.abs(emotionAdjustedPitch - 1.0f) > 0.015f)) {
             val effectiveOutWav = outWavFile ?: File(
                 cacheDir ?: outMp3File?.parentFile ?: File("."),
                 if (targetIsFemale) "edge_female_${System.nanoTime()}.wav" else "edge_male_${System.nanoTime()}.wav",
             )
-            val pauseGap = ShortArray((NEURAL_PCM_SAMPLE_RATE * 70) / 1000)
+            val pauseGap = ShortArray((NEURAL_PCM_SAMPLE_RATE * overallTuning.pauseMsAfter) / 1000)
             val chunkPcmList = mutableListOf<ShortArray>()
             val combinedMp3Out = if (outMp3File != null) java.io.ByteArrayOutputStream() else null
             var anyGoogleFallback = false
 
             for ((idx, subChunk) in textChunks.withIndex()) {
+                val subEmotion = if (config.voiceRealityEnabled) {
+                    VoiceRealityEngine.detectSceneEmotion(subChunk, config.emotionPreset)
+                } else {
+                    overallEmotion
+                }
+                val subTuning = if (config.voiceRealityEnabled) {
+                    VoiceRealityEngine.computeProsodyTuning(subEmotion, config.emotionExpressiveness)
+                } else {
+                    overallTuning
+                }
+                val subSpeechRate = (speechRate * subTuning.rateMultiplier).coerceIn(0.65f, 1.50f)
+                val subPitch = (pitch * subTuning.pitchMultiplier).coerceIn(0.70f, 1.40f)
                 val tmpMp3 = File(cacheDir ?: effectiveOutWav.parentFile ?: File("."), "edge_seg_${idx}_${System.nanoTime()}.mp3")
                 try {
                     val edgeAttempt = runCatching {
@@ -328,8 +403,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                             text = subChunk,
                             outMp3File = tmpMp3,
                             voiceName = edgeVoice,
-                            speechRate = speechRate,
-                            pitch = pitch,
+                            speechRate = subSpeechRate,
+                            pitch = subPitch,
                             cacheDir = cacheDir,
                         )
                         var decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
@@ -343,8 +418,8 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                             val freshResult = edgeFreeTts.synthesizeWithSourceBlocking(
                                 text = subChunk,
                                 voiceName = edgeVoice,
-                                speechRate = speechRate,
-                                pitch = pitch,
+                                speechRate = subSpeechRate,
+                                pitch = subPitch,
                             )
                             tmpMp3.writeBytes(freshResult.mp3Bytes)
                             edgeResult = EdgeSynthesizedFileResult(tmpMp3, freshResult.usedGoogleFallback)
@@ -474,10 +549,21 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 block.copyInto(stitchedMono, destinationOffset = cursor)
                 cursor += block.size
             }
-            val needsDspMastering = anyGoogleFallback || timbre.hasCustomEq || hasPersonaOrClone
-            val masteredMono = if (needsDspMastering && config.isVoiceMasteringEnabled) {
-                PcmWavUtils.masterVoicePcmMono(
+            val realityMono = if (config.voiceRealityEnabled) {
+                VoiceRealityEngine.applyBreathingAndEmotionRealityMono(
                     samples = stitchedMono,
+                    sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                    emotion = overallEmotion,
+                    breathingRealism = config.breathingRealism,
+                    expressiveness = config.emotionExpressiveness,
+                )
+            } else {
+                stitchedMono
+            }
+            val needsDspMastering = anyGoogleFallback || timbre.hasCustomEq || hasPersonaOrClone || config.voiceRealityEnabled
+            val masteredMono = if (needsDspMastering && (config.autoLoudnessCompressorEnabled || config.softDeEsserEnabled)) {
+                PcmWavUtils.masterVoicePcmMono(
+                    samples = realityMono,
                     sampleRate = NEURAL_PCM_SAMPLE_RATE,
                     enableDeEsser = config.softDeEsserEnabled,
                     deEsserStrength = config.deEsserStrength,
@@ -485,7 +571,10 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     compressorStrength = config.compressorStrength,
                 )
             } else {
-                stitchedMono
+                realityMono
+            }
+            require(hasAudiblePcmSamples(masteredMono)) {
+                "Synthesized Edge audio produced silent waveform"
             }
             val leBytes = ByteArray(masteredMono.size * 2)
             for (i in masteredMono.indices) {
@@ -533,29 +622,108 @@ class NeuralVoiceEngine @JvmOverloads constructor(
     }
 
     /**
+     * Synthesizes multi-language speech (`my`, `en`, `th`) for Multi-Language Dubbing Factory (#15).
+     * For Burmese, routes through [synthesizeToAudioFilesBlocking] so Cloned/Nara/Edge voices work identically.
+     * For English/Thai, uses Edge Read Aloud neural voices (`en-US-*`, `th-TH-*`) with Google TTS fallback.
+     */
+    fun synthesizeMultiLangAudioBlocking(
+        text: String,
+        languageCode: String,
+        preferredEdgeVoiceId: String,
+        outWavFile: File,
+        outMp3File: File? = null,
+        config: NeuralVoiceConfig,
+        profile: BurmeseVoiceProfile,
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+        cacheDir: File? = null,
+    ): SynthesizedAudioFiles {
+        val cleaned = text.trim()
+        require(cleaned.isNotEmpty()) { "Dubbing text must not be empty" }
+        val langLower = languageCode.trim().lowercase(Locale.US)
+        if (langLower.startsWith("my")) {
+            return synthesizeToAudioFilesBlocking(
+                text = cleaned,
+                outWavFile = outWavFile,
+                outMp3File = outMp3File,
+                config = config,
+                profile = profile,
+                speechRate = speechRate,
+                pitch = pitch,
+                cacheDir = cacheDir,
+            )
+        }
+
+        val ctx = context ?: error("Android context required to decode multi-language TTS audio")
+        val tmpMp3 = outMp3File ?: File(cacheDir ?: outWavFile.parentFile ?: File("."), "dub_tmp_${System.nanoTime()}.mp3")
+        val edgeResult = edgeFreeTts.synthesizeFileWithSourceBlocking(
+            text = cleaned,
+            outMp3File = tmpMp3,
+            voiceName = preferredEdgeVoiceId,
+            speechRate = speechRate.coerceIn(0.65f, 1.50f),
+            pitch = pitch.coerceIn(0.70f, 1.40f),
+            cacheDir = cacheDir,
+            strictEdgeOnly = false,
+            allowNonBurmeseLocale = true,
+        )
+        val decodedMono = AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
+            context = ctx,
+            sourceUri = Uri.fromFile(edgeResult.mp3File),
+            targetSampleRate = NEURAL_PCM_SAMPLE_RATE,
+        ) ?: error("Failed to decode $languageCode audio stream")
+        val processed = if (config.isVoiceMasteringEnabled && decodedMono.isNotEmpty()) {
+            PcmWavUtils.masterVoicePcmMono(
+                samples = decodedMono,
+                sampleRate = NEURAL_PCM_SAMPLE_RATE,
+                enableDeEsser = config.softDeEsserEnabled,
+                deEsserStrength = config.deEsserStrength,
+                enableCompressor = config.autoLoudnessCompressorEnabled,
+                compressorStrength = config.compressorStrength,
+            )
+        } else {
+            decodedMono
+        }
+        require(hasAudiblePcmSamples(processed)) { "Multi-language TTS audio was silent for $languageCode" }
+        val leBytes = ByteArray(processed.size * 2)
+        for (i in processed.indices) {
+            val s = processed[i].toInt()
+            leBytes[i * 2] = (s and 0xFF).toByte()
+            leBytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+        }
+        outWavFile.parentFile?.mkdirs()
+        outWavFile.writeBytes(wrapRawPcmAsWavBytes(leBytes, NEURAL_PCM_SAMPLE_RATE))
+        val validMp3 = outMp3File?.takeIf { it.exists() && it.length() > 128L }
+        return SynthesizedAudioFiles(wavFile = outWavFile, mp3File = validMp3)
+    }
+
+    /**
      * Zero-API-Key 1-Tap Local Voice Cloning.
-     * Extracts acoustic brightness/pitch, speaking cadence, and vocal warmth from the provided
-     * audio sample and generates a calibrated Free Edge Neural voice profile (`my-MM-ThihaNeural`
-     * or `my-MM-NilarNeural` + `#freeclone_...`) with 0 ElevenLabs key or cloud cost.
+     * Extracts voiced fundamental pitch (F0 via autocorrelation), speaking cadence, and spectral warmth
+     * from the provided audio/video sample and generates a calibrated Free Edge Neural voice profile
+     * (`my-MM-ThihaNeural` or `my-MM-NilarNeural` + `#freeclone_...`) with 0 ElevenLabs key or cloud cost.
      */
     fun cloneVoiceLocallyFreeBlocking(
         voiceName: String,
         audioBytes: ByteArray,
         preferMaleHint: Boolean? = null,
+        decodedMono16kOverride: ShortArray? = null,
     ): ClonedVoiceEntry {
         val cleanedName = voiceName.trim().ifBlank { "My Free Voice" }
-        require(audioBytes.isNotEmpty()) { "Voice sample file is empty" }
+        require(audioBytes.isNotEmpty() || (decodedMono16kOverride != null && decodedMono16kOverride.isNotEmpty())) {
+            "Voice sample file is empty"
+        }
 
-        val decodedSamples: ShortArray? = context?.let { ctx ->
+        val decodedSamples: ShortArray? = decodedMono16kOverride?.takeIf { it.isNotEmpty() } ?: context?.let { ctx ->
             var tempFile: File? = null
             try {
-                tempFile = File(ctx.cacheDir, "clone_probe_${System.nanoTime()}.mp3").apply {
+                tempFile = File(ctx.cacheDir, "clone_probe_${System.nanoTime()}.bin").apply {
                     writeBytes(audioBytes)
                 }
                 AndroidAudioCodecHelper.extractAndDecodeAudioToMono(
                     context = ctx,
                     sourceUri = Uri.fromFile(tempFile),
                     targetSampleRate = 16_000,
+                    maxDurationMs = 20_000L,
                 )
             } catch (_: Throwable) {
                 null
@@ -579,8 +747,21 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val asciiSlug = cleanedName.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]+"), "")
             .take(12)
+        val digestSource = if (audioBytes.isNotEmpty()) {
+            audioBytes.take(32_768).toByteArray()
+        } else {
+            val pcm = decodedSamples!!
+            val cap = minOf(pcm.size, 8_192)
+            ByteArray(cap * 2).also { out ->
+                for (i in 0 until cap) {
+                    val v = pcm[i].toInt()
+                    out[i * 2] = (v and 0xFF).toByte()
+                    out[i * 2 + 1] = ((v ushr 8) and 0xFF).toByte()
+                }
+            }
+        }
         val digestHex = MessageDigest.getInstance("SHA-256")
-            .digest(audioBytes.take(32_768).toByteArray())
+            .digest(digestSource)
             .take(4)
             .joinToString("") { "%02x".format(it) }
         val safeSlug = if (asciiSlug.isNotEmpty()) "${asciiSlug}_$digestHex" else "mm_$digestHex"
@@ -599,7 +780,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         )
     }
 
-    private fun extractLocalAcousticTimbre(
+    internal fun extractLocalAcousticTimbre(
         audioBytes: ByteArray,
         decodedMono16k: ShortArray?,
         voiceName: String,
@@ -608,8 +789,10 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val nameLower = voiceName.lowercase(Locale.US)
         val explicitNameMale = nameLower.contains("chan") || voiceName.contains("ချမ်း") ||
             voiceName.contains("ကို") || voiceName.contains("မောင်") ||
-            nameLower.contains("thiha") || nameLower.contains("male") || nameLower.contains("bro")
+            nameLower.contains("thiha") || nameLower.contains("banyar") ||
+            nameLower.contains("male") || nameLower.contains("bro")
         val explicitNameFemale = nameLower.contains("nilar") || nameLower.contains("nila") ||
+            nameLower.contains("shoon") || nameLower.contains("thazin") ||
             nameLower.contains("may") || nameLower.contains("su") ||
             voiceName.contains("မေ") || voiceName.contains("နီလာ") || voiceName.contains("စု") ||
             voiceName.contains("မမ") || nameLower.contains("female") || nameLower.contains("girl")
@@ -617,36 +800,98 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val brightnessNorm: Float
         val cadenceNorm: Float
         val detectedFemaleByAudio: Boolean?
+        val detectedPitchHz: Float?
 
         if (decodedMono16k != null && decodedMono16k.size >= 1_600) {
-            val limit = decodedMono16k.size.coerceAtMost(16_000 * 12)
-            var zeroCrossings = 0
-            var energySum = 0.0
-            var activeFrames = 0
-            val frameSize = 320 // 20ms @ 16kHz
+            val limit = decodedMono16k.size.coerceAtMost(16_000 * 20)
+            // Find adaptive RMS threshold from peak so quiet mics & loud studio audio both work
+            var peakAbs = 0
+            for (i in 0 until limit) {
+                val a = kotlin.math.abs(decodedMono16k[i].toInt())
+                if (a > peakAbs) peakAbs = a
+            }
+            val rmsThreshold = (peakAbs * 0.08).coerceIn(220.0, 1_400.0)
+
+            val frameSize = 480 // 30ms @ 16kHz
+            val hopSize = 320   // 20ms hop
             var frameCount = 0
-            for (offset in 0 until (limit - frameSize) step frameSize) {
+            var activeFrames = 0
+            var activeZcrSum = 0.0
+            val f0Candidates = ArrayList<Float>(128)
+
+            var offset = 0
+            while (offset + frameSize <= limit) {
                 var frameEnergy = 0.0
+                var zc = 0
                 for (i in offset until (offset + frameSize)) {
                     val s = decodedMono16k[i].toDouble()
                     frameEnergy += s * s
                     if (i > offset && ((decodedMono16k[i - 1] < 0 && decodedMono16k[i] >= 0) ||
                             (decodedMono16k[i - 1] >= 0 && decodedMono16k[i] < 0))
                     ) {
-                        zeroCrossings++
+                        zc++
                     }
                 }
                 val rms = kotlin.math.sqrt(frameEnergy / frameSize)
-                energySum += rms
-                if (rms > 650.0) activeFrames++
+                if (rms > rmsThreshold) {
+                    activeFrames++
+                    val frameZcrHz = (zc / 2.0) / (frameSize / 16_000.0)
+                    activeZcrSum += frameZcrHz
+
+                    // Autocorrelation F0 estimation (75 Hz .. 320 Hz -> lags 50 .. 213)
+                    var bestLag = -1
+                    var bestCorr = 0.38 // minimum periodicity threshold
+                    for (lag in 50..213) {
+                        var num = 0.0
+                        var denA = 0.0
+                        var denB = 0.0
+                        val winLen = frameSize - lag
+                        for (k in 0 until winLen) {
+                            val a = decodedMono16k[offset + k].toDouble()
+                            val b = decodedMono16k[offset + k + lag].toDouble()
+                            num += a * b
+                            denA += a * a
+                            denB += b * b
+                        }
+                        val denom = kotlin.math.sqrt(denA * denB)
+                        if (denom > 1.0) {
+                            val r = num / denom
+                            if (r > bestCorr) {
+                                bestCorr = r
+                                bestLag = lag
+                            }
+                        }
+                    }
+                    if (bestLag > 0) {
+                        f0Candidates += (16_000f / bestLag.toFloat())
+                    }
+                }
                 frameCount++
+                offset += hopSize
             }
-            val durationSec = limit / 16_000.0
-            val zcrHz = zeroCrossings / (2.0 * durationSec.coerceAtLeast(0.1))
-            val activeRatio = if (frameCount > 0) activeFrames.toFloat() / frameCount else 0.65f
-            brightnessNorm = ((zcrHz - 550.0) / 1400.0).toFloat().coerceIn(0f, 1f)
-            cadenceNorm = ((activeRatio - 0.35f) / 0.55f).coerceIn(0f, 1f)
-            detectedFemaleByAudio = zcrHz > 1_220.0
+
+            val medianF0 = if (f0Candidates.isNotEmpty()) {
+                f0Candidates.sort()
+                f0Candidates[f0Candidates.size / 2]
+            } else {
+                null
+            }
+            val avgActiveZcrHz = if (activeFrames > 0) activeZcrSum / activeFrames else 950.0
+            val activeRatio = if (frameCount > 0) activeFrames.toFloat() / frameCount else 0.62f
+
+            detectedPitchHz = medianF0
+            brightnessNorm = if (medianF0 != null) {
+                val f0Factor = ((medianF0 - 95f) / 145f).coerceIn(0f, 1f)
+                val zcrFactor = ((avgActiveZcrHz - 600.0) / 1_500.0).toFloat().coerceIn(0f, 1f)
+                (f0Factor * 0.65f + zcrFactor * 0.35f).coerceIn(0f, 1f)
+            } else {
+                ((avgActiveZcrHz - 600.0) / 1_500.0).toFloat().coerceIn(0f, 1f)
+            }
+            cadenceNorm = ((activeRatio - 0.30f) / 0.58f).coerceIn(0f, 1f)
+            detectedFemaleByAudio = when {
+                medianF0 != null -> medianF0 >= 166f
+                else -> avgActiveZcrHz > 1_260.0
+            }
         } else {
             // Pure-JVM fallback fingerprint from compressed byte variance & energy signature
             val sliceLen = audioBytes.size.coerceAtMost(24_576)
@@ -658,6 +903,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             brightnessNorm = ((avgDiff - 32f) / 64f).coerceIn(0f, 1f)
             cadenceNorm = ((audioBytes[sliceLen / 2].toInt() and 0xFF) / 255f).coerceIn(0f, 1f)
             detectedFemaleByAudio = null
+            detectedPitchHz = null
         }
 
         val isFemale = when {
@@ -667,18 +913,26 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             else -> detectedFemaleByAudio ?: false
         }
 
-        val pitch = if (isFemale) {
-            0.97f + (brightnessNorm * 0.09f)
+        val pitch = if (detectedPitchHz != null) {
+            if (isFemale) {
+                (detectedPitchHz / 205f).coerceIn(0.92f, 1.16f)
+            } else {
+                (detectedPitchHz / 128f).coerceIn(0.80f, 1.06f)
+            }
         } else {
-            0.86f + (brightnessNorm * 0.08f)
+            if (isFemale) {
+                0.97f + (brightnessNorm * 0.11f)
+            } else {
+                0.84f + (brightnessNorm * 0.12f)
+            }
         }
-        val rate = 0.92f + (cadenceNorm * 0.11f)
+        val rate = 0.90f + (cadenceNorm * 0.14f)
         val warmth = if (isFemale) {
-            0.8f + ((1f - brightnessNorm) * 1.6f)
+            0.8f + ((1f - brightnessNorm) * 2.0f)
         } else {
-            2.2f + ((1f - brightnessNorm) * 1.4f)
+            2.0f + ((1f - brightnessNorm) * 2.0f)
         }
-        val clarity = 0.9f + (brightnessNorm * 1.6f)
+        val clarity = 0.8f + (brightnessNorm * 2.0f)
 
         return AcousticTimbreFingerprint(
             isFemale = isFemale,
@@ -689,7 +943,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         )
     }
 
-    private data class AcousticTimbreFingerprint(
+    internal data class AcousticTimbreFingerprint(
         val isFemale: Boolean,
         val pitchMultiplier: Float,
         val rateMultiplier: Float,
@@ -931,12 +1185,17 @@ class NeuralVoiceEngine @JvmOverloads constructor(
         val synth = checkNotNull(naraMiniSynthesizer) {
             "Android Context is required for Nara Mini v1 offline ONNX engine"
         }
-        return kotlinx.coroutines.runBlocking {
-            synth.synthesizeToWavBytes(
-                voiceId = voiceId,
-                text = text,
-                speed = speechRate,
-            )
+        return try {
+            kotlinx.coroutines.runBlocking {
+                synth.synthesizeToWavBytes(
+                    voiceId = voiceId,
+                    text = text,
+                    speed = speechRate,
+                )
+            }
+        } catch (t: Throwable) {
+            if (t is java.util.concurrent.CancellationException) throw t
+            throw IllegalStateException("Nara Mini synthesis error: ${t.message ?: t.javaClass.simpleName}", t)
         }
     }
 
@@ -1302,6 +1561,111 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             val riff = String(bytes, 0, 4, Charsets.US_ASCII)
             val wave = String(bytes, 8, 4, Charsets.US_ASCII)
             return riff == "RIFF" && wave == "WAVE"
+        }
+
+        fun hasAudiblePcmSamples(samples: ShortArray): Boolean {
+            if (samples.isEmpty()) return false
+            var maxAbs = 0
+            for (sample in samples) {
+                val a = kotlin.math.abs(sample.toInt())
+                if (a > maxAbs) {
+                    maxAbs = a
+                    if (maxAbs >= 12) return true
+                }
+            }
+            return false
+        }
+
+        fun hasAudiblePcmSignal(wavBytes: ByteArray): Boolean {
+            if (!isValidPcmWavBytes(wavBytes) || wavBytes.size < 64) return false
+            val parsed = runCatching { PcmWavUtils.parseWavPcm(wavBytes) }.getOrNull() ?: return false
+            return hasAudiblePcmSamples(parsed.samplesMono)
+        }
+
+        fun hasAudiblePcmSignal(wavFile: File): Boolean {
+            if (!wavFile.exists() || !wavFile.isFile || wavFile.length() <= 64L) return false
+            return runCatching {
+                java.io.BufferedInputStream(wavFile.inputStream(), 16 * 1024).use { input ->
+                    val riffHeader = ByteArray(12)
+                    if (readFullyCount(input, riffHeader, 12) < 12) return false
+                    if (String(riffHeader, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                        String(riffHeader, 8, 4, Charsets.US_ASCII) != "WAVE"
+                    ) {
+                        return false
+                    }
+                    val subHeader = ByteArray(8)
+                    val chunkBuf = ByteArray(16 * 1024)
+                    var bitsPerSample = 16
+                    while (readFullyCount(input, subHeader, 8) == 8) {
+                        val id = String(subHeader, 0, 4, Charsets.US_ASCII)
+                        val chunkSize = ((subHeader[4].toInt() and 0xFF) or
+                            ((subHeader[5].toInt() and 0xFF) shl 8) or
+                            ((subHeader[6].toInt() and 0xFF) shl 16) or
+                            ((subHeader[7].toInt() and 0xFF) shl 24)).toLong().coerceAtLeast(0L)
+                        if (id == "fmt ") {
+                            val toRead = minOf(chunkSize, chunkBuf.size.toLong()).toInt()
+                            val got = readFullyCount(input, chunkBuf, toRead)
+                            if (got >= 16) {
+                                bitsPerSample = (chunkBuf[14].toInt() and 0xFF) or ((chunkBuf[15].toInt() and 0xFF) shl 8)
+                            }
+                            val skipRest = chunkSize - got + (chunkSize and 1L)
+                            if (skipRest > 0L) skipFullyBytes(input, skipRest)
+                            if (bitsPerSample != 16) return false
+                        } else if (id == "data") {
+                            var remaining = chunkSize
+                            var carryOddByte = -1
+                            while (remaining > 0L) {
+                                val want = minOf(remaining, chunkBuf.size.toLong()).toInt()
+                                val n = input.read(chunkBuf, 0, want)
+                                if (n <= 0) break
+                                var i = 0
+                                if (carryOddByte >= 0) {
+                                    val s = ((chunkBuf[0].toInt() shl 8) or (carryOddByte and 0xFF))
+                                    if (kotlin.math.abs(s) >= 12) return true
+                                    carryOddByte = -1
+                                    i = 1
+                                }
+                                while (i + 1 < n) {
+                                    val s = ((chunkBuf[i + 1].toInt() shl 8) or (chunkBuf[i].toInt() and 0xFF))
+                                    if (kotlin.math.abs(s) >= 12) return true
+                                    i += 2
+                                }
+                                if (i < n) {
+                                    carryOddByte = chunkBuf[i].toInt() and 0xFF
+                                }
+                                remaining -= n.toLong()
+                            }
+                            return false
+                        } else {
+                            skipFullyBytes(input, chunkSize + (chunkSize and 1L))
+                        }
+                    }
+                    false
+                }
+            }.getOrDefault(false)
+        }
+
+        private fun readFullyCount(input: java.io.InputStream, dest: ByteArray, len: Int): Int {
+            var total = 0
+            while (total < len) {
+                val n = input.read(dest, total, len - total)
+                if (n <= 0) break
+                total += n
+            }
+            return total
+        }
+
+        private fun skipFullyBytes(input: java.io.InputStream, bytesToSkip: Long) {
+            var rem = bytesToSkip
+            while (rem > 0L) {
+                val skipped = input.skip(rem)
+                if (skipped > 0L) {
+                    rem -= skipped
+                } else {
+                    if (input.read() < 0) break
+                    rem--
+                }
+            }
         }
 
         fun wrapRawPcmAsWavBytes(

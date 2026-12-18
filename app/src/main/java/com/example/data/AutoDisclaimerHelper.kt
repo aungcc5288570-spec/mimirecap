@@ -47,8 +47,8 @@ class SharedPreferencesDisclaimerStore(
     }
 
     private fun loadState(): AutoDisclaimerConfig {
-        val enabled = prefs.getBoolean(KEY_ENABLED, true)
-        val savedText = prefs.getString(KEY_TEXT, AutoDisclaimerConfig.DEFAULT_DISCLAIMER_TEXT)
+        val enabled = prefs.safeBoolean(KEY_ENABLED, true)
+        val savedText = prefs.safeString(KEY_TEXT, AutoDisclaimerConfig.DEFAULT_DISCLAIMER_TEXT)
             ?: AutoDisclaimerConfig.DEFAULT_DISCLAIMER_TEXT
         return AutoDisclaimerConfig(enabled = enabled, text = savedText)
     }

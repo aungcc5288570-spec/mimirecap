@@ -82,6 +82,11 @@ fun DashboardHomeSection(
     onOpenEpisodeSplitter: () -> Unit = {},
     onOpenViralPreCheck: () -> Unit = {},
     onOpenBatchAutoQueue: () -> Unit = {},
+    onOpenVideoSearch: () -> Unit = {},
+    onOpenAiPeakCut: () -> Unit = {},
+    onOpenTextToVoice: () -> Unit = { onToolSelected(DashboardTool.DUBBING) },
+    onOpenManualAi: () -> Unit = {},
+    onOpenComicPdfRecap: () -> Unit = {},
     savedDrafts: List<ProjectDraft> = emptyList(),
     onResumeDraft: (ProjectDraft) -> Unit = {},
     onOpenProjectsTab: () -> Unit = {},
@@ -92,8 +97,6 @@ fun DashboardHomeSection(
         DashboardTool.RECAP_TO_RECAP,
         DashboardTool.DUBBING,
         DashboardTool.SUBTITLES,
-        DashboardTool.SRT,
-        DashboardTool.DOWNLOAD,
     )
 
     Column(
@@ -209,6 +212,18 @@ fun DashboardHomeSection(
         NewsVideoFeaturedCard(
             appLanguage = appLanguage,
             onClick = { onToolSelected(DashboardTool.NEWS_VIDEO) },
+        )
+
+        // Quick Tools Hub Grid (အမြန်သုံး ကိရိယာများ — Video Search, Download, AI PeakCut, Splitter, SRT, TTS, Manual AI, Comic/PDF)
+        QuickToolsGridSection(
+            onOpenVideoSearch = onOpenVideoSearch,
+            onOpenDownload = { onToolSelected(DashboardTool.DOWNLOAD) },
+            onOpenAiPeakCut = onOpenAiPeakCut,
+            onOpenEpisodeSplitter = onOpenEpisodeSplitter,
+            onOpenSrtStudio = { onToolSelected(DashboardTool.SRT) },
+            onOpenTextToVoice = onOpenTextToVoice,
+            onOpenManualAi = onOpenManualAi,
+            onOpenComicPdfRecap = onOpenComicPdfRecap,
         )
 
         // Direct Studio Launcher: Video Timeline Editor
@@ -885,4 +900,239 @@ fun toolIcon(tool: DashboardTool): ImageVector = when (tool) {
     DashboardTool.SRT -> Icons.Rounded.Description
     DashboardTool.DOWNLOAD -> Icons.Rounded.Download
     DashboardTool.NEWS_VIDEO -> Icons.Rounded.Newspaper
+}
+
+private data class QuickToolEntry(
+    val id: String,
+    val titleRes: Int,
+    val descRes: Int,
+    val badgeRes: Int,
+    val isFreeBadge: Boolean,
+    val icon: ImageVector,
+    val iconTint: Color,
+    val iconBg: Color,
+    val footerRes: Int? = null,
+    val onClick: () -> Unit,
+)
+
+@Composable
+fun QuickToolsGridSection(
+    onOpenVideoSearch: () -> Unit,
+    onOpenDownload: () -> Unit,
+    onOpenAiPeakCut: () -> Unit,
+    onOpenEpisodeSplitter: () -> Unit,
+    onOpenSrtStudio: () -> Unit,
+    onOpenTextToVoice: () -> Unit,
+    onOpenManualAi: () -> Unit,
+    onOpenComicPdfRecap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val entries = listOf(
+        QuickToolEntry(
+            id = "video_search",
+            titleRes = R.string.quick_tool_video_search_title,
+            descRes = R.string.quick_tool_video_search_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = PurpleAccent300,
+            iconBg = PurpleTintDark,
+            footerRes = R.string.quick_tool_video_search_note,
+            onClick = onOpenVideoSearch,
+        ),
+        QuickToolEntry(
+            id = "download",
+            titleRes = R.string.quick_tool_download_title,
+            descRes = R.string.quick_tool_download_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.Download,
+            iconTint = Gold400,
+            iconBg = GoldTintDark,
+            onClick = onOpenDownload,
+        ),
+        QuickToolEntry(
+            id = "ai_peakcut",
+            titleRes = R.string.quick_tool_peakcut_title,
+            descRes = R.string.quick_tool_peakcut_desc,
+            badgeRes = R.string.quick_tool_free_wallet_badge,
+            isFreeBadge = false,
+            icon = Icons.Rounded.ContentCut,
+            iconTint = Gold400,
+            iconBg = GoldTintDark,
+            onClick = onOpenAiPeakCut,
+        ),
+        QuickToolEntry(
+            id = "splitter",
+            titleRes = R.string.quick_tool_splitter_title,
+            descRes = R.string.quick_tool_splitter_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.ContentCut,
+            iconTint = PurpleAccent300,
+            iconBg = PurpleTintDark,
+            onClick = onOpenEpisodeSplitter,
+        ),
+        QuickToolEntry(
+            id = "srt_studio",
+            titleRes = R.string.quick_tool_srt_title,
+            descRes = R.string.quick_tool_srt_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.Description,
+            iconTint = EmeraldSuccessDark,
+            iconBg = EmeraldTintDark,
+            onClick = onOpenSrtStudio,
+        ),
+        QuickToolEntry(
+            id = "text_to_voice",
+            titleRes = R.string.quick_tool_tts_title,
+            descRes = R.string.quick_tool_tts_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.RecordVoiceOver,
+            iconTint = PurpleAccent300,
+            iconBg = PurpleTintDark,
+            onClick = onOpenTextToVoice,
+        ),
+        QuickToolEntry(
+            id = "manual_ai",
+            titleRes = R.string.quick_tool_manual_ai_title,
+            descRes = R.string.quick_tool_manual_ai_desc,
+            badgeRes = R.string.quick_tool_free_badge,
+            isFreeBadge = true,
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = EmeraldSuccessDark,
+            iconBg = EmeraldTintDark,
+            onClick = onOpenManualAi,
+        ),
+        QuickToolEntry(
+            id = "comic_pdf",
+            titleRes = R.string.quick_tool_comic_pdf_title,
+            descRes = R.string.quick_tool_comic_pdf_desc,
+            badgeRes = R.string.quick_tool_free_wallet_badge,
+            isFreeBadge = false,
+            icon = Icons.Rounded.Movie,
+            iconTint = Gold400,
+            iconBg = GoldTintDark,
+            onClick = onOpenComicPdfRecap,
+        ),
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("quick_tools_grid_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.quick_tools_section_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = PureWhite,
+        )
+
+        entries.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                pair.forEach { item ->
+                    QuickToolCard(
+                        item = item,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolCard(
+    item: QuickToolEntry,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = PurpleCardSurface,
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = item.onClick)
+            .testTag("quick_tool_card_${item.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(item.iconBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = stringResource(item.titleRes),
+                        tint = item.iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Surface(
+                    color = if (item.isFreeBadge) EmeraldTintDark else PurpleTintDark,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (item.isFreeBadge) EmeraldSuccessDark.copy(alpha = 0.6f) else PurpleAccent400.copy(alpha = 0.6f),
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(item.badgeRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (item.isFreeBadge) EmeraldSuccessDark else Gold300,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = stringResource(item.titleRes),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(item.descRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate400,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            item.footerRes?.let { res ->
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold300,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

@@ -279,14 +279,14 @@ class GeminiRecapAiRepository(
             if (mapped.any { it.isNotBlank() }) mapped else emptyList()
         } else if (urlBodyText.isNotBlank()) {
             LongFormRecapEngine.splitLongTranscriptIntoChunks(urlBodyText, maxCharsPerChunk = maxCharsPerChunk)
-                .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
+                .take(windows.size.coerceAtLeast(1).coerceAtMost(90))
         } else {
             emptyList()
         }
 
         val textChunks = when {
             rawTextInput.isNotEmpty() -> LongFormRecapEngine.splitLongTranscriptIntoChunks(rawTextInput, maxCharsPerChunk = maxCharsPerChunk)
-                .take(windows.size.coerceAtLeast(1).coerceAtMost(4))
+                .take(windows.size.coerceAtLeast(1).coerceAtMost(90))
             urlWindowTexts.isNotEmpty() -> urlWindowTexts
             else -> emptyList()
         }
@@ -399,7 +399,7 @@ class GeminiRecapAiRepository(
             }
             perChunkParagraphs += paragraphs
         } else {
-            // Multi-window pipeline strictly capped at 15 minutes (900 seconds)
+            // Multi-window pipeline scaled cleanly up to 3 hours (10,800 seconds)
             val effectiveWindows = if (windows.size == totalSteps) {
                 windows
             } else {

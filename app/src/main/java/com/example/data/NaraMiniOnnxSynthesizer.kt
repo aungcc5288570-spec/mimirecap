@@ -45,7 +45,13 @@ class NaraMiniOnnxSynthesizer(
         }
     }
 
-    private val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+    private val env: OrtEnvironment by lazy {
+        try {
+            OrtEnvironment.getEnvironment()
+        } catch (t: Throwable) {
+            throw IllegalStateException("ONNX Runtime failed to initialize: ${t.message ?: t.javaClass.simpleName}", t)
+        }
+    }
     private val sessionCache = ConcurrentHashMap<String, CachedVoiceSessions>()
     private val synthesisMutex = Mutex()
 
@@ -79,45 +85,88 @@ class NaraMiniOnnxSynthesizer(
 
         synthesisMutex.withLock {
             val loaded = getOrLoadSessions(cleanVoice)
-            val chunks = NaraMiniTextProcessor.splitTextIntoSynthesisChunks(cleanText, maxChars = 200)
-            val allPcm = ArrayList<Short>()
-            val silenceGapSamples = (loaded.metadata.sampleRate * 0.085f).roundToInt()
+            val chunks = NaraMiniTextProcessor.splitTextIntoSynthesisChunks(cleanText, maxChars = 95)
+            val pcmChunks = ArrayList<ShortArray>(chunks.size * 2)
+            val silenceGap = ShortArray((loaded.metadata.sampleRate * 0.085f).roundToInt().coerceAtLeast(0))
+            var totalSamples = 0
+            var hasAudibleSample = false
+            var lastChunkError: Throwable? = null
 
-            chunks.forEachIndexed { idx, chunkText ->
-                val phonemes = NaraMiniTextProcessor.textToPhonemes(
-                    text = chunkText,
-                    externalLexicon = loaded.externalLexicon,
-                )
-                val tokenIds = NaraMiniTextProcessor.tokenizePhonemes(
-                    phonemes = phonemes,
-                    vocab = loaded.metadata.vocab,
-                )
-                if (tokenIds.size <= 2) return@forEachIndexed
+            try {
+                chunks.forEachIndexed { idx, chunkText ->
+                    val phonemes = NaraMiniTextProcessor.textToPhonemes(
+                        text = chunkText,
+                        externalLexicon = loaded.externalLexicon,
+                    )
+                    var tokenIds = NaraMiniTextProcessor.tokenizePhonemes(
+                        phonemes = phonemes,
+                        vocab = loaded.metadata.vocab,
+                        maxTokenId = loaded.metadata.maxVocabId,
+                    )
+                    if (tokenIds.size <= 2) {
+                        val fallbackPhonemes = buildReadableFallbackPhonemes(chunkText)
+                        if (fallbackPhonemes.isNotEmpty()) {
+                            tokenIds = NaraMiniTextProcessor.tokenizePhonemes(
+                                phonemes = fallbackPhonemes,
+                                vocab = loaded.metadata.vocab,
+                                maxTokenId = loaded.metadata.maxVocabId,
+                            )
+                        }
+                    }
+                    if (tokenIds.size <= 2) return@forEachIndexed
 
-                val rawFloatWave = runKokoroGraph(
-                    loaded = loaded,
-                    tokenIds = tokenIds,
-                    speed = speed.coerceIn(0.65f, 1.45f),
-                )
-                if (rawFloatWave.isNotEmpty()) {
-                    val chunkPcm = floatWaveToNormalizedPcm16(rawFloatWave)
-                    for (s in chunkPcm) allPcm += s
-                    if (idx < chunks.lastIndex) {
-                        repeat(silenceGapSamples) { allPcm += 0 }
+                    val rawFloatWave = try {
+                        runKokoroGraph(
+                            loaded = loaded,
+                            tokenIds = tokenIds,
+                            speed = speed.coerceIn(0.65f, 1.45f),
+                        )
+                    } catch (t: Throwable) {
+                        lastChunkError = t
+                        closeVoice(cleanVoice)
+                        throw IllegalStateException(
+                            "Nara Mini inference failed for voice $cleanVoice: ${t.message ?: t.javaClass.simpleName}",
+                            t,
+                        )
+                    }
+                    if (rawFloatWave.isNotEmpty()) {
+                        val chunkPcm = floatWaveToNormalizedPcm16(rawFloatWave)
+                        if (chunkPcm.isNotEmpty()) {
+                            if (!hasAudibleSample && hasAudiblePcm(chunkPcm)) {
+                                hasAudibleSample = true
+                            }
+                            pcmChunks += chunkPcm
+                            totalSamples += chunkPcm.size
+                            if (idx < chunks.lastIndex && silenceGap.isNotEmpty()) {
+                                pcmChunks += silenceGap
+                                totalSamples += silenceGap.size
+                            }
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                closeVoice(cleanVoice)
+                throw t
             }
 
-            require(allPcm.isNotEmpty()) {
-                "Nara Mini produced empty waveform for voice $cleanVoice"
+            if (totalSamples == 0 && lastChunkError != null) {
+                throw lastChunkError!!
+            }
+            require(totalSamples > 0) {
+                "Nara Mini produced empty/silent waveform for voice $cleanVoice"
+            }
+            require(hasAudibleSample) {
+                "Nara Mini produced dead-silent audio for voice $cleanVoice"
             }
 
-            val pcmArray = allPcm.toShortArray()
-            val rawLeBytes = ByteArray(pcmArray.size * 2)
-            for (i in pcmArray.indices) {
-                val sample = pcmArray[i].toInt()
-                rawLeBytes[i * 2] = (sample and 0xFF).toByte()
-                rawLeBytes[i * 2 + 1] = ((sample ushr 8) and 0xFF).toByte()
+            val rawLeBytes = ByteArray(totalSamples * 2)
+            var outByteIdx = 0
+            for (chunk in pcmChunks) {
+                for (i in chunk.indices) {
+                    val sample = chunk[i].toInt()
+                    rawLeBytes[outByteIdx++] = (sample and 0xFF).toByte()
+                    rawLeBytes[outByteIdx++] = ((sample ushr 8) and 0xFF).toByte()
+                }
             }
             NeuralVoiceEngine.wrapRawPcmAsWavBytes(
                 rawPcmLeBytes = rawLeBytes,
@@ -131,31 +180,59 @@ class NaraMiniOnnxSynthesizer(
 
         val artifacts = modelManager.resolveArtifacts(voiceId)
         check(artifacts.isComplete) {
-            "Nara Mini voice '$voiceId' is not downloaded yet"
+            "Nara Mini voice '$voiceId' is not downloaded or incomplete"
         }
 
-        val voiceJsonText = artifacts.voiceJsonFile!!.readText()
+        val voiceJsonFile = checkNotNull(artifacts.voiceJsonFile) {
+            "Nara Mini voice '$voiceId' is missing voice.json metadata"
+        }
+        val voiceJsonText = voiceJsonFile.readText()
         val configJsonText = artifacts.configJsonFile?.takeIf { it.exists() }?.readText()
-        val metadata = NaraMiniTextProcessor.parseVoiceMetadata(
-            voiceId = voiceId,
-            voiceJsonText = voiceJsonText,
-            configJsonText = configJsonText,
-        )
+        val metadata = try {
+            NaraMiniTextProcessor.parseVoiceMetadata(
+                voiceId = voiceId,
+                voiceJsonText = voiceJsonText,
+                configJsonText = configJsonText,
+            )
+        } catch (t: Throwable) {
+            modelManager.invalidateCorruptVoice(voiceId)
+            throw IllegalStateException("Corrupt voice.json for '$voiceId': ${t.message}", t)
+        }
         val lexicon = NaraMiniTextProcessor.loadExternalLexicon(artifacts.rootRepoDir)
 
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(2)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        var opts: OrtSession.SessionOptions? = null
+        var encoderSession: OrtSession? = null
+        var decoderSession: OrtSession? = null
+        var monolithicSession: OrtSession? = null
+        try {
+            opts = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(2)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            }
+            encoderSession = artifacts.encoderFile?.let { env.createSession(it.absolutePath, opts) }
+            decoderSession = artifacts.decoderFile?.let { env.createSession(it.absolutePath, opts) }
+            monolithicSession = if (encoderSession == null || decoderSession == null) {
+                artifacts.monolithicModelFile?.let { env.createSession(it.absolutePath, opts) }
+            } else {
+                null
+            }
+            check(monolithicSession != null || (encoderSession != null && decoderSession != null)) {
+                "Nara Mini ONNX graph missing encoder/decoder or monolithic model for '$voiceId'"
+            }
+        } catch (t: Throwable) {
+            runCatching { encoderSession?.close() }
+            runCatching { decoderSession?.close() }
+            runCatching { monolithicSession?.close() }
+            if (t.message?.contains("invalid", ignoreCase = true) == true ||
+                t.message?.contains("protobuf", ignoreCase = true) == true ||
+                t.message?.contains("corrupt", ignoreCase = true) == true
+            ) {
+                modelManager.invalidateCorruptVoice(voiceId)
+            }
+            throw IllegalStateException("Failed to load Nara Mini ONNX model for '$voiceId': ${t.message}", t)
+        } finally {
+            runCatching { opts?.close() }
         }
-
-        val encoderSession = artifacts.encoderFile?.let { env.createSession(it.absolutePath, opts) }
-        val decoderSession = artifacts.decoderFile?.let { env.createSession(it.absolutePath, opts) }
-        val monolithicSession = if (encoderSession == null || decoderSession == null) {
-            artifacts.monolithicModelFile?.let { env.createSession(it.absolutePath, opts) }
-        } else {
-            null
-        }
-        opts.close()
 
         val created = CachedVoiceSessions(
             voiceId = voiceId,
@@ -289,6 +366,12 @@ class NaraMiniOnnxSynthesizer(
                                 decInputs[inName] = it
                             }
                         }
+                        lower.contains("mask") -> {
+                            val seqLen = alignedAsrTensor?.second?.getOrNull(2)?.toInt() ?: tokenIds.size
+                            val t = createMaskTensor(nodeInfo.info as? TensorInfo, seqLen.coerceAtLeast(1))
+                            decTensors += t
+                            decInputs[inName] = t
+                        }
                     }
                 }
 
@@ -315,6 +398,9 @@ class NaraMiniOnnxSynthesizer(
             val lower = name.lowercase(Locale.US)
             val tensorInfo = nodeInfo.info as? TensorInfo
             val tensor = when {
+                lower.contains("mask") -> {
+                    createMaskTensor(tensorInfo, tokenIds.size)
+                }
                 lower.contains("token") || lower.contains("input_ids") || lower == "x" || lower == "ids" -> {
                     createTokenTensor(tensorInfo, tokenIds)
                 }
@@ -327,12 +413,39 @@ class NaraMiniOnnxSynthesizer(
                 lower.contains("length") || lower.contains("len") -> {
                     createScalarIntOrLongTensor(tensorInfo, tokenIds.size.toLong())
                 }
+                lower.contains("speaker") || lower.contains("sid") || lower.contains("voice_id") -> {
+                    createScalarIntOrLongTensor(tensorInfo, 0L)
+                }
                 else -> continue
             }
             tensorsToClose += tensor
             inputs[name] = tensor
         }
         return inputs
+    }
+
+    private fun createMaskTensor(info: TensorInfo?, seqLen: Int): OnnxTensor {
+        val safeLen = seqLen.coerceAtLeast(1)
+        val rank = info?.shape?.size ?: 2
+        val shape = if (rank == 1) longArrayOf(safeLen.toLong()) else longArrayOf(1L, safeLen.toLong())
+        return when (info?.type) {
+            OnnxJavaType.BOOL -> {
+                if (rank == 1) {
+                    OnnxTensor.createTensor(env, BooleanArray(safeLen) { true })
+                } else {
+                    OnnxTensor.createTensor(env, arrayOf(BooleanArray(safeLen) { true }))
+                }
+            }
+            OnnxJavaType.FLOAT -> {
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(FloatArray(safeLen) { 1f }), shape)
+            }
+            OnnxJavaType.INT32 -> {
+                OnnxTensor.createTensor(env, IntBuffer.wrap(IntArray(safeLen) { 1 }), shape)
+            }
+            else -> {
+                OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(safeLen) { 1L }), shape)
+            }
+        }
     }
 
     private fun createTokenTensor(info: TensorInfo?, tokenIds: LongArray): OnnxTensor {
@@ -400,6 +513,7 @@ class NaraMiniOnnxSynthesizer(
         if (tShape.size != 3) return null
         val dim1 = tShape[1].toInt()
         val dim2 = tShape[2].toInt()
+        if (dim1 <= 0 || dim2 <= 0) return null
         val durations = readIntDurations(predDur)
         if (durations.isEmpty()) return null
 
@@ -408,7 +522,9 @@ class NaraMiniOnnxSynthesizer(
         val isChannelsFirst = dim2 == durations.size && dim1 != durations.size
         val seqLen = if (isChannelsFirst) dim2 else dim1
         val channels = if (isChannelsFirst) dim1 else dim2
-        val totalFrames = durations.take(seqLen).sum().coerceAtLeast(1)
+        if (seqLen <= 0 || channels <= 0 || rawData.size < channels * seqLen) return null
+        val totalFrames = durations.take(seqLen).sum().coerceIn(1, MAX_ALIGNED_FRAMES)
+        if (channels.toLong() * totalFrames.toLong() > MAX_ALIGNED_ELEMENTS) return null
 
         // Kokoro decoder expects ASR as [1, C, totalFrames]
         val aligned = FloatArray(channels * totalFrames)
@@ -418,12 +534,15 @@ class NaraMiniOnnxSynthesizer(
             repeat(rep) {
                 if (frameIdx < totalFrames) {
                     for (c in 0 until channels) {
-                        val srcVal = if (isChannelsFirst) {
-                            rawData[c * seqLen + tokenIdx]
+                        val srcIdx = if (isChannelsFirst) {
+                            c * seqLen + tokenIdx
                         } else {
-                            rawData[tokenIdx * channels + c]
+                            tokenIdx * channels + c
                         }
-                        aligned[c * totalFrames + frameIdx] = srcVal
+                        if (srcIdx in rawData.indices) {
+                            val v = rawData[srcIdx]
+                            aligned[c * totalFrames + frameIdx] = if (v.isFinite()) v else 0f
+                        }
                     }
                     frameIdx++
                 }
@@ -467,35 +586,72 @@ class NaraMiniOnnxSynthesizer(
             }
             else -> {
                 val fb = tensor.floatBuffer ?: return IntArray(0)
-                IntArray(fb.remaining()) { fb.get().roundToInt().coerceIn(0, 200) }
+                IntArray(fb.remaining()) {
+                    val v = fb.get()
+                    if (v.isFinite()) v.roundToInt().coerceIn(0, 200) else 0
+                }
             }
         }
     }
 
     private fun normalizeStyle256(raw: FloatArray): FloatArray {
-        if (raw.size == 256) return raw
-        return FloatArray(256) { idx -> raw.getOrElse(idx) { 0f } }
+        val sanitized = FloatArray(256) { idx ->
+            val v = raw.getOrElse(idx) { 0f }
+            if (v.isFinite()) v else 0f
+        }
+        return sanitized
     }
 
-    private fun floatWaveToNormalizedPcm16(wave: FloatArray): ShortArray {
-        if (wave.isEmpty()) return ShortArray(0)
-        var peak = 0f
-        for (sample in wave) {
-            val a = abs(sample)
-            if (a > peak) peak = a
-        }
-        val gain = if (peak > 0.96f) 0.94f / peak else 1.0f
-        val pcm = ShortArray(wave.size)
-        val fadeSamples = minOf(120, wave.size / 6)
-        for (i in wave.indices) {
-            var s = (wave[i] * gain).coerceIn(-1f, 1f)
-            if (fadeSamples > 0) {
-                if (i < fadeSamples) s *= (i.toFloat() / fadeSamples.toFloat())
-                val tailIdx = wave.lastIndex - i
-                if (tailIdx < fadeSamples) s *= (tailIdx.toFloat() / fadeSamples.toFloat())
+    companion object {
+        private const val MAX_ALIGNED_FRAMES = 12_000
+        private const val MAX_ALIGNED_ELEMENTS = 16_000_000L
+
+        internal fun floatWaveToNormalizedPcm16(wave: FloatArray): ShortArray {
+            if (wave.isEmpty()) return ShortArray(0)
+            var peak = 0f
+            for (sample in wave) {
+                if (!sample.isFinite()) continue
+                val a = abs(sample)
+                if (a > peak) peak = a
             }
-            pcm[i] = (s * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            if (peak < 1e-4f || !peak.isFinite()) {
+                return ShortArray(0)
+            }
+            val gain = if (peak > 0.96f) 0.94f / peak else 1.0f
+            val pcm = ShortArray(wave.size)
+            val fadeSamples = minOf(120, wave.size / 6)
+            for (i in wave.indices) {
+                val clean = if (wave[i].isFinite()) wave[i] else 0f
+                var s = (clean * gain).coerceIn(-1f, 1f)
+                if (fadeSamples > 0) {
+                    if (i < fadeSamples) s *= (i.toFloat() / fadeSamples.toFloat())
+                    val tailIdx = wave.lastIndex - i
+                    if (tailIdx < fadeSamples) s *= (tailIdx.toFloat() / fadeSamples.toFloat())
+                }
+                pcm[i] = (s * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+            return pcm
         }
-        return pcm
+
+        internal fun hasAudiblePcm(pcm: ShortArray): Boolean {
+            if (pcm.isEmpty()) return false
+            var maxAbs = 0
+            for (s in pcm) {
+                val a = abs(s.toInt())
+                if (a > maxAbs) {
+                    maxAbs = a
+                    if (maxAbs >= 16) return true
+                }
+            }
+            return false
+        }
+
+        internal fun buildReadableFallbackPhonemes(rawText: String): String {
+            val letters = rawText.filter { it.isLetterOrDigit() }
+            if (letters.isEmpty()) return ""
+            return "a " + letters.take(24).map { ch ->
+                if (ch in 'a'..'z' || ch in 'A'..'Z') ch.lowercaseChar() else 'a'
+            }.joinToString(" ")
+        }
     }
 }

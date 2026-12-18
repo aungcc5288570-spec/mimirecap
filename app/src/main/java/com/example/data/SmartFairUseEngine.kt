@@ -417,16 +417,16 @@ class SharedPreferencesSmartFairUseStore(
     }
 
     private fun loadState(): SmartFairUseConfig {
-        val platformName = prefs.getString(KEY_PLATFORM, FairUsePlatformTarget.YOUTUBE.name)
+        val platformName = prefs.safeString(KEY_PLATFORM, FairUsePlatformTarget.YOUTUBE.name)
         val platform = FairUsePlatformTarget.entries.firstOrNull { it.name == platformName }
             ?: FairUsePlatformTarget.YOUTUBE
         return SmartFairUseConfig(
-            enabled = prefs.getBoolean(KEY_ENABLED, true),
+            enabled = prefs.safeBoolean(KEY_ENABLED, true),
             platform = platform,
-            originalWorkTitle = prefs.getString(KEY_WORK_TITLE, "").orEmpty(),
-            originalCreatorOrStudio = prefs.getString(KEY_CREATOR, "").orEmpty(),
-            autoSliceShortClips = prefs.getBoolean(KEY_AUTO_SLICE, true),
-            lowerRawMovieAudio = prefs.getBoolean(KEY_LOWER_AUDIO, true),
+            originalWorkTitle = prefs.safeString(KEY_WORK_TITLE, "").orEmpty(),
+            originalCreatorOrStudio = prefs.safeString(KEY_CREATOR, "").orEmpty(),
+            autoSliceShortClips = prefs.safeBoolean(KEY_AUTO_SLICE, true),
+            lowerRawMovieAudio = prefs.safeBoolean(KEY_LOWER_AUDIO, true),
         )
     }
 

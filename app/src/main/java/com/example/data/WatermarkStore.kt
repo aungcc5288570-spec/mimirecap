@@ -80,24 +80,24 @@ class SharedPreferencesWatermarkStore(
     }
 
     private fun loadState(): WatermarkConfig {
-        val posName = prefs.getString(KEY_POSITION, WatermarkPosition.TOP_RIGHT.name)
+        val posName = prefs.safeString(KEY_POSITION, WatermarkPosition.TOP_RIGHT.name)
         val position = WatermarkPosition.entries.firstOrNull { it.name == posName }
             ?: WatermarkPosition.TOP_RIGHT
-        val savedLogo = prefs.getString(KEY_LOGO_URI, null)?.takeIf { uriStr ->
+        val savedLogo = prefs.safeString(KEY_LOGO_URI, null)?.takeIf { uriStr ->
             if (uriStr.startsWith("file://")) {
-                val f = Uri.parse(uriStr).path?.let(::File)
+                val f = runCatching { Uri.parse(uriStr).path?.let(::File) }.getOrNull()
                 f != null && f.exists()
             } else {
                 true
             }
         }
         return WatermarkConfig(
-            enabled = prefs.getBoolean(KEY_ENABLED, false),
-            text = prefs.getString(KEY_TEXT, "@MiniRecap") ?: "@MiniRecap",
+            enabled = prefs.safeBoolean(KEY_ENABLED, false),
+            text = prefs.safeString(KEY_TEXT, "@MiniRecap") ?: "@MiniRecap",
             logoUriString = savedLogo,
             position = position,
-            opacity = prefs.getFloat(KEY_OPACITY, 0.82f).coerceIn(0.2f, 1.0f),
-            scale = prefs.getFloat(KEY_SCALE, 1.0f).coerceIn(0.6f, 1.6f),
+            opacity = prefs.safeFloat(KEY_OPACITY, 0.82f).coerceIn(0.2f, 1.0f),
+            scale = prefs.safeFloat(KEY_SCALE, 1.0f).coerceIn(0.6f, 1.6f),
         )
     }
 

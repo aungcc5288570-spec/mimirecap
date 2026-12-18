@@ -194,20 +194,20 @@ class SharedPreferencesHardsubMaskStore(
     }
 
     private fun loadState(): HardsubMaskConfig {
-        val modeName = prefs.getString(KEY_MODE, HardsubMaskMode.BLUR_MASK.name)
+        val modeName = prefs.safeString(KEY_MODE, HardsubMaskMode.BLUR_MASK.name)
         val mode = HardsubMaskMode.entries.firstOrNull { it.name == modeName }
             ?: HardsubMaskMode.BLUR_MASK
         return HardsubMaskEngine.sanitizeConfig(
             HardsubMaskConfig(
-                enabled = prefs.getBoolean(KEY_ENABLED, false),
+                enabled = prefs.safeBoolean(KEY_ENABLED, false),
                 mode = mode,
-                centerXFraction = prefs.getFloat(KEY_CENTER_X, 0.50f),
-                centerYFraction = prefs.getFloat(KEY_CENTER_Y, 0.85f),
-                widthFraction = prefs.getFloat(KEY_WIDTH, 0.88f),
-                heightFraction = prefs.getFloat(KEY_HEIGHT, 0.14f),
-                intensity = prefs.getFloat(KEY_INTENSITY, 0.85f),
-                cornerRadiusDp = prefs.getFloat(KEY_RADIUS, 10f),
-                tintColorArgb = prefs.getLong(KEY_TINT_COLOR, 0xE6090711L),
+                centerXFraction = prefs.safeFloat(KEY_CENTER_X, 0.50f),
+                centerYFraction = prefs.safeFloat(KEY_CENTER_Y, 0.85f),
+                widthFraction = prefs.safeFloat(KEY_WIDTH, 0.88f),
+                heightFraction = prefs.safeFloat(KEY_HEIGHT, 0.14f),
+                intensity = prefs.safeFloat(KEY_INTENSITY, 0.85f),
+                cornerRadiusDp = prefs.safeFloat(KEY_RADIUS, 10f),
+                tintColorArgb = prefs.safeLong(KEY_TINT_COLOR, 0xE6090711L),
             )
         )
     }

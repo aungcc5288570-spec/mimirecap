@@ -26,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.NaraVoiceDownloadState
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClonedVoiceEntry
 import com.example.model.NeuralVoiceConfig
+import com.example.model.NeuralVoiceEngineType
 import com.example.model.TtsPlaybackState
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.CrimsonTintDark
@@ -83,12 +86,31 @@ fun BurmeseTextTtsPlayerBar(
     isNaraFallbackReady: Boolean = false,
     naraDownloadState: NaraVoiceDownloadState? = null,
     onDownloadNaraOffline: ((String) -> Unit)? = null,
+    neuralVoiceConfig: NeuralVoiceConfig? = null,
+    onSelectClonedVoice: ((ClonedVoiceEntry) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val selectedVoiceLabel = when (selectedVoice) {
-        BurmeseVoiceProfile.THIHA -> stringResource(R.string.tts_voice_dropdown_thiha)
-        BurmeseVoiceProfile.NILA -> stringResource(R.string.tts_voice_dropdown_nilar)
+    val activeClone = remember(neuralVoiceConfig) {
+        neuralVoiceConfig?.clonedVoices?.firstOrNull { clone ->
+            when (clone.provider) {
+                NeuralVoiceEngineType.EDGE_TTS ->
+                    neuralVoiceConfig.engine == NeuralVoiceEngineType.EDGE_TTS &&
+                        neuralVoiceConfig.edgeVoiceName == clone.voiceId
+                NeuralVoiceEngineType.ELEVENLABS ->
+                    neuralVoiceConfig.engine == NeuralVoiceEngineType.ELEVENLABS &&
+                        neuralVoiceConfig.elevenLabsVoiceId == clone.voiceId
+                NeuralVoiceEngineType.FISH_AUDIO ->
+                    neuralVoiceConfig.engine == NeuralVoiceEngineType.FISH_AUDIO &&
+                        neuralVoiceConfig.fishReferenceId == clone.voiceId
+                else -> false
+            }
+        }
+    }
+    val selectedVoiceLabel = when {
+        activeClone != null -> "🎙️ ${activeClone.name}"
+        selectedVoice == BurmeseVoiceProfile.THIHA -> stringResource(R.string.tts_voice_dropdown_thiha)
+        else -> stringResource(R.string.tts_voice_dropdown_nilar)
     }
     val recommendedNaraVoice = if (selectedVoice == BurmeseVoiceProfile.NILA) {
         NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE
@@ -229,6 +251,52 @@ fun BurmeseTextTtsPlayerBar(
                         },
                         modifier = Modifier.testTag("voice_dropdown_item_nilar"),
                     )
+
+                    val clonedVoices = neuralVoiceConfig?.clonedVoices.orEmpty()
+                    if (clonedVoices.isNotEmpty() && onSelectClonedVoice != null) {
+                        HorizontalDivider(color = PurpleBorder)
+                        clonedVoices.forEach { clone ->
+                            val isSelectedClone = activeClone?.voiceId == clone.voiceId
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = "🎙️ ${clone.name}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isSelectedClone) Gold300 else PureWhite,
+                                        )
+                                        Text(
+                                            text = if (clone.provider == NeuralVoiceEngineType.EDGE_TTS) {
+                                                "Cloned Voice (Free)"
+                                            } else {
+                                                "${clone.provider.displayName} Clone"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Slate400,
+                                        )
+                                    }
+                                },
+                                trailingIcon = if (isSelectedClone) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Gold400,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onSelectClonedVoice(clone)
+                                },
+                                modifier = Modifier.testTag("voice_dropdown_clone_${clone.voiceId.take(18)}"),
+                            )
+                        }
+                    }
                 }
             }
 

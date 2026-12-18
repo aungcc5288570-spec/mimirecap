@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -67,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -86,6 +88,7 @@ import com.example.R
 import com.example.data.AndroidAudioCodecHelper
 import com.example.data.BgmMixerEngine
 import com.example.data.SrtFormatter
+import com.example.data.UrlVideoDownloader
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.ClimaxIntroPlan
@@ -115,9 +118,14 @@ import com.example.ui.theme.PurpleCardSurface
 import com.example.ui.theme.PurpleTintDark
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1013,12 +1021,17 @@ private fun SyncedTimelinePreviewCard(
     onTickCueCheck: (Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val playerScope = rememberCoroutineScope()
+    val videoDisposed = remember(selectedVideo?.uri) { AtomicBoolean(false) }
     var videoPlayer by remember(selectedVideo?.uri) { mutableStateOf<MediaPlayer?>(null) }
     var isVideoPrepared by remember(selectedVideo?.uri) { mutableStateOf(false) }
     var videoSurface by remember(selectedVideo?.uri) { mutableStateOf<Surface?>(null) }
     var voicePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isVoicePrepared by remember { mutableStateOf(false) }
+    val voiceGen = remember { AtomicInteger(0) }
     var bgmPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isBgmPrepared by remember { mutableStateOf(false) }
+    val bgmGen = remember { AtomicInteger(0) }
 
     val mergedSpeechWindows = remember(syncedCues) {
         BgmMixerEngine.mergeAndPadWindows(
@@ -1033,79 +1046,157 @@ private fun SyncedTimelinePreviewCard(
     val latestSyncConfig by rememberUpdatedState(syncConfig)
     val latestMergedWindows by rememberUpdatedState(mergedSpeechWindows)
 
+    fun releaseVideoPreviewPlayer() {
+        videoDisposed.set(true)
+        val oldVp = videoPlayer
+        val oldSurface = videoSurface
+        videoPlayer = null
+        videoSurface = null
+        isVideoPrepared = false
+        runCatching {
+            if (oldVp?.isPlaying == true) oldVp.stop()
+        }
+        runCatching { oldVp?.release() }
+        runCatching { oldSurface?.release() }
+    }
+
     // Manage live BGM preview player alongside voice-over & video
     LaunchedEffect(
         syncConfig.bgmConfig.enabled,
         syncConfig.bgmConfig.moodPreset,
         syncConfig.bgmConfig.customAudioPath,
     ) {
-        runCatching {
-            bgmPlayer?.stop()
-            bgmPlayer?.release()
-        }
+        val myGen = bgmGen.incrementAndGet()
+        val oldBgm = bgmPlayer
         bgmPlayer = null
         isBgmPrepared = false
+        runCatching {
+            if (oldBgm?.isPlaying == true) oldBgm.stop()
+        }
+        runCatching { oldBgm?.release() }
 
         if (!syncConfig.bgmConfig.enabled) return@LaunchedEffect
 
         val file = AndroidAudioCodecHelper.resolvePlayableBgmFile(context, syncConfig.bgmConfig)
             ?: return@LaunchedEffect
         val mp = MediaPlayer()
+        bgmPlayer = mp
         runCatching {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
             mp.setDataSource(context, Uri.fromFile(file))
             mp.isLooping = syncConfig.bgmConfig.loopToFitVideo
             val initVol = syncConfig.bgmConfig.bgmVolume.coerceIn(0f, 1f)
             mp.setVolume(initVol, initVol)
-            mp.prepare()
-            bgmPlayer = mp
-            isBgmPrepared = true
-            if (latestIsPlaying) {
-                mp.start()
+            mp.setOnPreparedListener { preparedMp ->
+                if (bgmGen.get() != myGen || bgmPlayer !== preparedMp) {
+                    runCatching { preparedMp.release() }
+                    return@setOnPreparedListener
+                }
+                isBgmPrepared = true
+                if (latestIsPlaying) {
+                    runCatching { preparedMp.start() }
+                }
             }
+            mp.setOnErrorListener { _, _, _ ->
+                if (bgmGen.get() == myGen) {
+                    isBgmPrepared = false
+                }
+                true
+            }
+            mp.prepareAsync()
         }.onFailure {
+            if (bgmPlayer === mp) bgmPlayer = null
             runCatching { mp.release() }
         }
     }
 
     // Manage optional synthesized WAV lockstep player
     DisposableEffect(syncedVoiceWavPath) {
-        val player = if (!syncedVoiceWavPath.isNullOrBlank() && File(syncedVoiceWavPath).exists()) {
-            runCatching {
-                MediaPlayer().apply {
-                    setDataSource(syncedVoiceWavPath)
-                    prepare()
+        val myGen = voiceGen.incrementAndGet()
+        val oldVoice = voicePlayer
+        voicePlayer = null
+        isVoicePrepared = false
+        runCatching {
+            if (oldVoice?.isPlaying == true) oldVoice.stop()
+        }
+        runCatching { oldVoice?.release() }
+
+        val wavFile = syncedVoiceWavPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?.takeIf { it.exists() && it.length() > 44L }
+        val player = if (wavFile != null) {
+            val mp = MediaPlayer()
+            val ok = runCatching {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(wavFile.absolutePath)
+                mp.setOnPreparedListener { preparedMp ->
+                    if (voiceGen.get() != myGen || voicePlayer !== preparedMp) {
+                        runCatching { preparedMp.release() }
+                        return@setOnPreparedListener
+                    }
+                    isVoicePrepared = true
+                    val vg = latestSyncConfig.voiceOverGain.coerceIn(0f, 1f)
+                    runCatching { preparedMp.setVolume(vg, vg) }
+                    if (latestIsPlaying) {
+                        val targetMs = latestPlayheadMs.toInt().coerceIn(0, preparedMp.duration.coerceAtLeast(0))
+                        runCatching {
+                            preparedMp.seekTo(targetMs)
+                            preparedMp.start()
+                        }
+                    }
                 }
-            }.getOrNull()
+                mp.setOnErrorListener { _, _, _ ->
+                    if (voiceGen.get() == myGen) {
+                        isVoicePrepared = false
+                    }
+                    true
+                }
+                mp.prepareAsync()
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                mp
+            } else {
+                runCatching { mp.release() }
+                null
+            }
         } else {
             null
         }
         voicePlayer = player
         onDispose {
+            voiceGen.incrementAndGet()
+            isVoicePrepared = false
+            val toRelease = voicePlayer ?: player
+            if (voicePlayer === player) voicePlayer = null
             runCatching {
-                if (player?.isPlaying == true) player.stop()
-                player?.release()
+                if (toRelease?.isPlaying == true) toRelease.stop()
             }
-            voicePlayer = null
+            runCatching { toRelease?.release() }
         }
     }
 
     // Cleanup video/BGM MediaPlayer and Surface when video changes or screen leaves
     DisposableEffect(selectedVideo?.uri) {
         onDispose {
-            runCatching {
-                if (videoPlayer?.isPlaying == true) videoPlayer?.stop()
-                videoPlayer?.release()
-            }
-            runCatching {
-                if (bgmPlayer?.isPlaying == true) bgmPlayer?.stop()
-                bgmPlayer?.release()
-            }
-            runCatching { videoSurface?.release() }
-            videoPlayer = null
+            bgmGen.incrementAndGet()
+            releaseVideoPreviewPlayer()
+            val bp = bgmPlayer
             bgmPlayer = null
-            videoSurface = null
-            isVideoPrepared = false
             isBgmPrepared = false
+            runCatching {
+                if (bp?.isPlaying == true) bp.stop()
+            }
+            runCatching { bp?.release() }
         }
     }
 
@@ -1116,6 +1207,7 @@ private fun SyncedTimelinePreviewCard(
         syncedVoiceWavPath,
         totalTimelineMs,
         isVideoPrepared,
+        isVoicePrepared,
         isBgmPrepared,
     ) {
         if (isTimelinePlaying) {
@@ -1128,10 +1220,12 @@ private fun SyncedTimelinePreviewCard(
                         }
                     }
                 }
-                voicePlayer?.let { ap ->
-                    if (!ap.isPlaying) {
-                        ap.seekTo(latestPlayheadMs.toInt().coerceIn(0, ap.duration.coerceAtLeast(0)))
-                        ap.start()
+                if (isVoicePrepared) {
+                    voicePlayer?.let { ap ->
+                        if (!ap.isPlaying) {
+                            ap.seekTo(latestPlayheadMs.toInt().coerceIn(0, ap.duration.coerceAtLeast(0)))
+                            ap.start()
+                        }
                     }
                 }
                 if (isBgmPrepared) {
@@ -1154,14 +1248,16 @@ private fun SyncedTimelinePreviewCard(
                 val playerPosMs = when {
                     isVideoPrepared && videoPlayer != null -> {
                         runCatching {
-                            val vp = videoPlayer!!
-                            if (vp.isPlaying) vp.currentPosition.toLong() else null
+                            videoPlayer?.let { vp ->
+                                if (vp.isPlaying) vp.currentPosition.toLong() else null
+                            }
                         }.getOrNull()
                     }
-                    voicePlayer != null -> {
+                    isVoicePrepared && voicePlayer != null -> {
                         runCatching {
-                            val ap = voicePlayer!!
-                            if (ap.isPlaying) ap.currentPosition.toLong() else null
+                            voicePlayer?.let { ap ->
+                                if (ap.isPlaying) ap.currentPosition.toLong() else null
+                            }
                         }.getOrNull()
                     }
                     else -> null
@@ -1192,8 +1288,10 @@ private fun SyncedTimelinePreviewCard(
                     }
                 }
                 runCatching {
-                    val vg = cfg.voiceOverGain.coerceIn(0f, 1f)
-                    voicePlayer?.setVolume(vg, vg)
+                    if (isVoicePrepared) {
+                        val vg = cfg.voiceOverGain.coerceIn(0f, 1f)
+                        voicePlayer?.setVolume(vg, vg)
+                    }
                 }
                 runCatching {
                     if (isBgmPrepared) {
@@ -1222,7 +1320,7 @@ private fun SyncedTimelinePreviewCard(
             }
         } else {
             runCatching { if (isVideoPrepared && videoPlayer?.isPlaying == true) videoPlayer?.pause() }
-            runCatching { if (voicePlayer?.isPlaying == true) voicePlayer?.pause() }
+            runCatching { if (isVoicePrepared && voicePlayer?.isPlaying == true) voicePlayer?.pause() }
             runCatching { if (isBgmPrepared && bgmPlayer?.isPlaying == true) bgmPlayer?.pause() }
         }
     }
@@ -1232,6 +1330,7 @@ private fun SyncedTimelinePreviewCard(
         playheadMs,
         isTimelinePlaying,
         isVideoPrepared,
+        isVoicePrepared,
         isBgmPrepared,
         syncConfig,
         mergedSpeechWindows,
@@ -1249,8 +1348,10 @@ private fun SyncedTimelinePreviewCard(
                 }
             }
             runCatching {
-                val vg = syncConfig.voiceOverGain.coerceIn(0f, 1f)
-                voicePlayer?.setVolume(vg, vg)
+                if (isVoicePrepared) {
+                    val vg = syncConfig.voiceOverGain.coerceIn(0f, 1f)
+                    voicePlayer?.setVolume(vg, vg)
+                }
             }
             runCatching {
                 if (isBgmPrepared) {
@@ -1303,41 +1404,81 @@ private fun SyncedTimelinePreviewCard(
                                             width: Int,
                                             height: Int,
                                         ) {
+                                            videoDisposed.set(false)
                                             val surface = Surface(surfaceTexture)
                                             videoSurface = surface
                                             isVideoPrepared = false
                                             val mp = MediaPlayer()
-                                            val configured = runCatching {
-                                                mp.setDataSource(ctx, selectedVideo.uri)
-                                                mp.setSurface(surface)
-                                                mp.setOnPreparedListener { preparedMp ->
-                                                    isVideoPrepared = true
-                                                    val cfg = latestSyncConfig
-                                                    val initGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
-                                                        positionMs = latestPlayheadMs,
-                                                        mergedSpeechWindowsMs = latestMergedWindows,
-                                                        config = cfg.toOriginalAudioEnvelopeConfig(),
-                                                        fallbackUnityGain = cfg.originalAudioGain,
-                                                    )
-                                                    runCatching { preparedMp.setVolume(initGain, initGain) }
-                                                    val targetMs = latestPlayheadMs.toInt().coerceIn(0, preparedMp.duration.coerceAtLeast(0))
-                                                    runCatching { preparedMp.seekTo(targetMs) }
-                                                    if (latestIsPlaying && !preparedMp.isPlaying) {
-                                                        runCatching { preparedMp.start() }
+                                            videoPlayer = mp
+                                            mp.setAudioAttributes(
+                                                AudioAttributes.Builder()
+                                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                    .build()
+                                            )
+                                            mp.setOnPreparedListener { preparedMp ->
+                                                if (videoDisposed.get() || videoPlayer !== preparedMp) {
+                                                    runCatching { preparedMp.release() }
+                                                    return@setOnPreparedListener
+                                                }
+                                                isVideoPrepared = true
+                                                val cfg = latestSyncConfig
+                                                val initGain = BgmMixerEngine.computeOriginalBackgroundGainAtMs(
+                                                    positionMs = latestPlayheadMs,
+                                                    mergedSpeechWindowsMs = latestMergedWindows,
+                                                    config = cfg.toOriginalAudioEnvelopeConfig(),
+                                                    fallbackUnityGain = cfg.originalAudioGain,
+                                                )
+                                                runCatching { preparedMp.setVolume(initGain, initGain) }
+                                                val targetMs = latestPlayheadMs.toInt().coerceIn(0, preparedMp.duration.coerceAtLeast(0))
+                                                runCatching { preparedMp.seekTo(targetMs) }
+                                                if (latestIsPlaying && !preparedMp.isPlaying) {
+                                                    runCatching { preparedMp.start() }
+                                                }
+                                            }
+                                            mp.setOnErrorListener { _, _, _ ->
+                                                if (!videoDisposed.get()) {
+                                                    isVideoPrepared = false
+                                                }
+                                                true
+                                            }
+                                            playerScope.launch {
+                                                val configured = withContext(Dispatchers.IO) {
+                                                    if (videoDisposed.get()) return@withContext false
+                                                    val rawUri = selectedVideo.uri
+                                                    val isRemote = rawUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                    val cached = if (isRemote) {
+                                                        UrlVideoDownloader.cacheFileForUrl(ctx, rawUri.toString())
+                                                            .takeIf { UrlVideoDownloader.isLikelyValidCachedVideoFile(it) }
+                                                    } else {
+                                                        null
+                                                    }
+                                                    val effectiveUri = cached?.let { Uri.fromFile(it) } ?: rawUri
+                                                    val effectiveHttp = effectiveUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                    runCatching {
+                                                        if (effectiveHttp) {
+                                                            mp.setDataSource(
+                                                                ctx,
+                                                                effectiveUri,
+                                                                mapOf("User-Agent" to UrlVideoDownloader.DEFAULT_VIDEO_UA),
+                                                            )
+                                                        } else {
+                                                            mp.setDataSource(ctx, effectiveUri)
+                                                        }
+                                                        mp.setSurface(surface)
+                                                        if (videoDisposed.get()) return@withContext false
+                                                        mp.prepareAsync()
+                                                        true
+                                                    }.getOrDefault(false)
+                                                }
+                                                if (!configured || videoDisposed.get()) {
+                                                    runCatching { mp.release() }
+                                                    if (videoPlayer === mp) videoPlayer = null
+                                                    if (!videoDisposed.get() && !configured) {
+                                                        runCatching { surface.release() }
+                                                        if (videoSurface === surface) videoSurface = null
                                                     }
                                                 }
-                                                mp.setOnErrorListener { _, _, _ ->
-                                                    isVideoPrepared = false
-                                                    true
-                                                }
-                                                mp.prepareAsync()
-                                            }.isSuccess
-                                            if (configured) {
-                                                videoPlayer = mp
-                                            } else {
-                                                runCatching { mp.release() }
-                                                runCatching { surface.release() }
-                                                videoSurface = null
                                             }
                                         }
 
@@ -1350,14 +1491,7 @@ private fun SyncedTimelinePreviewCard(
                                         override fun onSurfaceTextureDestroyed(
                                             surfaceTexture: android.graphics.SurfaceTexture,
                                         ): Boolean {
-                                            runCatching {
-                                                if (videoPlayer?.isPlaying == true) videoPlayer?.stop()
-                                                videoPlayer?.release()
-                                            }
-                                            runCatching { videoSurface?.release() }
-                                            videoPlayer = null
-                                            videoSurface = null
-                                            isVideoPrepared = false
+                                            releaseVideoPreviewPlayer()
                                             return true
                                         }
 

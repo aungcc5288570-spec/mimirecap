@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -88,13 +89,19 @@ import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.CapCutCaptionPreset
 import com.example.model.ClimaxIntroPlan
+import com.example.model.ClonedVoiceEntry
 import com.example.model.ContentSegment
+import com.example.model.CopyrightShieldConfig
 import com.example.model.DeviceSaveState
+import com.example.model.DollarSafeConfig
+import com.example.model.DollarSafeReport
+import com.example.model.DubbingLanguage
 import com.example.model.FairUsePlatformTarget
 import com.example.model.GeminiTextGenerationStyle
 import com.example.model.GeminiTextUiState
 import com.example.model.HighlightClipLength
 import com.example.model.HighlightMoment
+import com.example.model.MultiLangDubbingUiState
 import com.example.model.MuxExportState
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -112,6 +119,7 @@ import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
 import com.example.model.SyncTimelineReport
 import com.example.model.TtsPlaybackState
+import com.example.model.VideoUpscaleTarget
 import com.example.model.ViralScriptConfig
 import com.example.model.ViralScriptUiState
 import com.example.ui.theme.CrimsonErrorDark
@@ -262,6 +270,10 @@ fun ResultSection(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceReality: (Boolean) -> Unit = {},
+    onBreathingRealismChange: (Float) -> Unit = {},
+    onEmotionExpressivenessChange: (Float) -> Unit = {},
+    onSelectEmotionPreset: (com.example.model.EmotionRealityPreset) -> Unit = {},
     naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
@@ -293,6 +305,42 @@ fun ResultSection(
     subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     onApplyQuickKaraokePreset: (CapCutCaptionPreset) -> Unit = {},
     onToggleBurnKaraokeInMp4: (Boolean) -> Unit = {},
+    onSelectClonedVoice: ((ClonedVoiceEntry) -> Unit)? = null,
+    dollarSafeConfig: DollarSafeConfig = DollarSafeConfig(),
+    dollarSafeReport: DollarSafeReport = DollarSafeReport(),
+    onToggleDollarSafe: (Boolean) -> Unit = {},
+    onToggleDollarSafeBeep: (Boolean) -> Unit = {},
+    onToggleDollarSafeSubs: (Boolean) -> Unit = {},
+    onToggleDollarSafeBlood: (Boolean) -> Unit = {},
+    onDollarSafeBloodStrengthChange: (Float) -> Unit = {},
+    onScanDollarSafe: () -> Unit = {},
+    onApplyDollarSafeToScript: () -> Unit = {},
+    selectedDubLanguages: Set<DubbingLanguage> = setOf(DubbingLanguage.BURMESE, DubbingLanguage.ENGLISH),
+    useDubCulturalSlang: Boolean = true,
+    multiLangDubbingState: MultiLangDubbingUiState = MultiLangDubbingUiState.Idle,
+    onToggleDubLanguage: (DubbingLanguage) -> Unit = {},
+    onToggleDubCulturalSlang: (Boolean) -> Unit = {},
+    onGenerateMultiLangDubs: () -> Unit = {},
+    onTogglePlayDub: (DubbingLanguage) -> Unit = {},
+    onSaveDubWav: (DubbingLanguage) -> Unit = {},
+    onSaveDubSrt: (DubbingLanguage) -> Unit = {},
+    onMuxDubMp4: (DubbingLanguage) -> Unit = {},
+    copyrightShieldConfig: CopyrightShieldConfig = CopyrightShieldConfig(),
+    isExtractingSfxPreview: Boolean = false,
+    isPlayingSfxPreview: Boolean = false,
+    onToggleVocalRemover: (Boolean) -> Unit = {},
+    onVocalRemoverStrengthChange: (Float) -> Unit = {},
+    onTogglePreviewSfxStem: () -> Unit = {},
+    onToggleCinemaParallax: (Boolean) -> Unit = {},
+    onCinemaParallaxStrengthChange: (Float) -> Unit = {},
+    onToggleSmooth60Fps: (Boolean) -> Unit = {},
+    onToggleAiSuperRes: (Boolean) -> Unit = {},
+    onSuperResStrengthChange: (Float) -> Unit = {},
+    onDeblockStrengthChange: (Float) -> Unit = {},
+    onSelectUpscaleTarget: (VideoUpscaleTarget) -> Unit = {},
+    showReturnToSplitterButton: Boolean = false,
+    onReturnToEpisodeSplitter: () -> Unit = {},
+    onOpenVoiceBatchStudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -312,6 +360,37 @@ fun ResultSection(
                 stepLabel = stringResource(R.string.section_result_step),
                 title = stringResource(R.string.section_result_title),
             )
+
+            if (showReturnToSplitterButton) {
+                OutlinedButton(
+                    onClick = onReturnToEpisodeSplitter,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.2.dp, Gold400.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = PurpleTintDark.copy(alpha = 0.5f),
+                        contentColor = Gold300,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("result_return_to_splitter_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCut,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.result_return_to_splitter_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                }
+            }
 
             if (result == null) {
                 Surface(
@@ -425,6 +504,10 @@ fun ResultSection(
                     onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
                     onToggleVoiceDeEsser = onToggleVoiceDeEsser,
                     onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                    onToggleVoiceReality = onToggleVoiceReality,
+                    onBreathingRealismChange = onBreathingRealismChange,
+                    onEmotionExpressivenessChange = onEmotionExpressivenessChange,
+                    onSelectEmotionPreset = onSelectEmotionPreset,
                     naraDownloadStates = naraDownloadStates,
                     onSelectNaraVoice = onSelectNaraVoice,
                     onDownloadNaraVoice = onDownloadNaraVoice,
@@ -432,6 +515,7 @@ fun ResultSection(
                     voiceVarietyCastEnabled = voiceVarietyCastEnabled,
                     onToggleVoiceVarietyCast = onToggleVoiceVarietyCast,
                     onOpenVoiceSettings = onOpenApiKeySettings,
+                    onOpenVoiceBatchStudio = onOpenVoiceBatchStudio,
                 )
             } else {
                 if (result.isTruncatedAtMaxLimit) {
@@ -554,6 +638,10 @@ fun ResultSection(
                     onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
                     onToggleVoiceDeEsser = onToggleVoiceDeEsser,
                     onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                    onToggleVoiceReality = onToggleVoiceReality,
+                    onBreathingRealismChange = onBreathingRealismChange,
+                    onEmotionExpressivenessChange = onEmotionExpressivenessChange,
+                    onSelectEmotionPreset = onSelectEmotionPreset,
                     naraDownloadStates = naraDownloadStates,
                     onSelectNaraVoice = onSelectNaraVoice,
                     onDownloadNaraVoice = onDownloadNaraVoice,
@@ -561,6 +649,7 @@ fun ResultSection(
                     voiceVarietyCastEnabled = voiceVarietyCastEnabled,
                     onToggleVoiceVarietyCast = onToggleVoiceVarietyCast,
                     onOpenVoiceSettings = onOpenApiKeySettings,
+                    onOpenVoiceBatchStudio = onOpenVoiceBatchStudio,
                 )
 
                 // Word-by-Word Viral Karaoke Subtitles Quick Card (#2)
@@ -570,6 +659,56 @@ fun ResultSection(
                     onSelectPreset = onApplyQuickKaraokePreset,
                     onToggleBurnInMp4 = onToggleBurnKaraokeInMp4,
                     onOpenTimelineEditor = onOpenTimelineEditor,
+                )
+
+                // YouTube Dollar-Safe Censorship Engine (#12)
+                DollarSafeCensorCard(
+                    config = dollarSafeConfig,
+                    report = dollarSafeReport,
+                    onToggleEnabled = onToggleDollarSafe,
+                    onToggleBeep = onToggleDollarSafeBeep,
+                    onToggleSubtitleMask = onToggleDollarSafeSubs,
+                    onToggleBloodFilter = onToggleDollarSafeBlood,
+                    onBloodStrengthChange = onDollarSafeBloodStrengthChange,
+                    onScanScript = onScanDollarSafe,
+                    onApplyCensorToScript = onApplyDollarSafeToScript,
+                )
+
+                // AI Vocal Remover (#1) & 2.5D Cinema Parallax + 60fps Boost (#6)
+                VocalRemoverAndCinemaBoostCard(
+                    syncConfig = syncConfig,
+                    copyrightShieldConfig = copyrightShieldConfig,
+                    hasVideoLoaded = selectedVideo != null,
+                    isExtractingSfxPreview = isExtractingSfxPreview,
+                    isPlayingSfxPreview = isPlayingSfxPreview,
+                    onToggleVocalRemover = onToggleVocalRemover,
+                    onVocalRemoverStrengthChange = onVocalRemoverStrengthChange,
+                    onTogglePreviewSfxStem = onTogglePreviewSfxStem,
+                    onToggleCinemaParallax = onToggleCinemaParallax,
+                    onCinemaParallaxStrengthChange = onCinemaParallaxStrengthChange,
+                    onToggleSmooth60Fps = onToggleSmooth60Fps,
+                    onToggleAiSuperRes = onToggleAiSuperRes,
+                    onSuperResStrengthChange = onSuperResStrengthChange,
+                    onDeblockStrengthChange = onDeblockStrengthChange,
+                    onSelectUpscaleTarget = onSelectUpscaleTarget,
+                )
+
+                // Global 5-Language Cultural Slang Studio (#8 & #15)
+                MultiLangDubbingFactoryCard(
+                    selectedLanguages = selectedDubLanguages,
+                    useCulturalSlang = useDubCulturalSlang,
+                    state = multiLangDubbingState,
+                    hasVideoLoaded = selectedVideo != null,
+                    onToggleLanguage = onToggleDubLanguage,
+                    onToggleCulturalSlang = onToggleDubCulturalSlang,
+                    onGenerateDubs = onGenerateMultiLangDubs,
+                    onTogglePlayDub = onTogglePlayDub,
+                    onSaveDubWav = onSaveDubWav,
+                    onSaveDubSrt = onSaveDubSrt,
+                    onMuxDubMp4 = onMuxDubMp4,
+                    onCopyViralPack = { _, viralPackText ->
+                        onCopyScript(viralPackText)
+                    },
                 )
 
                 // Audio-Video Sync Studio (Timeline alignment, ducking, preview & MP4 muxing)
@@ -673,6 +812,8 @@ fun ResultSection(
                     isNaraFallbackReady = isMatchingNaraReady,
                     naraDownloadState = naraDownloadStates[recommendedNaraVoice],
                     onDownloadNaraOffline = onDownloadNaraVoice,
+                    neuralVoiceConfig = neuralVoiceConfig,
+                    onSelectClonedVoice = onSelectClonedVoice,
                 )
 
                 val displayEditableCues = editableCues.ifEmpty { result.srtCues }
@@ -806,6 +947,8 @@ fun ResultSection(
                     isNaraFallbackReady = isMatchingNaraReady,
                     naraDownloadState = naraDownloadStates[recommendedNaraVoice],
                     onDownloadNaraOffline = onDownloadNaraVoice,
+                    neuralVoiceConfig = neuralVoiceConfig,
+                    onSelectClonedVoice = onSelectClonedVoice,
                 )
 
                 // Viral Hook Reasoning & Script Doctor AI
@@ -1132,6 +1275,10 @@ private fun TtsListenPanel(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceReality: (Boolean) -> Unit = {},
+    onBreathingRealismChange: (Float) -> Unit = {},
+    onEmotionExpressivenessChange: (Float) -> Unit = {},
+    onSelectEmotionPreset: (com.example.model.EmotionRealityPreset) -> Unit = {},
     naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
     onSelectNaraVoice: (String) -> Unit = {},
     onDownloadNaraVoice: (String) -> Unit = {},
@@ -1139,6 +1286,7 @@ private fun TtsListenPanel(
     voiceVarietyCastEnabled: Boolean = false,
     onToggleVoiceVarietyCast: (Boolean) -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
+    onOpenVoiceBatchStudio: () -> Unit = {},
 ) {
     Surface(
         color = Obsidian950,
@@ -1377,13 +1525,17 @@ private fun TtsListenPanel(
                 }
             }
 
-            // Studio Voice Mastering Modes: Auto Loudness & Compressor + Soft De-Esser
+            // Studio Voice Mastering Modes: AI Emotion & Breathing Reality + Compressor + De-Esser
             VoiceMasteringModeCard(
                 config = neuralVoiceConfig,
                 onToggleCompressor = onToggleVoiceCompressor,
                 onCompressorStrengthChange = onVoiceCompressorStrengthChange,
                 onToggleDeEsser = onToggleVoiceDeEsser,
                 onDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+                onToggleVoiceReality = onToggleVoiceReality,
+                onBreathingRealismChange = onBreathingRealismChange,
+                onEmotionExpressivenessChange = onEmotionExpressivenessChange,
+                onSelectEmotionPreset = onSelectEmotionPreset,
             )
 
             // Listen / Stop + Generate Audio (.wav) buttons
@@ -1521,6 +1673,38 @@ private fun TtsListenPanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenVoiceBatchStudio,
+                enabled = canPlayOrGenerate,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.2.dp, Gold400.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = Obsidian900.copy(alpha = 0.75f),
+                    contentColor = Gold300,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_voice_batch_studio_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.voice_batch_open_studio_btn),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (ttsState.isSpeaking) {
@@ -2065,6 +2249,8 @@ private fun GeminiTextStudioPanel(
     isNaraFallbackReady: Boolean = false,
     naraDownloadState: NaraVoiceDownloadState? = null,
     onDownloadNaraOffline: ((String) -> Unit)? = null,
+    neuralVoiceConfig: NeuralVoiceConfig? = null,
+    onSelectClonedVoice: ((ClonedVoiceEntry) -> Unit)? = null,
 ) {
     val readyGemini = apiKeyState.readyGeminiSlotCount
     val hasGemini = readyGemini > 0 || apiKeyState.geminiSource != ApiKeySource.NONE
@@ -2354,6 +2540,8 @@ private fun GeminiTextStudioPanel(
                                 isNaraFallbackReady = isNaraFallbackReady,
                                 naraDownloadState = naraDownloadState,
                                 onDownloadNaraOffline = onDownloadNaraOffline,
+                                neuralVoiceConfig = neuralVoiceConfig,
+                                onSelectClonedVoice = onSelectClonedVoice,
                             )
 
                             FlowRow(

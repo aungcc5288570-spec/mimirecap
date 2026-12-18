@@ -2,9 +2,11 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.net.Uri
 import android.view.Surface as AndroidSurface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
@@ -40,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -47,12 +51,17 @@ import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -66,6 +75,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -98,9 +108,14 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -132,6 +147,7 @@ import com.example.data.KenBurnsMotionEngine
 import com.example.data.NormalizedCanvasLayout
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
+import com.example.data.UrlVideoDownloader
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseSubtitleFont
@@ -145,6 +161,7 @@ import com.example.model.KenBurnsMotionConfig
 import com.example.model.KenBurnsMotionPreset
 import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.ShieldColorTone
+import com.example.model.SocialSafeZonePreset
 import com.example.model.SplitExportDurationPreset
 import com.example.model.SrtCue
 import com.example.model.SubtitleStyleConfig
@@ -154,6 +171,8 @@ import com.example.model.TimelineToolPanel
 import com.example.model.VideoScaleMode
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
+import com.example.ui.theme.CrimsonErrorDark
+import com.example.ui.theme.CrimsonTintDark
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
@@ -176,8 +195,11 @@ import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -243,8 +265,18 @@ fun VideoTimelineEditorScreen(
     onExportBatchSplitParts: () -> Unit = {},
     onSaveAllBatchPartsToGallery: () -> Unit = {},
     onSaveSingleBatchPartToGallery: (Int) -> Unit = {},
+    onToggleFastProxy: () -> Unit = {},
+    onSelectSafeZonePreset: (SocialSafeZonePreset) -> Unit = {},
+    onCycleSafeZonePreset: () -> Unit = {},
+    onSnapSubtitleToSafeZone: () -> Unit = {},
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    onDismissRetentionBanner: () -> Unit = {},
+    onOpenExportComplete: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
+
+    var showFullscreenPreview by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val startSingleExportWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportVideo)
@@ -265,6 +297,7 @@ fun VideoTimelineEditorScreen(
     var isPlayerPrepared by remember { mutableStateOf(false) }
     var bgmPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isBgmPrepared by remember { mutableStateOf(false) }
+    val bgmGen = remember { AtomicInteger(0) }
 
     val latestBgmConfig by rememberUpdatedState(state.bgmConfig)
     val latestOriginalEnvelope by rememberUpdatedState(state.originalAudioEnvelope)
@@ -281,46 +314,72 @@ fun VideoTimelineEditorScreen(
         state.bgmConfig.moodPreset,
         state.bgmConfig.customAudioPath,
     ) {
-        runCatching {
-            bgmPlayer?.stop()
-            bgmPlayer?.release()
-        }
+        val myGen = bgmGen.incrementAndGet()
+        val oldBgm = bgmPlayer
         bgmPlayer = null
         isBgmPrepared = false
+        runCatching {
+            if (oldBgm?.isPlaying == true) oldBgm.stop()
+        }
+        runCatching { oldBgm?.release() }
 
         if (!state.isOpen || !state.bgmConfig.enabled) return@LaunchedEffect
 
         val file = AndroidAudioCodecHelper.resolvePlayableBgmFile(context, state.bgmConfig)
             ?: return@LaunchedEffect
         val mp = MediaPlayer()
+        bgmPlayer = mp
         runCatching {
-            mp.setDataSource(context, android.net.Uri.fromFile(file))
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            mp.setDataSource(context, Uri.fromFile(file))
             mp.isLooping = state.bgmConfig.loopToFitVideo
             val initVol = state.bgmConfig.bgmVolume.coerceIn(0f, 1f)
             mp.setVolume(initVol, initVol)
-            mp.prepare()
-            bgmPlayer = mp
-            isBgmPrepared = true
-            if (latestIsPlaying) {
-                mp.start()
+            mp.setOnPreparedListener { preparedMp ->
+                if (bgmGen.get() != myGen || bgmPlayer !== preparedMp) {
+                    runCatching { preparedMp.release() }
+                    return@setOnPreparedListener
+                }
+                isBgmPrepared = true
+                if (latestIsPlaying) {
+                    runCatching { preparedMp.start() }
+                }
             }
+            mp.setOnErrorListener { _, _, _ ->
+                if (bgmGen.get() == myGen) {
+                    isBgmPrepared = false
+                }
+                true
+            }
+            mp.prepareAsync()
         }.onFailure {
+            if (bgmPlayer === mp) bgmPlayer = null
             runCatching { mp.release() }
         }
     }
 
     DisposableEffect(state.isOpen) {
         onDispose {
-            runCatching {
-                videoPlayer?.stop()
-                videoPlayer?.release()
-            }
-            runCatching {
-                bgmPlayer?.stop()
-                bgmPlayer?.release()
-            }
+            bgmGen.incrementAndGet()
+            isPlayerPrepared = false
+            isBgmPrepared = false
+            val vp = videoPlayer
+            val bp = bgmPlayer
             videoPlayer = null
             bgmPlayer = null
+            runCatching {
+                if (vp?.isPlaying == true) vp.stop()
+            }
+            runCatching { vp?.release() }
+            runCatching {
+                if (bp?.isPlaying == true) bp.stop()
+            }
+            runCatching { bp?.release() }
         }
     }
 
@@ -483,9 +542,57 @@ fun VideoTimelineEditorScreen(
             TimelineTopBar(
                 state = state,
                 onClose = onClose,
+                onToggleFastProxy = onToggleFastProxy,
                 onExportVideo = startSingleExportWithPermission,
                 onSaveExportedVideo = onSaveExportedVideo,
             )
+
+            // Dismissible 6-hour project retention reminder banner
+            if (!state.retentionBannerDismissed) {
+                Surface(
+                    color = GoldTintDark.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("timeline_retention_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HourglassBottom,
+                            contentDescription = null,
+                            tint = Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.timeline_retention_banner),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Gold300,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onDismissRetentionBanner,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("timeline_retention_banner_dismiss"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss",
+                                tint = Gold300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             // Export status banner
             if (state.isExporting) {
@@ -579,6 +686,23 @@ fun VideoTimelineEditorScreen(
                                     )
                                 }
                             }
+                            OutlinedButton(
+                                onClick = onOpenExportComplete,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("timeline_open_export_complete_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.timeline_open_export_screen_btn),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                            }
                         }
                     }
 
@@ -616,7 +740,70 @@ fun VideoTimelineEditorScreen(
                 },
             )
 
-            // Transport & Quick Actions Row
+            // Live Safe-Zone Warning / Auto-Snap Status Bar (strictly preview-only)
+            if (state.safeZonePreset != SocialSafeZonePreset.OFF) {
+                val isSubSafe = state.safeZonePreset.isSubtitlePositionSafe(
+                    xFraction = state.subtitleStyle.horizontalPositionFraction,
+                    yFraction = state.subtitleStyle.verticalPositionFraction,
+                )
+                Surface(
+                    color = if (isSubSafe) EmeraldTintDark else CrimsonTintDark,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSubSafe) EmeraldSuccessDark.copy(alpha = 0.65f) else CrimsonErrorDark.copy(alpha = 0.7f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("timeline_safe_zone_status_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isSubSafe) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = if (isSubSafe) EmeraldSuccessDark else Gold400,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${state.safeZonePreset.label} • ${
+                                    if (isSubSafe) stringResource(R.string.safe_zone_status_ok)
+                                    else stringResource(R.string.safe_zone_status_warn)
+                                }",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        if (!isSubSafe && state.subtitleStyle.enabled) {
+                            OutlinedButton(
+                                onClick = onSnapSubtitleToSafeZone,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Gold400),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("timeline_safe_zone_snap_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.safe_zone_auto_snap_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Transport & Quick Actions Row (Undo, Redo, Play, Timecode, Fullscreen)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -626,12 +813,38 @@ fun VideoTimelineEditorScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    IconButton(
+                        onClick = onUndo,
+                        enabled = state.canUndo,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("timeline_undo_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = stringResource(R.string.timeline_undo_cd),
+                            tint = if (state.canUndo) PureWhite else Slate400.copy(alpha = 0.4f),
+                        )
+                    }
+                    IconButton(
+                        onClick = onRedo,
+                        enabled = state.canRedo,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("timeline_redo_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = stringResource(R.string.timeline_redo_cd),
+                            tint = if (state.canRedo) PureWhite else Slate400.copy(alpha = 0.4f),
+                        )
+                    }
                     IconButton(
                         onClick = { onTogglePlay(!state.isPlaying) },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Gold400)
                             .testTag("timeline_play_pause_button"),
@@ -642,28 +855,87 @@ fun VideoTimelineEditorScreen(
                             tint = Obsidian950,
                         )
                     }
-                    Column {
-                        Text(
-                            text = "${SrtFormatter.formatDurationMmSs(state.playheadMs)} / ${SrtFormatter.formatDurationMmSs(totalMs)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = PureWhite,
-                            modifier = Modifier.testTag("timeline_timecode_label"),
-                        )
-                        Text(
-                            text = "${state.clips.size} clip(s) • ${state.canvasRatio.label} • ${state.scaleMode.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Slate400,
-                        )
-                    }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                ) {
+                    Text(
+                        text = "${formatTimecodeTenths(state.playheadMs)} / ${formatTimecodeTenths(totalMs)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("timeline_timecode_label"),
+                    )
+                    Text(
+                        text = "${state.clips.size} clip(s) • ${state.canvasRatio.label} • ${state.scaleMode.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate400,
+                        maxLines = 1,
+                    )
+                }
+
+                IconButton(
+                    onClick = { showFullscreenPreview = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("timeline_fullscreen_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = stringResource(R.string.timeline_fullscreen_cd),
+                        tint = PureWhite,
+                    )
+                }
+            }
+
+            // Secondary Quick Tools Strip (Safe Zone, Cover Frame, Split, Delete)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                    val safeZoneActive = state.safeZonePreset != SocialSafeZonePreset.OFF
+                    OutlinedButton(
+                        onClick = onCycleSafeZonePreset,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (safeZoneActive) EmeraldSuccessDark else PurpleBorder,
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (safeZoneActive) EmeraldTintDark.copy(alpha = 0.7f) else Color.Transparent,
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
+                            .testTag("timeline_safe_zone_quick_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GridOn,
+                            contentDescription = stringResource(R.string.safe_zone_chip_short),
+                            tint = if (safeZoneActive) EmeraldSuccessDark else Slate200,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (safeZoneActive) state.safeZonePreset.label else stringResource(R.string.safe_zone_chip_short),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (safeZoneActive) EmeraldSuccessDark else Slate200,
+                            maxLines = 1,
+                        )
+                    }
                     OutlinedButton(
                         onClick = { onOpenThumbnailMaker(state.playheadMs) },
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .height(40.dp)
                             .testTag("timeline_open_thumbnail_button"),
                     ) {
@@ -679,6 +951,7 @@ fun VideoTimelineEditorScreen(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .height(40.dp)
                             .testTag("timeline_split_quick_button"),
                     ) {
@@ -704,6 +977,7 @@ fun VideoTimelineEditorScreen(
                             if (state.clips.size > 1) PurpleAccent300.copy(alpha = 0.7f) else PurpleBorder
                         ),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .height(40.dp)
                             .testTag("timeline_delete_quick_button"),
                     ) {
@@ -715,7 +989,6 @@ fun VideoTimelineEditorScreen(
                         )
                     }
                 }
-            }
 
             // Proportional Multi-Clip Timeline Track + Subtitle Track + Scrubber
             TimelineTracksStrip(
@@ -769,6 +1042,9 @@ fun VideoTimelineEditorScreen(
                             style = state.subtitleStyle,
                             hardsubMask = state.hardsubMask,
                             disclaimerConfig = state.disclaimerConfig,
+                            safeZonePreset = state.safeZonePreset,
+                            onSelectSafeZonePreset = onSelectSafeZonePreset,
+                            onSnapSubtitleToSafeZone = onSnapSubtitleToSafeZone,
                             onUpdateStyle = onUpdateSubtitleStyle,
                             onUpdateHardsubMask = onUpdateHardsubMask,
                             onToggleDisclaimer = onToggleDisclaimer,
@@ -777,12 +1053,15 @@ fun VideoTimelineEditorScreen(
                         )
                         TimelineToolPanel.CANVAS -> CanvasAspectPanel(
                             selectedRatio = state.canvasRatio,
+                            safeZonePreset = state.safeZonePreset,
                             scaleMode = state.scaleMode,
                             backgroundStyle = state.backgroundStyle,
                             selectedBgArgb = state.cropSpec.canvasBackgroundArgb,
                             sourceWidthPx = state.sourceWidthPx,
                             sourceHeightPx = state.sourceHeightPx,
                             onSelectRatio = onSelectCanvasRatio,
+                            onSelectSafeZonePreset = onSelectSafeZonePreset,
+                            onSnapSubtitleToSafeZone = onSnapSubtitleToSafeZone,
                             onSelectScaleMode = onSelectScaleMode,
                             onSelectBackgroundStyle = onSelectBackgroundStyle,
                             onSelectBgColor = onSelectCanvasBgColor,
@@ -849,12 +1128,24 @@ fun VideoTimelineEditorScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+
+    if (showFullscreenPreview) {
+        TimelineFullscreenPreviewDialog(
+            state = state,
+            videoThumbnail = videoThumbnail,
+            activeCue = activeCue,
+            totalMs = totalMs,
+            onTogglePlay = { onTogglePlay(!state.isPlaying) },
+            onDismiss = { showFullscreenPreview = false },
+        )
+    }
 }
 
 @Composable
 private fun TimelineTopBar(
     state: TimelineEditorState,
     onClose: () -> Unit,
+    onToggleFastProxy: () -> Unit,
     onExportVideo: () -> Unit,
     onSaveExportedVideo: () -> Unit,
 ) {
@@ -901,34 +1192,84 @@ private fun TimelineTopBar(
             }
         }
 
-        val hasExport = !state.exportedFilePath.isNullOrBlank()
-        Button(
-            onClick = if (hasExport) onSaveExportedVideo else onExportVideo,
-            enabled = !state.isExporting && !state.isBatchExporting,
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (hasExport) EmeraldSuccessDark else Gold400,
-                contentColor = Obsidian950,
-            ),
-            modifier = Modifier
-                .height(42.dp)
-                .testTag("timeline_export_button"),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                imageVector = if (hasExport) Icons.Rounded.SaveAlt else Icons.Rounded.MovieCreation,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = if (hasExport) {
-                    stringResource(R.string.timeline_save_btn)
-                } else {
-                    stringResource(R.string.timeline_export_btn)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            if (state.clips.any { it.sourceUri != null }) {
+                val proxyActive = state.fastProxyEnabled && state.proxyVideoUri != null
+                Surface(
+                    color = when {
+                        state.isGeneratingProxy -> GoldTintDark
+                        proxyActive -> EmeraldTintDark
+                        else -> PurpleCardElevated
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            state.isGeneratingProxy -> Gold400.copy(alpha = 0.7f)
+                            proxyActive -> EmeraldSuccessDark.copy(alpha = 0.7f)
+                            else -> PurpleBorder
+                        },
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onToggleFastProxy)
+                        .testTag("timeline_fast_proxy_toggle"),
+                ) {
+                    Text(
+                        text = when {
+                            state.isGeneratingProxy && state.fastProxyEnabled -> stringResource(
+                                R.string.timeline_proxy_building,
+                                (state.proxyProgress * 100f).roundToInt().coerceIn(0, 99),
+                            )
+                            state.fastProxyEnabled -> stringResource(R.string.timeline_proxy_toggle_on)
+                            else -> stringResource(R.string.timeline_proxy_toggle_off)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            state.isGeneratingProxy -> Gold300
+                            proxyActive -> EmeraldSuccessDark
+                            else -> Slate200
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
+            val hasExport = !state.exportedFilePath.isNullOrBlank()
+            Button(
+                onClick = if (hasExport) onSaveExportedVideo else onExportVideo,
+                enabled = !state.isExporting && !state.isBatchExporting,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (hasExport) EmeraldSuccessDark else Gold400,
+                    contentColor = Obsidian950,
+                ),
+                modifier = Modifier
+                    .height(42.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("timeline_export_button"),
+            ) {
+                Icon(
+                    imageVector = if (hasExport) Icons.Rounded.SaveAlt else Icons.Rounded.MovieCreation,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (hasExport) {
+                        stringResource(R.string.timeline_save_btn)
+                    } else {
+                        stringResource(R.string.timeline_export_btn)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }
@@ -946,6 +1287,11 @@ private fun TimelinePreviewViewport(
 ) {
     val context = LocalContext.current
     val firstUri = state.clips.firstOrNull { it.sourceUri != null }?.sourceUri
+    val previewPlaybackUri = if (state.fastProxyEnabled && state.proxyVideoUri != null) {
+        state.proxyVideoUri
+    } else {
+        firstUri
+    }
     val fontFamily = remember(state.subtitleStyle.font) {
         FontFamily(Font(state.subtitleStyle.font.fontResId))
     }
@@ -992,7 +1338,20 @@ private fun TimelinePreviewViewport(
             val baseBmp = videoThumbnail ?: if (firstUri != null) {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(context, firstUri)
+                    val isRemote = firstUri.scheme?.startsWith("http", ignoreCase = true) == true
+                    val cached = if (isRemote) {
+                        UrlVideoDownloader.cacheFileForUrl(context, firstUri.toString())
+                            .takeIf { UrlVideoDownloader.isLikelyValidCachedVideoFile(it) }
+                    } else {
+                        null
+                    }
+                    if (cached != null) {
+                        retriever.setDataSource(cached.absolutePath)
+                    } else if (isRemote) {
+                        retriever.setDataSource(firstUri.toString(), mapOf("User-Agent" to UrlVideoDownloader.DEFAULT_VIDEO_UA))
+                    } else {
+                        retriever.setDataSource(context, firstUri)
+                    }
                     val rw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
                     val rh = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                     val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
@@ -1104,24 +1463,33 @@ private fun TimelinePreviewViewport(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (firstUri != null) {
-                    var attachedPlayer by remember(firstUri) { mutableStateOf<MediaPlayer?>(null) }
-                    var attachedSurface by remember(firstUri) { mutableStateOf<AndroidSurface?>(null) }
+                if (previewPlaybackUri != null) {
+                    val videoScope = androidx.compose.runtime.rememberCoroutineScope()
+                    val videoDisposed = remember(previewPlaybackUri) { AtomicBoolean(false) }
+                    var attachedPlayer by remember(previewPlaybackUri) { mutableStateOf<MediaPlayer?>(null) }
+                    var attachedSurface by remember(previewPlaybackUri) { mutableStateOf<AndroidSurface?>(null) }
 
-                    DisposableEffect(firstUri) {
+                    fun releaseVideoTexturePlayer() {
+                        videoDisposed.set(true)
+                        val oldPlayer = attachedPlayer
+                        val oldSurface = attachedSurface
+                        attachedPlayer = null
+                        attachedSurface = null
+                        onBindVideoPlayer(null, false)
+                        runCatching {
+                            if (oldPlayer?.isPlaying == true) oldPlayer.stop()
+                        }
+                        runCatching { oldPlayer?.release() }
+                        runCatching { oldSurface?.release() }
+                    }
+
+                    DisposableEffect(previewPlaybackUri) {
                         onDispose {
-                            runCatching {
-                                if (attachedPlayer?.isPlaying == true) attachedPlayer?.stop()
-                                attachedPlayer?.release()
-                            }
-                            runCatching { attachedSurface?.release() }
-                            attachedPlayer = null
-                            attachedSurface = null
-                            onBindVideoPlayer(null, false)
+                            releaseVideoTexturePlayer()
                         }
                     }
 
-                    key(firstUri) {
+                    key(previewPlaybackUri) {
                         AndroidView(
                             factory = { ctx ->
                                 TextureView(ctx).apply {
@@ -1132,31 +1500,70 @@ private fun TimelinePreviewViewport(
                                             width: Int,
                                             height: Int,
                                         ) {
+                                            videoDisposed.set(false)
                                             applyProportionalTextureTransform(this@apply, width, height, latestLayout)
                                             val surface = AndroidSurface(surfaceTexture)
                                             attachedSurface = surface
                                             val mp = MediaPlayer()
-                                            val configured = runCatching {
-                                                mp.setDataSource(ctx, firstUri)
-                                                mp.setSurface(surface)
-                                                mp.setOnPreparedListener { preparedMp ->
-                                                    applyProportionalTextureTransform(this@apply, width, height, latestLayout)
-                                                    onBindVideoPlayer(preparedMp, true)
+                                            attachedPlayer = mp
+                                            onBindVideoPlayer(mp, false)
+                                            mp.setAudioAttributes(
+                                                AudioAttributes.Builder()
+                                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                    .build()
+                                            )
+                                            mp.setOnPreparedListener { preparedMp ->
+                                                if (videoDisposed.get() || attachedPlayer !== preparedMp) {
+                                                    runCatching { preparedMp.release() }
+                                                    return@setOnPreparedListener
                                                 }
-                                                mp.setOnErrorListener { _, _, _ ->
+                                                applyProportionalTextureTransform(this@apply, width, height, latestLayout)
+                                                onBindVideoPlayer(preparedMp, true)
+                                            }
+                                            mp.setOnErrorListener { _, _, _ ->
+                                                if (!videoDisposed.get()) {
                                                     onBindVideoPlayer(null, false)
-                                                    true
                                                 }
-                                                mp.prepareAsync()
-                                            }.isSuccess
-                                            if (configured) {
-                                                attachedPlayer = mp
-                                                onBindVideoPlayer(mp, false)
-                                            } else {
-                                                runCatching { mp.release() }
-                                                runCatching { surface.release() }
-                                                attachedSurface = null
-                                                onBindVideoPlayer(null, false)
+                                                true
+                                            }
+                                            videoScope.launch {
+                                                val configured = withContext(Dispatchers.IO) {
+                                                    if (videoDisposed.get()) return@withContext false
+                                                    val isRemote = previewPlaybackUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                    val cached = if (isRemote) {
+                                                        UrlVideoDownloader.cacheFileForUrl(ctx, previewPlaybackUri.toString())
+                                                            .takeIf { UrlVideoDownloader.isLikelyValidCachedVideoFile(it) }
+                                                    } else {
+                                                        null
+                                                    }
+                                                    val effectiveUri = cached?.let { Uri.fromFile(it) } ?: previewPlaybackUri
+                                                    val effectiveHttp = effectiveUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                    runCatching {
+                                                        if (effectiveHttp) {
+                                                            mp.setDataSource(
+                                                                ctx,
+                                                                effectiveUri,
+                                                                mapOf("User-Agent" to UrlVideoDownloader.DEFAULT_VIDEO_UA),
+                                                            )
+                                                        } else {
+                                                            mp.setDataSource(ctx, effectiveUri)
+                                                        }
+                                                        mp.setSurface(surface)
+                                                        if (videoDisposed.get()) return@withContext false
+                                                        mp.prepareAsync()
+                                                        true
+                                                    }.getOrDefault(false)
+                                                }
+                                                if (!configured || videoDisposed.get()) {
+                                                    runCatching { mp.release() }
+                                                    if (attachedPlayer === mp) attachedPlayer = null
+                                                    if (!videoDisposed.get() && !configured) {
+                                                        runCatching { surface.release() }
+                                                        if (attachedSurface === surface) attachedSurface = null
+                                                        onBindVideoPlayer(null, false)
+                                                    }
+                                                }
                                             }
                                         }
 
@@ -1171,14 +1578,7 @@ private fun TimelinePreviewViewport(
                                         override fun onSurfaceTextureDestroyed(
                                             surfaceTexture: android.graphics.SurfaceTexture,
                                         ): Boolean {
-                                            runCatching {
-                                                if (attachedPlayer?.isPlaying == true) attachedPlayer?.stop()
-                                                attachedPlayer?.release()
-                                            }
-                                            runCatching { attachedSurface?.release() }
-                                            attachedPlayer = null
-                                            attachedSurface = null
-                                            onBindVideoPlayer(null, false)
+                                            releaseVideoTexturePlayer()
                                             return true
                                         }
 
@@ -1348,6 +1748,18 @@ private fun TimelinePreviewViewport(
                         },
                 )
             }
+
+            // Live Social Platform Safe-Zone Guide Overlay (strictly preview-only, never burned into export)
+            if (state.safeZonePreset != SocialSafeZonePreset.OFF) {
+                TimelineSafeZoneOverlay(
+                    preset = state.safeZonePreset,
+                    isSubtitleSafe = state.safeZonePreset.isSubtitlePositionSafe(
+                        xFraction = state.subtitleStyle.horizontalPositionFraction,
+                        yFraction = state.subtitleStyle.verticalPositionFraction,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         // Live Original Audio Ducking / Background Boost envelope HUD badge
@@ -1425,11 +1837,48 @@ private fun TimelineTracksStrip(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val activeClipLabel = ranges.firstOrNull { it.clip.id == state.selectedClipId }?.clip?.label
+                ?: state.clips.firstOrNull()?.label
+                ?: "Clip 1"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.timeline_clip_track_label, activeClipLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Slate200,
+                )
+                Text(
+                    text = formatTimecodeTenths(totalMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                )
+            }
+
+            // Time Ruler (00:00.0 ticks)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val ticks = 4
+                for (i in 0 until ticks) {
+                    val tickMs = (totalMs * i) / (ticks - 1).coerceAtLeast(1)
+                    Text(
+                        text = formatTimecodeTenths(tickMs),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Slate400,
+                    )
+                }
+            }
+
             // Clip Track Row + Vertical Playhead Needle
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(50.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Obsidian950)
                     .padding(4.dp)
@@ -1449,7 +1898,7 @@ private fun TimelineTracksStrip(
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(
                                 width = if (isSelected) 1.6.dp else 1.dp,
-                                color = if (isSelected) Gold400 else PurpleBorder,
+                                color = if (isSelected) PureWhite else PurpleBorder,
                             ),
                             modifier = Modifier
                                 .weight(weight)
@@ -1467,14 +1916,14 @@ private fun TimelineTracksStrip(
                                     text = range.clip.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Gold300 else PureWhite,
+                                    color = if (isSelected) PureWhite else Slate200,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "${SrtFormatter.formatDurationMmSs(range.clip.effectiveDurationMs)} • ${String.format(Locale.US, "%.2gx", range.clip.speed)}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = if (isSelected) Gold400 else Slate400,
+                                    color = if (isSelected) Gold300 else Slate400,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1483,7 +1932,7 @@ private fun TimelineTracksStrip(
                     }
                 }
 
-                // Vertical Golden Playhead Line
+                // Vertical White/Gold Playhead Line
                 val playheadFraction = (state.playheadMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
@@ -1494,34 +1943,65 @@ private fun TimelineTracksStrip(
                 )
             }
 
-            // Subtitle Cue Strip (compact horizontal markers)
+            // Voice Track Bar (green dubbed voice track matching screenshot)
+            val hasVoiceTrack = !state.voiceOverWavPath.isNullOrBlank() || state.subtitleCues.isNotEmpty()
+            if (hasVoiceTrack) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(EmeraldSuccessDark.copy(alpha = if (!state.voiceOverWavPath.isNullOrBlank()) 0.85f else 0.42f))
+                        .testTag("timeline_voice_track"),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = stringResource(R.string.timeline_voice_track_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Obsidian950,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                    val playheadFraction = (state.playheadMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                    val trackWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset((playheadFraction * (trackWidthPx - 3f)).roundToInt(), 0) }
+                            .width(2.5.dp)
+                            .fillMaxHeight()
+                            .background(PureWhite),
+                    )
+                }
+            }
+
+            // Subtitle Cue Strip (purple blocks matching screenshot)
             if (state.subtitleCues.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     state.subtitleCues.forEach { cue ->
                         val active = state.playheadMs in cue.startMs..cue.endMs
                         Surface(
-                            color = if (active) PurpleTintDark else Obsidian950,
+                            color = if (active) PurpleAccent400 else PurpleAccent400.copy(alpha = 0.62f),
                             shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (active) Gold400 else PurpleBorder.copy(alpha = 0.7f),
+                                if (active) Gold400 else PurpleAccent300.copy(alpha = 0.45f),
                             ),
                             modifier = Modifier.clickable { onPlayheadChange(cue.startMs) },
                         ) {
                             Text(
-                                text = "T${cue.index}: ${cue.text}",
+                                text = cue.text,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (active) Gold300 else Slate400,
+                                color = PureWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .width(128.dp)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    .width(124.dp)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
                             )
                         }
                     }
@@ -1542,6 +2022,161 @@ private fun TimelineTracksStrip(
                     .fillMaxWidth()
                     .testTag("timeline_playhead_slider"),
             )
+
+            // Bottom playhead / duration readout
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatTimecodeTenths(state.playheadMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+                Text(
+                    text = formatTimecodeTenths(totalMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400,
+                )
+            }
+        }
+    }
+}
+
+private fun formatTimecodeTenths(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalTenths = safe / 100L
+    val tenths = (totalTenths % 10L).toInt()
+    val totalSeconds = totalTenths / 10L
+    val seconds = (totalSeconds % 60L).toInt()
+    val totalMinutes = totalSeconds / 60L
+    val minutes = (totalMinutes % 60L).toInt()
+    val hours = (totalMinutes / 60L).toInt()
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d.%d", hours, minutes, seconds, tenths)
+    } else {
+        String.format(Locale.US, "%02d:%02d.%d", minutes, seconds, tenths)
+    }
+}
+
+@Composable
+private fun TimelineFullscreenPreviewDialog(
+    state: TimelineEditorState,
+    videoThumbnail: Bitmap?,
+    activeCue: SrtCue?,
+    totalMs: Long,
+    onTogglePlay: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = Obsidian950,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag("timeline_fullscreen_dialog"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = state.sourceTitle.ifBlank { stringResource(R.string.timeline_editor_title) },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = PureWhite,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black)
+                        .border(1.dp, Gold400.copy(alpha = 0.6f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (videoThumbnail != null) {
+                        Image(
+                            bitmap = videoThumbnail.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (state.subtitleStyle.enabled && activeCue != null) {
+                        Text(
+                            text = activeCue.text,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 20.dp, vertical = 28.dp)
+                                .background(
+                                    Color.Black.copy(alpha = 0.65f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Gold400),
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                            tint = Obsidian950,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = "${formatTimecodeTenths(state.playheadMs)} / ${formatTimecodeTenths(totalMs)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
+            }
         }
     }
 }
@@ -1810,6 +2445,9 @@ private fun SubtitleStylePanel(
     style: SubtitleStyleConfig,
     hardsubMask: HardsubMaskConfig,
     disclaimerConfig: AutoDisclaimerConfig,
+    safeZonePreset: SocialSafeZonePreset,
+    onSelectSafeZonePreset: (SocialSafeZonePreset) -> Unit,
+    onSnapSubtitleToSafeZone: () -> Unit,
     onUpdateStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
     onUpdateHardsubMask: ((HardsubMaskConfig) -> HardsubMaskConfig) -> Unit,
     onToggleDisclaimer: (Boolean) -> Unit,
@@ -2154,6 +2792,12 @@ private fun SubtitleStylePanel(
                 }
             }
         }
+
+        SafeZoneSelectorSection(
+            selectedPreset = safeZonePreset,
+            onSelectPreset = onSelectSafeZonePreset,
+            onSnapSubtitle = onSnapSubtitleToSafeZone,
+        )
     }
 
     HorizontalDivider(color = PurpleBorder)
@@ -2419,12 +3063,15 @@ private fun SubtitleStylePanel(
 @Composable
 private fun CanvasAspectPanel(
     selectedRatio: CanvasAspectRatio,
+    safeZonePreset: SocialSafeZonePreset,
     scaleMode: VideoScaleMode,
     backgroundStyle: CanvasBackgroundStyle,
     selectedBgArgb: Long,
     sourceWidthPx: Int,
     sourceHeightPx: Int,
     onSelectRatio: (CanvasAspectRatio) -> Unit,
+    onSelectSafeZonePreset: (SocialSafeZonePreset) -> Unit,
+    onSnapSubtitleToSafeZone: () -> Unit,
     onSelectScaleMode: (VideoScaleMode) -> Unit,
     onSelectBackgroundStyle: (CanvasBackgroundStyle) -> Unit,
     onSelectBgColor: (Long) -> Unit,
@@ -2631,6 +3278,237 @@ private fun CanvasAspectPanel(
                 }
             }
         }
+    }
+
+    HorizontalDivider(color = PurpleBorder)
+
+    SafeZoneSelectorSection(
+        selectedPreset = safeZonePreset,
+        onSelectPreset = onSelectSafeZonePreset,
+        onSnapSubtitle = onSnapSubtitleToSafeZone,
+    )
+}
+
+@Composable
+private fun SafeZoneSelectorSection(
+    selectedPreset: SocialSafeZonePreset,
+    onSelectPreset: (SocialSafeZonePreset) -> Unit,
+    onSnapSubtitle: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GridOn,
+                contentDescription = null,
+                tint = EmeraldSuccessDark,
+                modifier = Modifier.size(16.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.safe_zone_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+                Text(
+                    text = stringResource(R.string.safe_zone_subtitle),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Slate400,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SocialSafeZonePreset.entries.forEach { preset ->
+                val selected = selectedPreset == preset
+                Surface(
+                    color = when {
+                        selected && preset == SocialSafeZonePreset.OFF -> PurpleTintDark
+                        selected -> EmeraldTintDark
+                        else -> Obsidian950
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.2.dp,
+                        when {
+                            selected && preset == SocialSafeZonePreset.OFF -> PurpleAccent400
+                            selected -> EmeraldSuccessDark
+                            else -> PurpleBorder
+                        },
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { onSelectPreset(preset) }
+                        .testTag("timeline_safe_zone_preset_${preset.name}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) PureWhite else Slate200,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.badge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            color = if (selected) EmeraldSuccessDark else Slate400,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedPreset != SocialSafeZonePreset.OFF) {
+            OutlinedButton(
+                onClick = onSnapSubtitle,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("timeline_safe_zone_panel_snap_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CenterFocusStrong,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.safe_zone_auto_snap_btn),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Gold300,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineSafeZoneOverlay(
+    preset: SocialSafeZonePreset,
+    isSubtitleSafe: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val safeColor = if (isSubtitleSafe) EmeraldSuccessDark else Gold400
+    val dangerFill = CrimsonErrorDark.copy(alpha = 0.24f)
+    val dangerStroke = CrimsonErrorDark.copy(alpha = 0.65f)
+
+    Box(
+        modifier = modifier.testTag("timeline_safe_zone_overlay_${preset.name}"),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val topH = h * preset.topUnsafeFraction
+            val bottomH = h * preset.bottomUnsafeFraction
+            val leftW = w * preset.leftUnsafeFraction
+            val rightW = w * preset.rightUnsafeFraction
+
+            // Top UI hazard band
+            if (topH > 0f) {
+                drawRect(color = dangerFill, topLeft = Offset.Zero, size = Size(w, topH))
+            }
+            // Bottom caption / scrubber hazard band
+            if (bottomH > 0f) {
+                drawRect(color = dangerFill, topLeft = Offset(0f, h - bottomH), size = Size(w, bottomH))
+            }
+            // Left hazard edge
+            if (leftW > 0f) {
+                drawRect(
+                    color = dangerFill.copy(alpha = 0.16f),
+                    topLeft = Offset(0f, topH),
+                    size = Size(leftW, (h - topH - bottomH).coerceAtLeast(0f)),
+                )
+            }
+            // Right action buttons rail (TikTok / Reels)
+            if (rightW > 0f) {
+                val midH = (h - topH - bottomH).coerceAtLeast(0f)
+                drawRect(
+                    color = dangerFill,
+                    topLeft = Offset(w - rightW, topH),
+                    size = Size(rightW, midH),
+                )
+                if (preset == SocialSafeZonePreset.TIKTOK || preset == SocialSafeZonePreset.REELS_SHORTS) {
+                    val cx = w - rightW * 0.5f
+                    val dotRadius = (rightW * 0.24f).coerceIn(3f, 8f)
+                    listOf(0.50f, 0.60f, 0.70f, 0.80f).forEach { yFrac ->
+                        drawCircle(
+                            color = PureWhite.copy(alpha = 0.42f),
+                            radius = dotRadius,
+                            center = Offset(cx, h * yFrac),
+                        )
+                    }
+                }
+            }
+
+            // Inner Safe Zone Dashed Rectangle
+            val safeW = (w - leftW - rightW).coerceAtLeast(1f)
+            val safeH = (h - topH - bottomH).coerceAtLeast(1f)
+            drawRect(
+                color = safeColor,
+                topLeft = Offset(leftW, topH),
+                size = Size(safeW, safeH),
+                style = Stroke(
+                    width = 2.5f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                ),
+            )
+            // Outer hazard edge line
+            drawLine(
+                color = dangerStroke,
+                start = Offset(0f, h - bottomH),
+                end = Offset(w, h - bottomH),
+                strokeWidth = 1.5f,
+            )
+        }
+
+        // Top UI Label
+        Surface(
+            color = Obsidian950.copy(alpha = 0.78f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, safeColor.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp),
+        ) {
+            Text(
+                text = "${preset.label} Safe",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                fontWeight = FontWeight.Bold,
+                color = safeColor,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+
+        // Bottom Hazard Label
+        Text(
+            text = stringResource(R.string.safe_zone_bottom_caption_label),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = PureWhite.copy(alpha = 0.75f),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 8.dp, bottom = 4.dp),
+        )
     }
 }
 

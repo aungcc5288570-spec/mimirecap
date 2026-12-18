@@ -188,89 +188,110 @@ class RecapTtsController(context: Context) : TtsSpeaker {
     private fun initializeEngine() {
         try {
             tts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val engine = tts ?: return@TextToSpeech
-                    val myanmarLocale = Locale.Builder().setLanguage("my").setRegion("MM").build()
-                    val langResult = runCatching { engine.setLanguage(myanmarLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-                    val engineVoices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
-                    val availableBurmese = if (engineVoices.isNotEmpty()) {
-                        hasAnyBurmeseVoice(engine)
-                    } else {
-                        langResult >= TextToSpeech.LANG_AVAILABLE
-                    }
-
-                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            if (utteranceId != null && utteranceId.startsWith("synth_")) return
-                            val idx = parseParagraphIndex(utteranceId)
-                            _state.update {
-                                it.copy(
-                                    isSpeaking = true,
-                                    activeParagraphIndex = idx,
-                                    totalParagraphs = totalParagraphsCount,
-                                )
-                            }
+                try {
+                    if (status == TextToSpeech.SUCCESS) {
+                        val engine = tts ?: return@TextToSpeech
+                        val myanmarLocale = Locale.Builder().setLanguage("my").setRegion("MM").build()
+                        val langResult = runCatching { engine.setLanguage(myanmarLocale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                        val engineVoices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+                        val availableBurmese = if (engineVoices.isNotEmpty()) {
+                            hasAnyBurmeseVoice(engine)
+                        } else {
+                            langResult >= TextToSpeech.LANG_AVAILABLE
                         }
 
-                        override fun onDone(utteranceId: String?) {
-                            if (utteranceId != null) {
-                                pendingSyntheses.remove(utteranceId)?.complete(true)
-                                if (utteranceId.startsWith("synth_")) return
-                            }
-                            if (isFinalUtteranceForLastParagraph(utteranceId)) {
-                                _state.update {
-                                    it.copy(
-                                        isSpeaking = false,
-                                        activeParagraphIndex = null,
-                                    )
+                        runCatching {
+                            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {
+                                    runCatching {
+                                        if (utteranceId != null && utteranceId.startsWith("synth_")) return@runCatching
+                                        val idx = parseParagraphIndex(utteranceId)
+                                        _state.update {
+                                            it.copy(
+                                                isSpeaking = true,
+                                                activeParagraphIndex = idx,
+                                                totalParagraphs = totalParagraphsCount,
+                                            )
+                                        }
+                                    }
                                 }
-                            }
+
+                                override fun onDone(utteranceId: String?) {
+                                    runCatching {
+                                        if (utteranceId != null) {
+                                            pendingSyntheses.remove(utteranceId)?.complete(true)
+                                            if (utteranceId.startsWith("synth_")) return@runCatching
+                                        }
+                                        if (isFinalUtteranceForLastParagraph(utteranceId)) {
+                                            _state.update {
+                                                it.copy(
+                                                    isSpeaking = false,
+                                                    activeParagraphIndex = null,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    runCatching {
+                                        if (utteranceId != null) {
+                                            pendingSyntheses.remove(utteranceId)?.complete(false)
+                                            if (utteranceId.startsWith("synth_")) return@runCatching
+                                        }
+                                        _state.update {
+                                            it.copy(
+                                                isSpeaking = false,
+                                                activeParagraphIndex = null,
+                                                statusNotice = appContext.getString(R.string.tts_unavailable),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                override fun onError(utteranceId: String?, errorCode: Int) {
+                                    runCatching {
+                                        if (utteranceId != null) {
+                                            pendingSyntheses.remove(utteranceId)?.complete(false)
+                                            if (utteranceId.startsWith("synth_")) return@runCatching
+                                        }
+                                        _state.update {
+                                            it.copy(
+                                                isSpeaking = false,
+                                                activeParagraphIndex = null,
+                                                statusNotice = appContext.getString(R.string.tts_unavailable),
+                                            )
+                                        }
+                                    }
+                                }
+                            })
                         }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            if (utteranceId != null) {
-                                pendingSyntheses.remove(utteranceId)?.complete(false)
-                                if (utteranceId.startsWith("synth_")) return
-                            }
-                            _state.update {
-                                it.copy(
-                                    isSpeaking = false,
-                                    activeParagraphIndex = null,
-                                    statusNotice = appContext.getString(R.string.tts_unavailable),
-                                )
-                            }
+                        _state.update {
+                            it.copy(
+                                isReady = true,
+                                isUnavailable = false,
+                                hasBurmeseVoice = availableBurmese,
+                                statusNotice = if (!availableBurmese) {
+                                    appContext.getString(R.string.tts_no_myanmar_pack)
+                                } else {
+                                    null
+                                },
+                            )
                         }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            if (utteranceId != null) {
-                                pendingSyntheses.remove(utteranceId)?.complete(false)
-                                if (utteranceId.startsWith("synth_")) return
-                            }
-                            _state.update {
-                                it.copy(
-                                    isSpeaking = false,
-                                    activeParagraphIndex = null,
-                                    statusNotice = appContext.getString(R.string.tts_unavailable),
-                                )
-                            }
+                    } else {
+                        Log.w(TAG, "TextToSpeech init failed with status=$status")
+                        _state.update {
+                            it.copy(
+                                isReady = false,
+                                isUnavailable = true,
+                                statusNotice = appContext.getString(R.string.tts_unavailable),
+                            )
                         }
-                    })
-
-                    _state.update {
-                        it.copy(
-                            isReady = true,
-                            isUnavailable = false,
-                            hasBurmeseVoice = availableBurmese,
-                            statusNotice = if (!availableBurmese) {
-                                appContext.getString(R.string.tts_no_myanmar_pack)
-                            } else {
-                                null
-                            },
-                        )
                     }
-                } else {
-                    Log.w(TAG, "TextToSpeech init failed with status=$status")
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed inside TextToSpeech OnInitListener", t)
                     _state.update {
                         it.copy(
                             isReady = false,
@@ -280,8 +301,8 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize TextToSpeech", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize TextToSpeech", t)
             _state.update {
                 it.copy(
                     isReady = false,

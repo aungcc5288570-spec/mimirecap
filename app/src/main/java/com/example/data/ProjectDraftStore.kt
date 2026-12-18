@@ -11,6 +11,7 @@ import com.example.model.RecapResult
 import com.example.model.RecapTargetLanguage
 import com.example.model.SocialPlatformPreset
 import com.example.model.SrtCue
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -423,7 +424,10 @@ class FileProjectDraftStore(
 
     private val appContext = context.applicationContext
     private val mutex = Mutex()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val draftExceptionHandler = CoroutineExceptionHandler { _, t ->
+        Log.e(DRAFT_TAG, "Uncaught draft store coroutine error", t)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + draftExceptionHandler)
     private val draftsFile: File
         get() = File(appContext.filesDir, DRAFTS_FILE_NAME)
 
@@ -432,7 +436,8 @@ class FileProjectDraftStore(
 
     init {
         scope.launch {
-            loadInitialDrafts()
+            runCatching { loadInitialDrafts() }
+                .onFailure { e -> Log.e(DRAFT_TAG, "Initial draft load failed", e) }
         }
     }
 
@@ -480,6 +485,7 @@ class FileProjectDraftStore(
 
     private fun writeAtomicLocked(drafts: List<ProjectDraft>) {
         runCatching {
+            appContext.filesDir.mkdirs()
             val json = ProjectDraftSerializer.serializeList(drafts)
             val tmpFile = File(appContext.filesDir, "$DRAFTS_FILE_NAME.tmp")
             tmpFile.writeText(json, Charsets.UTF_8)

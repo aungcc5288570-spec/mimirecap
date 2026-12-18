@@ -30,13 +30,13 @@ import kotlin.math.roundToInt
 private const val LONG_FORM_TAG = "LongFormRecapEngine"
 
 /**
- * Core engine for translating and recapping long-form media up to 1 full hour ([MAX_VIDEO_DURATION_MS]).
+ * Core engine for translating and recapping long-form media up to 3 full hours ([MAX_VIDEO_DURATION_MS]).
  * Handles:
- * 1. Sequential time-window planning (5 min or 10 min windows up to 60 minutes).
+ * 1. Sequential time-window planning (4–15 min windows up to 180 minutes / 90 chunks).
  * 2. MediaExtractor + MediaCodec windowed audio extraction per time slice.
  * 3. Long transcript / .srt text chunking with sentence & subtitle-block awareness.
  * 4. Optional AssemblyAI speech-to-text transcription when `ASSEMBLY_API_KEY` is saved locally.
- * 5. Multi-window time-aligned .srt cue assembly across the full 1-hour timeline.
+ * 5. Multi-window time-aligned .srt cue assembly across the full 3-hour timeline.
  */
 object LongFormRecapEngine {
 
@@ -297,7 +297,7 @@ object LongFormRecapEngine {
 
     /**
      * Extracts compact mono PCM WAV audio for a specific [startMs..endMs] slice of a local video.
-     * Supports full 1-hour videos by seeking to each slice boundary cleanly.
+     * Supports full 3-hour videos by seeking to each slice boundary cleanly with bounded RAM.
      */
     fun extractWindowedMonoWav(
         context: Context,

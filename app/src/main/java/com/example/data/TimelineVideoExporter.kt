@@ -26,6 +26,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -33,6 +34,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.CaptionAnimationStyle
 import com.example.model.HardsubMaskConfig
@@ -148,6 +150,8 @@ class TimelineVideoExporter(
             context = context,
             totalTimelineDurationMs = effectiveTotalDurationMs,
         )
+        val upscaleTargetPx = CopyrightShieldEngine.resolveTargetUpscaleLongEdgePx(shield, safetyProfile)
+        val encoderBitrateBps = CopyrightShieldEngine.resolveTargetEncoderBitrateBps(shield)
 
         val normalizedState = state.copy(
             clips = exportClips,
@@ -196,8 +200,14 @@ class TimelineVideoExporter(
                                 beatPeaksMs = segment.segmentState.kenBurnsBeatPeaksMs,
                                 watermarkLogoBitmap = watermarkLogoBitmap,
                                 maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+                                upscaleLongEdgePx = upscaleTargetPx,
                             )
-                            runTransformer(segCompo, segFile) { segProg ->
+                            runTransformer(
+                                composition = segCompo,
+                                outputFile = segFile,
+                                targetBitrateBps = encoderBitrateBps,
+                                highFramerate60Fps = shield.smooth60FpsEnabled,
+                            ) { segProg ->
                                 val overall = ((idx + segProg) / segments.size.toFloat()) * renderSpan
                                 onProgress(overall.coerceIn(0f, renderSpan))
                             }
@@ -242,8 +252,14 @@ class TimelineVideoExporter(
                     beatPeaksMs = sharedBeatPeaksMs,
                     watermarkLogoBitmap = watermarkLogoBitmap,
                     maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+                    upscaleLongEdgePx = upscaleTargetPx,
                 )
-                runTransformer(compo, target) { p ->
+                runTransformer(
+                    composition = compo,
+                    outputFile = target,
+                    targetBitrateBps = encoderBitrateBps,
+                    highFramerate60Fps = shield.smooth60FpsEnabled,
+                ) { p ->
                     onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
                 }
                 target
@@ -260,8 +276,14 @@ class TimelineVideoExporter(
                 beatPeaksMs = sharedBeatPeaksMs,
                 watermarkLogoBitmap = watermarkLogoBitmap,
                 maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
+                upscaleLongEdgePx = upscaleTargetPx,
             )
-            runTransformer(compo, target) { p ->
+            runTransformer(
+                composition = compo,
+                outputFile = target,
+                targetBitrateBps = encoderBitrateBps,
+                highFramerate60Fps = shield.smooth60FpsEnabled,
+            ) { p ->
                 onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
             }
             target
@@ -303,19 +325,21 @@ class TimelineVideoExporter(
         beatPeaksMs: List<Long>,
         watermarkLogoBitmap: Bitmap?,
         maxLongEdgePx: Int,
+        upscaleLongEdgePx: Int = 0,
     ): Composition {
         val validClips = state.clips.filter { it.sourceUri != null }
+        val effectiveCapPx = maxOf(maxLongEdgePx, upscaleLongEdgePx)
         val boundedW = if (state.sourceWidthPx >= state.sourceHeightPx) {
-            state.sourceWidthPx.coerceAtMost(maxLongEdgePx)
+            state.sourceWidthPx.coerceAtMost(effectiveCapPx)
         } else {
-            ((state.sourceWidthPx.toFloat() / state.sourceHeightPx.coerceAtLeast(1)) * maxLongEdgePx)
+            ((state.sourceWidthPx.toFloat() / state.sourceHeightPx.coerceAtLeast(1)) * effectiveCapPx)
                 .roundToInt()
                 .coerceAtLeast(360)
         }
         val boundedH = if (state.sourceHeightPx > state.sourceWidthPx) {
-            state.sourceHeightPx.coerceAtMost(maxLongEdgePx)
+            state.sourceHeightPx.coerceAtMost(effectiveCapPx)
         } else {
-            ((state.sourceHeightPx.toFloat() / state.sourceWidthPx.coerceAtLeast(1)) * maxLongEdgePx)
+            ((state.sourceHeightPx.toFloat() / state.sourceWidthPx.coerceAtLeast(1)) * effectiveCapPx)
                 .roundToInt()
                 .coerceAtLeast(360)
         }
@@ -327,6 +351,7 @@ class TimelineVideoExporter(
             cropSpec = state.cropSpec,
             sourceWidthHint = boundedW,
             sourceHeightHint = boundedH,
+            targetLongEdgePx = upscaleLongEdgePx,
         )
 
         val editedItems = validClips.map { clip ->
@@ -369,7 +394,12 @@ class TimelineVideoExporter(
                 )
             )
         }
-        if (state.copyrightShield.enabled) {
+        if (state.copyrightShield.enabled ||
+            state.copyrightShield.bloodFilterEnabled ||
+            state.copyrightShield.cinemaParallaxEnabled ||
+            state.copyrightShield.smooth60FpsEnabled ||
+            state.copyrightShield.aiSuperResEnabled
+        ) {
             compositionVideoEffects.add(CopyrightShieldGlEffect(state.copyrightShield))
         }
         val mask = state.hardsubMask
@@ -381,6 +411,7 @@ class TimelineVideoExporter(
             canvasRatio = state.canvasRatio,
             sourceWidth = boundedW,
             sourceHeight = boundedH,
+            targetLongEdgePx = upscaleLongEdgePx,
         )
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         if (mask.enabled && (mask.mode == HardsubMaskMode.SOLID_BAR || mask.mode == HardsubMaskMode.FEATHERED_BAR)) {
@@ -439,10 +470,26 @@ class TimelineVideoExporter(
     private suspend fun runTransformer(
         composition: Composition,
         outputFile: File,
+        targetBitrateBps: Int = 0,
+        highFramerate60Fps: Boolean = false,
         onProgress: (Float) -> Unit,
     ) = suspendCancellableCoroutine<Unit> { continuation ->
         var progressJob: Job? = null
-        val transformer = Transformer.Builder(context)
+        val transformerBuilder = Transformer.Builder(context)
+        if (targetBitrateBps > 0 || highFramerate60Fps) {
+            val videoSettingsBuilder = VideoEncoderSettings.Builder()
+                .setBitrate(if (targetBitrateBps > 0) targetBitrateBps else 8_000_000)
+                .setiFrameIntervalSeconds(1.0f)
+            if (highFramerate60Fps) {
+                videoSettingsBuilder.setEncoderPerformanceParameters(60, 0)
+            }
+            val encoderFactory = DefaultEncoderFactory.Builder(context)
+                .setEnableFallback(true)
+                .setRequestedVideoEncoderSettings(videoSettingsBuilder.build())
+                .build()
+            transformerBuilder.setEncoderFactory(encoderFactory)
+        }
+        val transformer = transformerBuilder
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     progressJob?.cancel()

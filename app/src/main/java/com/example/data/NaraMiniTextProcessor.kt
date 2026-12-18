@@ -27,6 +27,7 @@ object NaraMiniTextProcessor {
         val orderedStyleRows: List<FloatArray>,
         val lengthBinCenters: List<Int>,
         val sampleRate: Int = 24_000,
+        val maxVocabId: Int = Int.MAX_VALUE,
     ) {
         fun selectStyleVector(phonemeTokenCount: Int): FloatArray {
             if (lengthBinCenters.isNotEmpty() && styleByBin.isNotEmpty()) {
@@ -164,7 +165,10 @@ object NaraMiniTextProcessor {
                 if (id >= 0) vocab[sym] = id
             }
         } else {
-            val vocabArr = voiceJson.optJSONArray("vocab") ?: configJson?.optJSONArray("vocab")
+            val vocabArr = voiceJson.optJSONArray("vocab")
+                ?: configJson?.optJSONArray("vocab")
+                ?: voiceJson.optJSONArray("symbols")
+                ?: configJson?.optJSONArray("symbols")
             if (vocabArr != null) {
                 for (i in 0 until vocabArr.length()) {
                     val sym = vocabArr.optString(i, "")
@@ -173,6 +177,16 @@ object NaraMiniTextProcessor {
             }
         }
         val finalVocab = if (vocab.isNotEmpty()) vocab else defaultKokoroVocab
+        val modelVocabCount = listOfNotNull(
+            configJson?.optInt("n_token", -1)?.takeIf { it > 0 },
+            voiceJson.optInt("n_token", -1).takeIf { it > 0 },
+            configJson?.optInt("vocab_size", -1)?.takeIf { it > 0 },
+            voiceJson.optInt("vocab_size", -1).takeIf { it > 0 },
+            configJson?.optInt("num_tokens", -1)?.takeIf { it > 0 },
+            voiceJson.optInt("num_tokens", -1).takeIf { it > 0 },
+        ).firstOrNull()
+        val computedMaxVocabId = modelVocabCount?.let { it - 1 }
+            ?: (finalVocab.values.maxOrNull()?.coerceAtLeast(1) ?: Int.MAX_VALUE)
 
         val centers = mutableListOf<Int>()
         val centersArr = voiceJson.optJSONArray("length_bin_centers")
@@ -238,6 +252,7 @@ object NaraMiniTextProcessor {
             orderedStyleRows = orderedRows,
             lengthBinCenters = centers,
             sampleRate = sampleRate,
+            maxVocabId = computedMaxVocabId,
         )
     }
 
@@ -285,7 +300,13 @@ object NaraMiniTextProcessor {
                         flush()
                         var start = 0
                         while (start < clause.length) {
-                            val end = (start + maxChars).coerceAtMost(clause.length)
+                            var end = (start + maxChars).coerceAtMost(clause.length)
+                            if (end < clause.length) {
+                                val minSafe = (start + maxChars / 2).coerceAtLeast(start + 1)
+                                while (end > minSafe && (clause[end] in '\u102B'..'\u103E' || clause[end - 1] == '\u1039')) {
+                                    end--
+                                }
+                            }
                             result += clause.substring(start, end).trim()
                             start = end
                         }
@@ -618,6 +639,7 @@ object NaraMiniTextProcessor {
     fun tokenizePhonemes(
         phonemes: String,
         vocab: Map<String, Int>,
+        maxTokenId: Int = Int.MAX_VALUE,
     ): LongArray {
         val ids = ArrayList<Long>(phonemes.length + 2)
         ids.add(0L)
@@ -629,7 +651,7 @@ object NaraMiniTextProcessor {
                 if (i + len <= phonemes.length) {
                     val cand = phonemes.substring(i, i + len)
                     val tokenId = vocab[cand]
-                    if (tokenId != null) {
+                    if (tokenId != null && tokenId in 0..maxTokenId) {
                         ids.add(tokenId.toLong())
                         i += len
                         matched = true

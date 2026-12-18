@@ -50,6 +50,7 @@ class EdgeFreeTtsClient(
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
         strictEdgeOnly: Boolean = false,
+        allowNonBurmeseLocale: Boolean = false,
     ): ByteArray {
         return synthesizeWithSourceBlocking(
             text = text,
@@ -57,6 +58,7 @@ class EdgeFreeTtsClient(
             speechRate = speechRate,
             pitch = pitch,
             strictEdgeOnly = strictEdgeOnly,
+            allowNonBurmeseLocale = allowNonBurmeseLocale,
         ).mp3Bytes
     }
 
@@ -66,15 +68,25 @@ class EdgeFreeTtsClient(
         speechRate: Float = 1.0f,
         pitch: Float = 1.0f,
         strictEdgeOnly: Boolean = false,
+        allowNonBurmeseLocale: Boolean = false,
     ): EdgeSynthesisResult {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
-        val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
-        val resolvedVoice = if (strictEdgeOnly) {
+        val targetIsBurmese = !allowNonBurmeseLocale || voiceName.trim().startsWith("my-MM", ignoreCase = true)
+        val spokenText = if (targetIsBurmese) {
+            normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
+        } else {
+            cleaned
+        }
+        val resolvedVoice = if (strictEdgeOnly && !allowNonBurmeseLocale) {
             normalizeStrictEdgeVoiceId(voiceName)
         } else {
-            resolveEdgeVoiceForText(voiceName, spokenText)
+            resolveEdgeVoiceForText(
+                requestedVoice = voiceName,
+                text = spokenText,
+                allowNonBurmeseLocale = allowNonBurmeseLocale,
+            )
         }
         val presetTimbre = resolveTimbreForVoice(resolvedVoice)
         val basePitch = computeEdgeSsmlPitch(resolvedVoice, pitch)
@@ -87,21 +99,19 @@ class EdgeFreeTtsClient(
 
         for ((chunkIndex, chunk) in chunks.withIndex()) {
             var edgeAudio: ByteArray? = null
+            var retryWithUpdatedSkew = false
             for (attempt in 1..3) {
                 if (attempt > 1) {
-                    runCatching { Thread.sleep(220L * attempt) }
+                    runCatching { Thread.sleep(200L * attempt) }
                 }
                 val skewBefore = clockSkewSeconds
-                val (useV1Token, secVersion, ua) = when (attempt) {
-                    1 -> Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
-                    2 -> if (skewChangedInLastAttempt) {
-                        Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
-                    } else {
-                        Triple(false, SEC_MS_GEC_VERSION, EDGE_USER_AGENT)
-                    }
+                val (useV1Token, secVersion, ua) = when {
+                    attempt == 1 -> Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
+                    retryWithUpdatedSkew -> Triple(true, SEC_MS_GEC_VERSION_V1_143, EDGE_USER_AGENT)
+                    attempt == 2 -> Triple(false, SEC_MS_GEC_VERSION, EDGE_USER_AGENT)
                     else -> Triple(true, SEC_MS_GEC_VERSION_V1, EDGE_USER_AGENT_V1)
                 }
-                skewChangedInLastAttempt = false
+                retryWithUpdatedSkew = false
                 edgeAudio = runCatching {
                     synthesizeChunkViaEdgeWebSocket(
                         text = chunk,
@@ -114,8 +124,11 @@ class EdgeFreeTtsClient(
                     )
                 }.onFailure { err ->
                     lastError = err
+                    if (clockSkewSeconds == skewBefore && (err.message?.contains("403") == true)) {
+                        syncClockSkewFromBingHeadIfStale()
+                    }
                     if (clockSkewSeconds != skewBefore) {
-                        skewChangedInLastAttempt = true
+                        retryWithUpdatedSkew = true
                     }
                     safeLogW("Edge WSS attempt $attempt ($secVersion) failed for $resolvedVoice (chunk ${chunkIndex + 1}/${chunks.size}): ${err.message}")
                 }.getOrNull()
@@ -185,6 +198,7 @@ class EdgeFreeTtsClient(
         pitch: Float = 1.0f,
         cacheDir: File? = null,
         strictEdgeOnly: Boolean = false,
+        allowNonBurmeseLocale: Boolean = false,
     ): File {
         return synthesizeFileWithSourceBlocking(
             text = text,
@@ -194,6 +208,7 @@ class EdgeFreeTtsClient(
             pitch = pitch,
             cacheDir = cacheDir,
             strictEdgeOnly = strictEdgeOnly,
+            allowNonBurmeseLocale = allowNonBurmeseLocale,
         ).mp3File
     }
 
@@ -205,15 +220,25 @@ class EdgeFreeTtsClient(
         pitch: Float = 1.0f,
         cacheDir: File? = null,
         strictEdgeOnly: Boolean = false,
+        allowNonBurmeseLocale: Boolean = false,
     ): EdgeSynthesizedFileResult {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Text must not be empty" }
 
-        val spokenText = normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
-        val resolvedVoice = if (strictEdgeOnly) {
+        val targetIsBurmese = !allowNonBurmeseLocale || voiceName.trim().startsWith("my-MM", ignoreCase = true)
+        val spokenText = if (targetIsBurmese) {
+            normalizeSpeechTextForNaturalPronunciation(cleaned).ifBlank { cleaned }
+        } else {
+            cleaned
+        }
+        val resolvedVoice = if (strictEdgeOnly && !allowNonBurmeseLocale) {
             normalizeStrictEdgeVoiceId(voiceName)
         } else {
-            resolveEdgeVoiceForText(voiceName, spokenText)
+            resolveEdgeVoiceForText(
+                requestedVoice = voiceName,
+                text = spokenText,
+                allowNonBurmeseLocale = allowNonBurmeseLocale,
+            )
         }
         val timbre = resolveTimbreForVoice(resolvedVoice)
         val effectiveCachePitch = computeEdgeSsmlPitch(resolvedVoice, pitch)
@@ -247,6 +272,7 @@ class EdgeFreeTtsClient(
             speechRate = speechRate,
             pitch = pitch,
             strictEdgeOnly = strictEdgeOnly,
+            allowNonBurmeseLocale = allowNonBurmeseLocale,
         )
         outMp3File.parentFile?.mkdirs()
         outMp3File.writeBytes(result.mp3Bytes)
@@ -299,12 +325,13 @@ class EdgeFreeTtsClient(
 
         val audioStream = ByteArrayOutputStream()
         val latch = CountDownLatch(1)
-        var failure: Throwable? = null
+        val failureRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
 
         val socket = httpClient.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    adjustClockSkewFromHttpDate(response.header("Date"))
                     val timestamp = formatEdgeTimestamp()
                     val configMsg = buildEdgeSpeechConfigMessage(timestamp)
                     val ssmlBody = buildEdgeSsml(
@@ -324,7 +351,7 @@ class EdgeFreeTtsClient(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (text.contains("Path:turn.end")) {
-                        webSocket.close(1000, "done")
+                        runCatching { webSocket.close(1000, "done") }
                         latch.countDown()
                     }
                 }
@@ -339,7 +366,7 @@ class EdgeFreeTtsClient(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    webSocket.close(1000, null)
+                    runCatching { webSocket.close(1000, null) }
                     latch.countDown()
                 }
 
@@ -348,29 +375,59 @@ class EdgeFreeTtsClient(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    adjustClockSkewFromHttpDate(response?.header("Date"))
-                    val httpDetail = response?.let { "HTTP ${it.code} ${it.message}".trim() }
-                    val causeDetail = t.message?.takeIf { it.isNotBlank() }
-                    val detail = listOfNotNull(httpDetail, causeDetail)
-                        .distinct()
-                        .joinToString(" — ")
-                        .ifBlank { t.javaClass.simpleName }
-                    failure = IllegalStateException("Edge TTS WebSocket failed ($detail)", t)
-                    latch.countDown()
+                    try {
+                        adjustClockSkewFromHttpDate(response?.header("Date"))
+                        val httpDetail = response?.let { "HTTP ${it.code} ${it.message}".trim() }
+                        val causeDetail = t.message?.takeIf { it.isNotBlank() }
+                        val detail = listOfNotNull(httpDetail, causeDetail)
+                            .distinct()
+                            .joinToString(" — ")
+                            .ifBlank { t.javaClass.simpleName }
+                        failureRef.compareAndSet(null, IllegalStateException("Edge TTS WebSocket failed ($detail)", t))
+                    } finally {
+                        runCatching { response?.close() }
+                        latch.countDown()
+                    }
                 }
             },
         )
 
         val completed = latch.await(35, TimeUnit.SECONDS)
         if (!completed) {
-            socket.cancel()
+            runCatching { socket.cancel() }
             throw IllegalStateException("Edge TTS timed out waiting for audio")
         }
         val out = synchronized(audioStream) { audioStream.toByteArray() }
         if (out.isEmpty()) {
-            throw (failure ?: IllegalStateException("Edge TTS returned empty MP3 stream"))
+            throw (failureRef.get() ?: IllegalStateException("Edge TTS returned empty MP3 stream"))
         }
         return out
+    }
+
+    private fun syncClockSkewFromBingHeadIfStale() {
+        val nowMs = System.currentTimeMillis()
+        val prevMs = lastSkewSyncAttemptMs.get()
+        if (nowMs - prevMs < 10_000L) return
+        if (!lastSkewSyncAttemptMs.compareAndSet(prevMs, nowMs)) return
+        for (url in listOf("https://speech.platform.bing.com/", "https://www.bing.com/")) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", EDGE_USER_AGENT)
+                .head()
+                .build()
+            val synced = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    val dateHdr = resp.header("Date")
+                    if (!dateHdr.isNullOrBlank()) {
+                        adjustClockSkewFromHttpDate(dateHdr)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }.getOrDefault(false)
+            if (synced) break
+        }
     }
 
     private fun synthesizeChunkViaGoogleFreeTts(
@@ -509,8 +566,7 @@ class EdgeFreeTtsClient(
         @Volatile
         private var clockSkewSeconds: Long = 0L
 
-        @Volatile
-        private var skewChangedInLastAttempt: Boolean = false
+        private val lastSkewSyncAttemptMs = java.util.concurrent.atomic.AtomicLong(0L)
 
         private fun adjustClockSkewFromHttpDate(dateHeader: String?) {
             if (dateHeader.isNullOrBlank()) return
@@ -1155,6 +1211,8 @@ class EdgeFreeTtsClient(
             val lower = voiceName.lowercase(Locale.US)
             return lower.contains("nilar") ||
                 lower.contains("nila") ||
+                lower.contains("shoon") ||
+                lower.contains("thazin") ||
                 lower.contains("maythu") ||
                 lower.contains("sumyat") ||
                 lower.contains("hninwai") ||
@@ -1206,8 +1264,18 @@ class EdgeFreeTtsClient(
             requestedVoice: String,
             text: String,
             preferFemale: Boolean? = null,
+            allowNonBurmeseLocale: Boolean = false,
         ): String {
             val cleaned = requestedVoice.trim()
+            if (allowNonBurmeseLocale) {
+                val lower = cleaned.lowercase(Locale.US)
+                if (lower.startsWith("en-") || lower.startsWith("th-") ||
+                    lower.startsWith("id-") || lower.startsWith("ja-") ||
+                    lower.startsWith("ko-") || lower.startsWith("zh-")
+                ) {
+                    return baseVoiceId(cleaned)
+                }
+            }
             val female = preferFemale ?: isLikelyFemaleVoiceName(cleaned)
             if (cleaned.startsWith("my-MM", ignoreCase = true)) {
                 val cleanedIsFemale = isLikelyFemaleVoiceName(cleaned)
@@ -1217,7 +1285,7 @@ class EdgeFreeTtsClient(
                     if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
                 }
             }
-            // Strict Burmese-only output: always map non-Burmese or empty voice IDs to Burmese neural voices
+            // Strict Burmese-only output by default: map non-Burmese or empty voice IDs to Burmese neural voices
             return if (female) "my-MM-NilarNeural" else "my-MM-ThihaNeural"
         }
 
@@ -1226,6 +1294,7 @@ class EdgeFreeTtsClient(
             return when {
                 lower.startsWith("my-") || lower.contains("thiha") || lower.contains("nilar") -> "my"
                 lower.startsWith("th-") -> "th"
+                lower.startsWith("id-") -> "id"
                 lower.startsWith("ja-") -> "ja"
                 lower.startsWith("ko-") -> "ko"
                 lower.startsWith("zh-") -> "zh-CN"

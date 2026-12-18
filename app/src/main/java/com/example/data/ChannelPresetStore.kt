@@ -495,7 +495,7 @@ class SharedPreferencesChannelPresetStore(
     override val presets: StateFlow<List<ChannelStylePreset>> = _presets.asStateFlow()
 
     private val _activePresetId = MutableStateFlow(
-        prefs.getString(KEY_ACTIVE_PRESET_ID, null)?.takeIf { id ->
+        prefs.safeString(KEY_ACTIVE_PRESET_ID, null)?.takeIf { id ->
             _presets.value.any { it.id == id }
         }
     )
@@ -537,33 +537,35 @@ class SharedPreferencesChannelPresetStore(
     }
 
     private fun loadCustomPresets(): List<ChannelStylePreset> {
-        val raw = prefs.getString(KEY_CUSTOM_PRESETS, null).orEmpty()
-        return ChannelPresetJsonCodec.decodeList(raw)
-            .filter { !it.isBuiltInStarter }
-            .map { preset ->
-                val safeLogo = preset.watermark.logoUriString?.takeIf { uriStr ->
-                    if (uriStr.startsWith("file://")) {
-                        val path = runCatching { java.net.URI(uriStr).path }.getOrNull()
-                        path != null && File(path).exists()
-                    } else {
-                        true
+        return runCatching {
+            val raw = prefs.safeString(KEY_CUSTOM_PRESETS, null).orEmpty()
+            ChannelPresetJsonCodec.decodeList(raw)
+                .filter { !it.isBuiltInStarter }
+                .map { preset ->
+                    val safeLogo = preset.watermark.logoUriString?.takeIf { uriStr ->
+                        if (uriStr.startsWith("file://")) {
+                            val path = runCatching { java.net.URI(uriStr).path }.getOrNull()
+                            path != null && File(path).exists()
+                        } else {
+                            true
+                        }
                     }
+                    val safeBgmPath = preset.bgm.customAudioPath?.takeIf { runCatching { File(it).exists() }.getOrDefault(false) }
+                    preset.copy(
+                        watermark = preset.watermark.copy(logoUriString = safeLogo),
+                        bgm = if (preset.bgm.moodPreset == BgmMoodPreset.CUSTOM_FILE && safeBgmPath == null) {
+                            preset.bgm.copy(
+                                moodPreset = BgmMoodPreset.SUSPENSE_PULSE,
+                                customAudioPath = null,
+                                customAudioDisplayName = null,
+                            )
+                        } else {
+                            preset.bgm.copy(customAudioPath = safeBgmPath)
+                        },
+                    )
                 }
-                val safeBgmPath = preset.bgm.customAudioPath?.takeIf { File(it).exists() }
-                preset.copy(
-                    watermark = preset.watermark.copy(logoUriString = safeLogo),
-                    bgm = if (preset.bgm.moodPreset == BgmMoodPreset.CUSTOM_FILE && safeBgmPath == null) {
-                        preset.bgm.copy(
-                            moodPreset = BgmMoodPreset.SUSPENSE_PULSE,
-                            customAudioPath = null,
-                            customAudioDisplayName = null,
-                        )
-                    } else {
-                        preset.bgm.copy(customAudioPath = safeBgmPath)
-                    },
-                )
-            }
-            .take(MAX_CUSTOM_PRESETS)
+                .take(MAX_CUSTOM_PRESETS)
+        }.getOrDefault(emptyList())
     }
 
     private fun persistCustomPresets(list: List<ChannelStylePreset>) {

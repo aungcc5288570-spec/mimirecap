@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -11,8 +12,10 @@ import android.os.Build
 import android.util.Log
 import com.example.model.AudioVideoSyncConfig
 import com.example.model.ClimaxIntroPlan
+import com.example.model.DollarSafeConfig
 import com.example.model.NeuralVoiceConfig
 import com.example.model.RecapResult
+import com.example.model.SrtCue
 import com.example.model.SyncTimelineReport
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +64,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
         allowParallelSynthesis: Boolean = false,
         varietyCastEnabled: Boolean = false,
         baseVoiceConfig: NeuralVoiceConfig? = null,
+        dollarSafeConfig: DollarSafeConfig = DollarSafeConfig(),
         onProgress: (String, Float) -> Unit,
     ): PreparedVoiceTimeline = withContext(ioDispatcher) {
         val workDir = File(appContext.cacheDir, "sync_audio").apply { mkdirs() }
@@ -171,19 +175,58 @@ class VideoAudioMuxer @JvmOverloads constructor(
             }
         }
 
-        val report = SyncTimelinePlanner.planTimeline(
-            cues = cues,
+        val effectiveRawCues = if (dollarSafeConfig.enabled && dollarSafeConfig.censorSubtitles) {
+            cues.map { cue -> cue.copy(text = DollarSafeCensorEngine.maskSensitiveText(cue.text)) }
+        } else {
+            cues
+        }
+
+        val rawReport = SyncTimelinePlanner.planTimeline(
+            cues = effectiveRawCues,
             measuredDurationsMs = measuredDurations,
             videoDurationMs = result.durationMs,
             config = config,
         )
+        val report = if (dollarSafeConfig.enabled && dollarSafeConfig.censorSubtitles) {
+            val safeCues = rawReport.syncedCues.map {
+                it.copy(text = DollarSafeCensorEngine.maskSensitiveText(it.text))
+            }
+            rawReport.copy(
+                syncedCues = safeCues,
+                syncedSrtContent = SrtFormatter.renderSrt(safeCues),
+            )
+        } else {
+            rawReport
+        }
 
         onProgress("Aligning voice segments to .srt timeline", 0.52f)
 
+        val cueByIndex = cues.associateBy { it.index }
         val scaledBuffers = report.segments.mapNotNull { plan ->
             val raw = rawCuePcms[plan.cueIndex] ?: return@mapNotNull null
+            val cueText = cueByIndex[plan.cueIndex]?.text.orEmpty()
+            val cleanedSamples = if (dollarSafeConfig.enabled && dollarSafeConfig.censorAudioBeep && cueText.isNotBlank()) {
+                val normRanges = DollarSafeCensorEngine.findNormalizedMatchRanges(cueText)
+                if (normRanges.isNotEmpty()) {
+                    val cueDurMs = raw.durationMs.coerceAtLeast(350L)
+                    val msRanges = normRanges.map { (startFrac, endFrac) ->
+                        val sMs = (startFrac * cueDurMs).toLong().coerceIn(0L, (cueDurMs - 280L).coerceAtLeast(0L))
+                        val eMs = maxOf(sMs + 340L, (endFrac * cueDurMs).toLong()).coerceAtMost(cueDurMs)
+                        sMs to eMs
+                    }
+                    DollarSafeCensorEngine.overlayBeepAtRangesMono(
+                        samplesMono = raw.samplesMono,
+                        sampleRate = raw.sampleRate,
+                        rangesMs = msRanges,
+                    )
+                } else {
+                    raw.samplesMono
+                }
+            } else {
+                raw.samplesMono
+            }
             val resampled = PcmWavUtils.resampleAndTimeScaleMono(
-                samples = raw.samplesMono,
+                samples = cleanedSamples,
                 srcRate = raw.sampleRate,
                 dstRate = targetRate,
                 speedFactor = plan.appliedPlaybackRate,
@@ -225,6 +268,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
         baseVoiceConfig: NeuralVoiceConfig? = null,
         climaxIntroPlan: ClimaxIntroPlan? = null,
         includeImpactSfx: Boolean = true,
+        dollarSafeConfig: DollarSafeConfig = DollarSafeConfig(),
         onProgress: (String, Float) -> Unit,
     ): MuxOutputResult = withContext(ioDispatcher) {
         val effectiveResult = if (climaxIntroPlan != null) {
@@ -248,6 +292,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
             allowParallelSynthesis = allowParallelSynthesis,
             varietyCastEnabled = varietyCastEnabled,
             baseVoiceConfig = baseVoiceConfig,
+            dollarSafeConfig = dollarSafeConfig,
             onProgress = onProgress,
         )
 
@@ -257,6 +302,51 @@ class VideoAudioMuxer @JvmOverloads constructor(
             config = config,
             climaxIntroPlan = climaxIntroPlan,
             includeImpactSfx = includeImpactSfx,
+            onProgress = onProgress,
+        )
+    }
+
+    suspend fun muxVideoWithExternalVoiceWav(
+        sourceVideoUri: Uri,
+        voiceWavFile: File,
+        cues: List<SrtCue>,
+        videoDurationMs: Long,
+        config: AudioVideoSyncConfig,
+        onProgress: (String, Float) -> Unit,
+    ): MuxOutputResult = withContext(ioDispatcher) {
+        require(voiceWavFile.exists() && voiceWavFile.length() > 44L) { "Dubbed WAV track is missing" }
+        onProgress("Preparing dubbed audio track…", 0.25f)
+        val parsed = PcmWavUtils.parseWavPcm(voiceWavFile.readBytes())
+        val targetRate = if (videoDurationMs > 600_000L) 22_050 else PcmWavUtils.TARGET_SAMPLE_RATE
+        val mono = if (parsed.sampleRate != targetRate) {
+            PcmWavUtils.resampleAndTimeScaleMono(
+                samples = parsed.samplesMono,
+                srcRate = parsed.sampleRate,
+                dstRate = targetRate,
+                speedFactor = 1.0f,
+            )
+        } else {
+            parsed.samplesMono
+        }
+        val report = SyncTimelinePlanner.planTimeline(
+            cues = cues,
+            measuredDurationsMs = emptyMap(),
+            videoDurationMs = maxOf(videoDurationMs, parsed.durationMs),
+            config = config,
+        )
+        val prepared = PreparedVoiceTimeline(
+            wavFile = voiceWavFile,
+            voiceTrackPcm = mono,
+            sampleRate = targetRate,
+            report = report,
+            synthesizedCueCount = cues.size,
+        )
+        muxVideoWithPreparedTimeline(
+            sourceVideoUri = sourceVideoUri,
+            prepared = prepared,
+            config = config,
+            climaxIntroPlan = null,
+            includeImpactSfx = false,
             onProgress = onProgress,
         )
     }
@@ -276,8 +366,16 @@ class VideoAudioMuxer @JvmOverloads constructor(
         val decodedMainAudio = if (!config.duckOriginalAudio && config.originalAudioGain <= 0.01f) {
             null
         } else {
-            onProgress("Decoding original video audio track", 0.58f)
-            extractAndDecodeAudioToMono(sourceVideoUri, prepared.sampleRate)
+            onProgress(
+                if (config.vocalRemoverEnabled) "Removing movie vocals & isolating SFX stem" else "Decoding original video audio track",
+                0.58f,
+            )
+            extractAndDecodeAudioToMono(
+                videoUri = sourceVideoUri,
+                targetSampleRate = prepared.sampleRate,
+                vocalRemoverEnabled = config.vocalRemoverEnabled,
+                vocalRemoverStrength = config.vocalRemoverStrength,
+            )
         }
         val originalDecoded = if (climaxIntroPlan != null && decodedMainAudio != null) {
             val introPad = ((climaxIntroPlan.durationMs / 1000.0) * prepared.sampleRate).toInt().coerceAtLeast(0)
@@ -364,7 +462,12 @@ class VideoAudioMuxer @JvmOverloads constructor(
         )
     }
 
-    private fun extractAndDecodeAudioToMono(videoUri: Uri, targetSampleRate: Int): ShortArray? {
+    private fun extractAndDecodeAudioToMono(
+        videoUri: Uri,
+        targetSampleRate: Int,
+        vocalRemoverEnabled: Boolean = false,
+        vocalRemoverStrength: Float = 0.85f,
+    ): ShortArray? {
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(appContext, videoUri, null)
@@ -384,6 +487,11 @@ class VideoAudioMuxer @JvmOverloads constructor(
                 format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             } else {
                 1
+            }
+            var pcmEncoding = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
             }
 
             val codec = MediaCodec.createDecoderByType(mime)
@@ -423,6 +531,9 @@ class VideoAudioMuxer @JvmOverloads constructor(
                             if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                                 decodedChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                             }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && newFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                pcmEncoding = newFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            }
                         } else if (outIdx >= 0) {
                             val outBuf = codec.getOutputBuffer(outIdx)
                             if (outBuf != null && bufferInfo.size > 0) {
@@ -448,20 +559,14 @@ class VideoAudioMuxer @JvmOverloads constructor(
             val bytes = pcmOut.toByteArray()
             if (bytes.isEmpty()) return null
 
-            val totalShorts = bytes.size / 2
-            val shortBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val mono = if (decodedChannels == 1) {
-                ShortArray(totalShorts) { shortBuf.short }
-            } else {
-                val frames = totalShorts / decodedChannels
-                ShortArray(frames) {
-                    var sum = 0
-                    for (c in 0 until decodedChannels) {
-                        sum += shortBuf.short.toInt()
-                    }
-                    (sum / decodedChannels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-            }
+            val mono = AudioStemSeparatorEngine.decodePcmBytesToMonoOrSfxStem(
+                pcmBytes = bytes,
+                channels = decodedChannels,
+                isFloatPcm = pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT,
+                sampleRate = outputSampleRate,
+                vocalRemoverEnabled = vocalRemoverEnabled,
+                vocalRemoverStrength = vocalRemoverStrength,
+            ) ?: return null
 
             if (outputSampleRate != targetSampleRate) {
                 PcmWavUtils.resampleAndTimeScaleMono(mono, outputSampleRate, targetSampleRate, 1.0f)

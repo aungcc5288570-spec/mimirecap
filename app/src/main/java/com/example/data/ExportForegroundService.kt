@@ -29,35 +29,40 @@ import kotlin.math.roundToInt
  */
 class ExportForegroundService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+            android.util.Log.e("ExportForegroundService", "Uncaught coroutine failure", t)
+        }
+    )
     private var observerJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel(this)
+        runCatching { ensureNotificationChannel(this) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL_EXPORT) {
             ExportJobRegistry.cancelActiveExport()
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
 
         val initialState = ExportJobRegistry.state.value
-        val initialNotif = buildProgressNotification(initialState)
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         } else {
             0
         }
         runCatching {
+            ensureNotificationChannel(this)
+            val initialNotif = buildProgressNotification(initialState)
             ServiceCompat.startForeground(this, PROGRESS_NOTIFICATION_ID, initialNotif, fgType)
         }
 
         if (!initialState.isRunning) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -69,7 +74,9 @@ class ExportForegroundService : Service() {
     private fun startObservingState() {
         if (observerJob?.isActive == true) return
         observerJob = serviceScope.launch {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val nm = runCatching {
+                getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            }.getOrNull()
             var lastRenderedPercent = -1
             var lastDetail = ""
 
@@ -79,15 +86,19 @@ class ExportForegroundService : Service() {
                     if (pct != lastRenderedPercent || state.detail != lastDetail) {
                         lastRenderedPercent = pct
                         lastDetail = state.detail
-                        nm?.notify(PROGRESS_NOTIFICATION_ID, buildProgressNotification(state))
+                        runCatching {
+                            nm?.notify(PROGRESS_NOTIFICATION_ID, buildProgressNotification(state))
+                        }
                     }
                 } else {
-                    ServiceCompat.stopForeground(
-                        this@ExportForegroundService,
-                        ServiceCompat.STOP_FOREGROUND_REMOVE,
-                    )
+                    runCatching {
+                        ServiceCompat.stopForeground(
+                            this@ExportForegroundService,
+                            ServiceCompat.STOP_FOREGROUND_REMOVE,
+                        )
+                    }
                     if (!state.wasCancelled) {
-                        val summaryNotif = buildFinishedNotification(state)
+                        val summaryNotif = runCatching { buildFinishedNotification(state) }.getOrNull()
                         if (summaryNotif != null) {
                             runCatching {
                                 nm?.notify(RESULT_NOTIFICATION_ID, summaryNotif)

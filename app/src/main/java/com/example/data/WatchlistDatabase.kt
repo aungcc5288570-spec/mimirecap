@@ -4,7 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +48,10 @@ class MiniRecapDatabase private constructor(
 ) {
     private val dbLock = Any()
     private val notesFlow = MutableStateFlow<List<WatchlistNoteEntity>>(emptyList())
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val dbExceptionHandler = CoroutineExceptionHandler { _, t ->
+        Log.e("WatchlistDatabase", "Uncaught SQLite coroutine error", t)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + dbExceptionHandler)
 
     private val dao = object : WatchlistDao {
         override fun getAllNotes(): Flow<List<WatchlistNoteEntity>> = notesFlow.asStateFlow()
@@ -54,35 +59,43 @@ class MiniRecapDatabase private constructor(
         override suspend fun insertNote(note: WatchlistNoteEntity): Long =
             withContext(ioDispatcher) {
                 synchronized(dbLock) {
-                    val values = ContentValues().apply {
-                        if (note.id > 0L) {
-                            put(COL_ID, note.id)
+                    runCatching {
+                        val values = ContentValues().apply {
+                            if (note.id > 0L) {
+                                put(COL_ID, note.id)
+                            }
+                            put(COL_TITLE, note.title)
+                            put(COL_SUMMARY, note.summary)
+                            put(COL_DURATION_MS, note.durationMs)
+                            put(COL_SAVED_AT_MILLIS, note.savedAtMillis)
                         }
-                        put(COL_TITLE, note.title)
-                        put(COL_SUMMARY, note.summary)
-                        put(COL_DURATION_MS, note.durationMs)
-                        put(COL_SAVED_AT_MILLIS, note.savedAtMillis)
-                    }
-                    val rowId = writableDatabase.insertWithOnConflict(
-                        TABLE_WATCHLIST_NOTES,
-                        null,
-                        values,
-                        SQLiteDatabase.CONFLICT_REPLACE,
-                    )
-                    notesFlow.value = queryAllNotesLocked()
-                    rowId
+                        val rowId = writableDatabase.insertWithOnConflict(
+                            TABLE_WATCHLIST_NOTES,
+                            null,
+                            values,
+                            SQLiteDatabase.CONFLICT_REPLACE,
+                        )
+                        notesFlow.value = queryAllNotesLocked()
+                        rowId
+                    }.onFailure { err ->
+                        Log.e("WatchlistDatabase", "Failed inserting watchlist note", err)
+                    }.getOrDefault(-1L)
                 }
             }
 
         override suspend fun deleteNoteById(id: Long) {
             withContext(ioDispatcher) {
                 synchronized(dbLock) {
-                    writableDatabase.delete(
-                        TABLE_WATCHLIST_NOTES,
-                        "$COL_ID = ?",
-                        arrayOf(id.toString()),
-                    )
-                    notesFlow.value = queryAllNotesLocked()
+                    runCatching {
+                        writableDatabase.delete(
+                            TABLE_WATCHLIST_NOTES,
+                            "$COL_ID = ?",
+                            arrayOf(id.toString()),
+                        )
+                        notesFlow.value = queryAllNotesLocked()
+                    }.onFailure { err ->
+                        Log.e("WatchlistDatabase", "Failed deleting watchlist note id=$id", err)
+                    }
                 }
             }
         }
@@ -91,7 +104,11 @@ class MiniRecapDatabase private constructor(
     init {
         scope.launch {
             synchronized(dbLock) {
-                notesFlow.value = queryAllNotesLocked()
+                runCatching {
+                    notesFlow.value = queryAllNotesLocked()
+                }.onFailure { err ->
+                    Log.e("WatchlistDatabase", "Failed loading initial watchlist notes", err)
+                }
             }
         }
     }

@@ -58,28 +58,24 @@ class UrlMetadataAndCaptionExtractor(
         rawUrl: String,
         preferredLanguage: RecapTargetLanguage = RecapTargetLanguage.MYANMAR,
     ): ExtractedUrlMetadata = withContext(Dispatchers.IO) {
-        val trimmedUrl = rawUrl.trim()
-        require(trimmedUrl.startsWith("http://", ignoreCase = true) ||
-            trimmedUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            "Invalid HTTP(S) URL"
-        }
+        val normalizedUrl = normalizeAndExtractShareUrl(rawUrl)
+            ?: throw IllegalArgumentException("Invalid HTTP(S) URL")
 
-        val ytId = extractYouTubeVideoId(trimmedUrl)
+        val ytId = extractYouTubeVideoId(normalizedUrl)
         if (ytId != null) {
             return@withContext extractYouTubeMetadataAndCaptions(
-                originalUrl = trimmedUrl,
+                originalUrl = normalizedUrl,
                 videoId = ytId,
                 preferredLanguage = preferredLanguage,
             )
         }
 
-        if (isLikelyDirectMediaUrl(trimmedUrl)) {
-            val directMeta = inspectDirectMediaUrl(trimmedUrl)
+        if (isLikelyDirectMediaUrl(normalizedUrl)) {
+            val directMeta = inspectDirectMediaUrl(normalizedUrl)
             if (directMeta != null) return@withContext directMeta
         }
 
-        fetchGenericUrlMetadata(trimmedUrl)
+        fetchGenericUrlMetadata(normalizedUrl)
     }
 
     private fun extractYouTubeMetadataAndCaptions(
@@ -325,6 +321,38 @@ class UrlMetadataAndCaptionExtractor(
 
     private fun inspectDirectMediaUrl(url: String): ExtractedUrlMetadata? {
         val headers = mapOf("User-Agent" to DESKTOP_USER_AGENT)
+        // Preflight via OkHttp before invoking native MediaMetadataRetriever so HTML pages, 403/404s,
+        // or cleartext blocks never stall or crash native stagefright binder threads.
+        val probe = runCatching { preflightRemoteMedia(url, headers) }.getOrNull()
+        if (probe != null && probe.isHtmlOrTextPage) {
+            return null
+        }
+        val effectiveUrl = probe?.finalUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: url
+        if (probe != null && !probe.reachable && effectiveUrl.startsWith("http://", ignoreCase = true)) {
+            val httpsCandidate = "https://" + effectiveUrl.substringAfter("://")
+            val httpsProbe = runCatching { preflightRemoteMedia(httpsCandidate, headers) }.getOrNull()
+            if (httpsProbe != null && httpsProbe.reachable && !httpsProbe.isHtmlOrTextPage) {
+                return inspectDirectMediaUrlWithRetriever(httpsProbe.finalUrl, headers)
+            }
+        }
+        if (probe != null && !probe.reachable) {
+            return ExtractedUrlMetadata(
+                url = url,
+                sourceKind = UrlSourceKind.DIRECT_VIDEO,
+                title = extractHostAndSegmentTitle(effectiveUrl),
+                authorOrSite = runCatching { URI(effectiveUrl).host?.removePrefix("www.") }.getOrNull(),
+                durationMs = null,
+                playableVideoUrl = effectiveUrl,
+                playableVideoHeaders = headers,
+            )
+        }
+        return inspectDirectMediaUrlWithRetriever(effectiveUrl, headers)
+    }
+
+    private fun inspectDirectMediaUrlWithRetriever(
+        url: String,
+        headers: Map<String, String>,
+    ): ExtractedUrlMetadata {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(url, headers)
@@ -347,8 +375,8 @@ class UrlMetadataAndCaptionExtractor(
                 playableVideoUrl = url,
                 playableVideoHeaders = headers,
             )
-        } catch (e: Exception) {
-            Log.d(EXTRACTOR_TAG, "Remote MediaMetadataRetriever could not inspect $url", e)
+        } catch (t: Throwable) {
+            Log.d(EXTRACTOR_TAG, "Remote MediaMetadataRetriever could not inspect $url", t)
             ExtractedUrlMetadata(
                 url = url,
                 sourceKind = UrlSourceKind.DIRECT_VIDEO,
@@ -363,33 +391,111 @@ class UrlMetadataAndCaptionExtractor(
         }
     }
 
-    private fun fetchGenericUrlMetadata(url: String): ExtractedUrlMetadata {
-        val req = Request.Builder()
+    private data class MediaPreflightResult(
+        val finalUrl: String,
+        val reachable: Boolean,
+        val isHtmlOrTextPage: Boolean,
+    )
+
+    private fun preflightRemoteMedia(url: String, headers: Map<String, String>): MediaPreflightResult {
+        val headReq = Request.Builder()
             .url(url)
+            .head()
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        runCatching {
+            httpClient.newCall(headReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val ct = resp.header("Content-Type").orEmpty().lowercase()
+                    val isHtml = ct.contains("text/html") || ct.contains("application/xhtml")
+                    return MediaPreflightResult(
+                        finalUrl = resp.request.url.toString().ifBlank { url },
+                        reachable = true,
+                        isHtmlOrTextPage = isHtml,
+                    )
+                }
+            }
+        }
+        val rangeReq = Request.Builder()
+            .url(url)
+            .get()
+            .header("Range", "bytes=0-127")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        return httpClient.newCall(rangeReq).execute().use { resp ->
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            val headBytes = runCatching {
+                resp.body?.byteStream()?.use { stream ->
+                    val buf = ByteArray(128)
+                    val read = stream.read(buf)
+                    if (read > 0) buf.copyOf(read) else ByteArray(0)
+                } ?: ByteArray(0)
+            }.getOrDefault(ByteArray(0))
+            val looksHtml = ct.contains("text/html") ||
+                ct.contains("application/xhtml") ||
+                UrlVideoDownloader.isLikelyHtmlOrTextErrorBytes(headBytes)
+            MediaPreflightResult(
+                finalUrl = resp.request.url.toString().ifBlank { url },
+                reachable = resp.isSuccessful || resp.code == 206,
+                isHtmlOrTextPage = looksHtml,
+            )
+        }
+    }
+
+    private fun fetchGenericUrlMetadata(url: String): ExtractedUrlMetadata {
+        val requestUrl = url
+        val req = Request.Builder()
+            .url(requestUrl)
             .get()
             .header("User-Agent", DESKTOP_USER_AGENT)
             .header("Accept", "text/html,application/xhtml+xml,video/*,audio/*,*/*;q=0.8")
             .build()
 
+        val responsePair: Pair<ExtractedUrlMetadata?, String?> = try {
+            executeGenericUrlRequest(requestUrl, req)
+        } catch (cleartextOrConnErr: Throwable) {
+            if (requestUrl.startsWith("http://", ignoreCase = true)) {
+                val httpsUrl = "https://" + requestUrl.substringAfter("://")
+                val httpsReq = Request.Builder()
+                    .url(httpsUrl)
+                    .get()
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .header("Accept", "text/html,application/xhtml+xml,video/*,audio/*,*/*;q=0.8")
+                    .build()
+                executeGenericUrlRequest(httpsUrl, httpsReq)
+            } else {
+                throw cleartextOrConnErr
+            }
+        }
+
+        responsePair.first?.let { return it }
+        val directFinalUrl = responsePair.second ?: url
+        return inspectDirectMediaUrl(directFinalUrl) ?: ExtractedUrlMetadata(
+            url = url,
+            sourceKind = UrlSourceKind.DIRECT_VIDEO,
+            title = extractHostAndSegmentTitle(directFinalUrl),
+            authorOrSite = runCatching { URI(directFinalUrl).host?.removePrefix("www.") }.getOrNull(),
+            playableVideoUrl = directFinalUrl,
+            playableVideoHeaders = mapOf("User-Agent" to DESKTOP_USER_AGENT),
+        )
+    }
+
+    private fun executeGenericUrlRequest(
+        originalUrl: String,
+        req: Request,
+    ): Pair<ExtractedUrlMetadata?, String?> {
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("HTTP ${resp.code} while fetching URL metadata")
             }
-            val finalUrl = resp.request.url.toString().ifBlank { url }
+            val finalUrl = resp.request.url.toString().ifBlank { originalUrl }
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             if (contentType.startsWith("video/") ||
                 contentType.startsWith("audio/") ||
-                contentType.contains("mpegurl")
+                contentType.contains("mpegurl") ||
+                contentType.contains("application/octet-stream")
             ) {
-                resp.close()
-                return inspectDirectMediaUrl(finalUrl) ?: ExtractedUrlMetadata(
-                    url = url,
-                    sourceKind = UrlSourceKind.DIRECT_VIDEO,
-                    title = extractHostAndSegmentTitle(finalUrl),
-                    authorOrSite = runCatching { URI(finalUrl).host?.removePrefix("www.") }.getOrNull(),
-                    playableVideoUrl = finalUrl,
-                    playableVideoHeaders = mapOf("User-Agent" to DESKTOP_USER_AGENT),
-                )
+                return null to finalUrl
             }
             val html = resp.body?.string().orEmpty().take(550_000)
             val parsed = parseHtmlPageMetadata(finalUrl, html)
@@ -397,17 +503,17 @@ class UrlMetadataAndCaptionExtractor(
             if (!resolvedStream.isNullOrBlank()) {
                 val probed = runCatching { inspectDirectMediaUrl(resolvedStream) }.getOrNull()
                 return parsed.copy(
-                    url = url,
+                    url = originalUrl,
                     sourceKind = UrlSourceKind.DIRECT_VIDEO,
                     durationMs = probed?.durationMs ?: parsed.durationMs,
-                    playableVideoUrl = resolvedStream,
+                    playableVideoUrl = probed?.playableVideoUrl ?: resolvedStream,
                     playableVideoHeaders = mapOf(
                         "User-Agent" to DESKTOP_USER_AGENT,
                         "Referer" to finalUrl,
                     ),
-                )
+                ) to null
             }
-            return parsed.copy(url = url)
+            return parsed.copy(url = originalUrl) to null
         }
     }
 
@@ -451,9 +557,34 @@ class UrlMetadataAndCaptionExtractor(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         private val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,20}$")
+        private val SHARE_URL_REGEX = Regex("""https?://[^\s<>"'\]\)]+""", RegexOption.IGNORE_CASE)
+        private val BARE_DOMAIN_REGEX = Regex("""^(?:www\.|m\.|youtu\.be/|youtube\.com/|vt\.tiktok\.com/|vm\.tiktok\.com/|tiktok\.com/|fb\.watch/|facebook\.com/|instagram\.com/|vimeo\.com/|dailymotion\.com/).+""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Normalizes pasted share text (e.g., from YouTube/TikTok/Facebook Share sheet) or bare domains
+         * into a clean HTTP/HTTPS URL string, or returns null if no valid URL is present.
+         */
+        fun normalizeAndExtractShareUrl(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return null
+            val extracted = SHARE_URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ';', '!', '?', ')', ']', '"', '\'')
+            val candidate = when {
+                extracted != null -> extracted
+                BARE_DOMAIN_REGEX.matches(trimmed.lineSequence().firstOrNull().orEmpty().trim()) ->
+                    "https://${trimmed.lineSequence().firstOrNull().orEmpty().trim()}"
+                else -> return null
+            }.replace("\\s+".toRegex(), "")
+            val parsed = runCatching { URI(candidate) }.getOrNull() ?: return null
+            val scheme = parsed.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val host = parsed.host?.trim().orEmpty()
+            if (host.isEmpty() || !host.contains('.')) return null
+            return candidate
+        }
 
         fun extractYouTubeVideoId(rawUrl: String): String? {
-            val parsed = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+            val normalized = normalizeAndExtractShareUrl(rawUrl) ?: rawUrl.trim()
+            val parsed = runCatching { URI(normalized) }.getOrNull() ?: return null
             val host = parsed.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
             val pathSegments = parsed.path
                 ?.split('/')

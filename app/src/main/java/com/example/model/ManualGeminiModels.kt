@@ -78,7 +78,13 @@ data class ManualGeminiWorkflowState(
     val copyPayloadText: String = "",
     val hasCopiedToGemini: Boolean = false,
     val pastedResponseText: String = "",
+    val characterGlossaryNotes: String = "",
+    val standaloneTopicInput: String = "",
     val parsedResult: ManualGeminiParsedResult = ManualGeminiParsedResult(),
+    val isAllPartsCompletedReview: Boolean = false,
+    val pendingConfirmedLines: List<String> = emptyList(),
+    val pendingConfirmedIsMultiChunk: Boolean = false,
+    val pendingConfirmedParsedResult: ManualGeminiParsedResult? = null,
 ) {
     val completedChunkCount: Int
         get() = completedChunkResponses.size

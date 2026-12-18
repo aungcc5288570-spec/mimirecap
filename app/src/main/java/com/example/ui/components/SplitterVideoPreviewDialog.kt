@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.SrtFormatter
+import com.example.data.UrlVideoDownloader
 import com.example.model.SplitterPreviewTarget
 import com.example.ui.theme.EmeraldSuccessDark
 import com.example.ui.theme.Gold300
@@ -76,8 +78,12 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.PurpleBorder
 import com.example.ui.theme.PurpleCardElevated
 import com.example.ui.theme.Slate200
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun SplitterPartVideoPreviewDialog(
@@ -94,6 +100,8 @@ fun SplitterPartVideoPreviewDialog(
         if (exported != null) Uri.fromFile(exported) else target.sourceUri
     }
 
+    val scope = rememberCoroutineScope()
+    val isDisposed = remember(playUri, target.partNumber) { AtomicBoolean(false) }
     var mediaPlayer by remember(playUri, target.partNumber) { mutableStateOf<MediaPlayer?>(null) }
     var mediaSurface by remember(playUri, target.partNumber) { mutableStateOf<AndroidSurface?>(null) }
     var isPrepared by remember(playUri, target.partNumber) { mutableStateOf(false) }
@@ -104,7 +112,23 @@ fun SplitterPartVideoPreviewDialog(
 
     val segmentDurationMs = target.durationMs.coerceAtLeast(1_000L)
 
+    fun releaseActivePlayer() {
+        isDisposed.set(true)
+        val mpToRelease = mediaPlayer
+        val surfaceToRelease = mediaSurface
+        mediaPlayer = null
+        mediaSurface = null
+        isPrepared = false
+        isPlaying = false
+        runCatching {
+            if (mpToRelease?.isPlaying == true) mpToRelease.stop()
+        }
+        runCatching { mpToRelease?.release() }
+        runCatching { surfaceToRelease?.release() }
+    }
+
     fun seekPlayerToOffset(mp: MediaPlayer, offsetMs: Long) {
+        if (isDisposed.get() || !isPrepared) return
         val absoluteMs = (target.startMs + offsetMs.coerceIn(0L, segmentDurationMs)).coerceAtLeast(0L)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -118,15 +142,7 @@ fun SplitterPartVideoPreviewDialog(
 
     DisposableEffect(playUri, target.partNumber) {
         onDispose {
-            runCatching {
-                if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
-                mediaPlayer?.release()
-            }
-            runCatching { mediaSurface?.release() }
-            mediaPlayer = null
-            mediaSurface = null
-            isPrepared = false
-            isPlaying = false
+            releaseActivePlayer()
         }
     }
 
@@ -221,53 +237,79 @@ fun SplitterPartVideoPreviewDialog(
                                                 width: Int,
                                                 height: Int,
                                             ) {
+                                                isDisposed.set(false)
                                                 val surface = AndroidSurface(surfaceTexture)
                                                 mediaSurface = surface
                                                 val mp = MediaPlayer()
-                                                val ok = runCatching {
-                                                    mp.setAudioAttributes(
-                                                        AudioAttributes.Builder()
-                                                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                                                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                                                            .build()
-                                                    )
-                                                    val isHttp = playUri.scheme?.startsWith("http", ignoreCase = true) == true
-                                                    if (isHttp && target.sourceHeaders.isNotEmpty()) {
-                                                        mp.setDataSource(ctx, playUri, target.sourceHeaders)
-                                                    } else {
-                                                        mp.setDataSource(ctx, playUri)
+                                                mediaPlayer = mp
+                                                mp.setAudioAttributes(
+                                                    AudioAttributes.Builder()
+                                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                        .build()
+                                                )
+                                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                                    if (!isDisposed.get() && vw > 0 && vh > 0) {
+                                                        videoRatio = vw.toFloat() / vh.toFloat()
                                                     }
-                                                    mp.setSurface(surface)
-                                                    mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                                                        if (vw > 0 && vh > 0) {
-                                                            videoRatio = vw.toFloat() / vh.toFloat()
-                                                        }
+                                                }
+                                                mp.setOnPreparedListener { preparedMp ->
+                                                    if (isDisposed.get() || mediaPlayer !== preparedMp) {
+                                                        runCatching { preparedMp.release() }
+                                                        return@setOnPreparedListener
                                                     }
-                                                    mp.setOnPreparedListener { preparedMp ->
-                                                        isPrepared = true
-                                                        seekPlayerToOffset(preparedMp, 0L)
-                                                        runCatching {
-                                                            preparedMp.start()
-                                                            isPlaying = true
-                                                        }
+                                                    isPrepared = true
+                                                    seekPlayerToOffset(preparedMp, 0L)
+                                                    runCatching {
+                                                        preparedMp.start()
+                                                        isPlaying = true
                                                     }
-                                                    mp.setOnCompletionListener {
-                                                        isPlaying = false
-                                                        seekPlayerToOffset(it, 0L)
-                                                    }
-                                                    mp.setOnErrorListener { _, _, _ ->
+                                                }
+                                                mp.setOnCompletionListener { completedMp ->
+                                                    if (isDisposed.get() || mediaPlayer !== completedMp) return@setOnCompletionListener
+                                                    isPlaying = false
+                                                    seekPlayerToOffset(completedMp, 0L)
+                                                }
+                                                mp.setOnErrorListener { _, _, _ ->
+                                                    if (!isDisposed.get()) {
                                                         loadError = "ဗီဒီယို Play လုပ်၍မရပါ — Download ခလုတ်ဖြင့် သိမ်းဆည်းကြည့်ရှုပါ။"
+                                                        isPrepared = false
                                                         isPlaying = false
-                                                        true
                                                     }
-                                                    mp.prepareAsync()
-                                                }.isSuccess
-                                                if (ok) {
-                                                    mediaPlayer = mp
-                                                } else {
-                                                    runCatching { mp.release() }
-                                                    runCatching { surface.release() }
-                                                    loadError = "ဗီဒီယို ဖွင့်၍မရပါ — Download ခလုတ်ဖြင့် စမ်းကြည့်ပါ။"
+                                                    true
+                                                }
+                                                scope.launch {
+                                                    val ok = withContext(Dispatchers.IO) {
+                                                        if (isDisposed.get()) return@withContext false
+                                                        val localCached = if (playUri.scheme?.startsWith("http", ignoreCase = true) == true) {
+                                                            UrlVideoDownloader.cacheFileForUrl(ctx, playUri.toString())
+                                                                .takeIf { UrlVideoDownloader.isLikelyValidCachedVideoFile(it) }
+                                                        } else {
+                                                            null
+                                                        }
+                                                        val effectiveUri = localCached?.let { Uri.fromFile(it) } ?: playUri
+                                                        val isHttp = effectiveUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                        runCatching {
+                                                            if (isHttp && target.sourceHeaders.isNotEmpty()) {
+                                                                mp.setDataSource(ctx, effectiveUri, target.sourceHeaders)
+                                                            } else {
+                                                                mp.setDataSource(ctx, effectiveUri)
+                                                            }
+                                                            mp.setSurface(surface)
+                                                            if (isDisposed.get()) return@withContext false
+                                                            mp.prepareAsync()
+                                                            true
+                                                        }.getOrDefault(false)
+                                                    }
+                                                    if (!ok || isDisposed.get()) {
+                                                        runCatching { mp.release() }
+                                                        if (mediaPlayer === mp) mediaPlayer = null
+                                                        if (!isDisposed.get() && !ok) {
+                                                            runCatching { surface.release() }
+                                                            if (mediaSurface === surface) mediaSurface = null
+                                                            loadError = "ဗီဒီယို ဖွင့်၍မရပါ — Download ခလုတ်ဖြင့် စမ်းကြည့်ပါ။"
+                                                        }
+                                                    }
                                                 }
                                             }
 
@@ -280,15 +322,7 @@ fun SplitterPartVideoPreviewDialog(
                                             override fun onSurfaceTextureDestroyed(
                                                 surfaceTexture: SurfaceTexture,
                                             ): Boolean {
-                                                runCatching {
-                                                    if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
-                                                    mediaPlayer?.release()
-                                                }
-                                                runCatching { mediaSurface?.release() }
-                                                mediaPlayer = null
-                                                mediaSurface = null
-                                                isPrepared = false
-                                                isPlaying = false
+                                                releaseActivePlayer()
                                                 return true
                                             }
 

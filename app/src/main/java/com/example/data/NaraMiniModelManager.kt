@@ -56,16 +56,28 @@ data class NaraVoiceArtifacts(
     val configJsonFile: File?,
 ) {
     val hasVoiceJson: Boolean
-        get() = voiceJsonFile?.let { it.exists() && it.length() > 16L } == true
+        get() = voiceJsonFile?.let { file ->
+            file.exists() && file.length() > 16L && !NaraMiniModelManager.looksLikeHtmlOrErrorText(file)
+        } == true
+
+    val hasNoBadExternalData: Boolean
+        get() {
+            val dataFiles = runCatching {
+                voiceDir.listFiles()?.filter { it.isFile && it.name.endsWith(".onnx.data", ignoreCase = true) }.orEmpty()
+            }.getOrDefault(emptyList())
+            return dataFiles.none { it.length() <= 16L || NaraMiniModelManager.looksLikeHtmlOrErrorText(it) }
+        }
 
     val isSplitKokoroReady: Boolean
-        get() = encoderFile?.let { it.exists() && it.length() > 1024L } == true &&
-            decoderFile?.let { it.exists() && it.length() > 1024L } == true &&
-            hasVoiceJson
+        get() = encoderFile?.let { NaraMiniModelManager.isLikelyValidOnnxFile(it) } == true &&
+            decoderFile?.let { NaraMiniModelManager.isLikelyValidOnnxFile(it) } == true &&
+            hasVoiceJson &&
+            hasNoBadExternalData
 
     val isMonolithicReady: Boolean
-        get() = monolithicModelFile?.let { it.exists() && it.length() > 1024L } == true &&
-            hasVoiceJson
+        get() = monolithicModelFile?.let { NaraMiniModelManager.isLikelyValidOnnxFile(it) } == true &&
+            hasVoiceJson &&
+            hasNoBadExternalData
 
     val isComplete: Boolean
         get() = isSplitKokoroReady || isMonolithicReady
@@ -90,7 +102,11 @@ class NaraMiniModelManager private constructor(
     baseClient: OkHttpClient,
 ) {
     private val appContext = context.applicationContext
-    private val rootDir = File(appContext.filesDir, ROOT_DIR_NAME).apply { mkdirs() }
+    private val rootDir: File by lazy {
+        File(appContext.filesDir, ROOT_DIR_NAME).apply {
+            runCatching { mkdirs() }
+        }
+    }
 
     private val downloadClient: OkHttpClient = baseClient.newBuilder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -108,7 +124,7 @@ class NaraMiniModelManager private constructor(
     val downloadStates: StateFlow<Map<String, NaraVoiceDownloadState>> = _downloadStates.asStateFlow()
 
     init {
-        refreshAllStates()
+        runCatching { refreshAllStates() }
     }
 
     fun registerOnVoiceDeletedListener(listener: (String) -> Unit) {
@@ -122,7 +138,8 @@ class NaraMiniModelManager private constructor(
             if (current is NaraVoiceDownloadState.Downloading && activeCalls.containsKey(voiceId)) {
                 next[voiceId] = current
             } else {
-                next[voiceId] = inspectDiskState(voiceId)
+                next[voiceId] = runCatching { inspectDiskState(voiceId) }
+                    .getOrElse { NaraVoiceDownloadState.NotDownloaded(voiceId) }
             }
         }
         _downloadStates.value = next
@@ -140,7 +157,9 @@ class NaraMiniModelManager private constructor(
     fun resolveArtifacts(voiceId: String): NaraVoiceArtifacts {
         val cleanVoice = sanitizeVoiceId(voiceId)
         val voiceDir = File(rootDir, "voices/$cleanVoice")
-        val allVoiceFiles = voiceDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+        val allVoiceFiles = runCatching {
+            voiceDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+        }.getOrDefault(emptyList())
 
         val encoderFile = allVoiceFiles.firstOrNull {
             it.name.endsWith(".onnx", ignoreCase = true) && it.name.contains("encoder", ignoreCase = true)
@@ -164,8 +183,9 @@ class NaraMiniModelManager private constructor(
             it.name.endsWith(".json", ignoreCase = true) && it.name.contains("voice", ignoreCase = true)
         }
 
-        val configJsonFile = File(rootDir, "config.json").takeIf { it.exists() && it.length() > 2L }
-            ?: allVoiceFiles.firstOrNull { it.name.equals("config.json", ignoreCase = true) }
+        val configJsonFile = runCatching {
+            File(rootDir, "config.json").takeIf { it.exists() && it.length() > 2L }
+        }.getOrNull() ?: allVoiceFiles.firstOrNull { it.name.equals("config.json", ignoreCase = true) }
 
         return NaraVoiceArtifacts(
             voiceId = cleanVoice,
@@ -184,8 +204,10 @@ class NaraMiniModelManager private constructor(
         if (!artifacts.isComplete) {
             return NaraVoiceDownloadState.NotDownloaded(voiceId)
         }
-        val voiceFiles = artifacts.voiceDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
-        val totalBytes = voiceFiles.sumOf { it.length() }
+        val voiceFiles = runCatching {
+            artifacts.voiceDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+        }.getOrDefault(emptyList())
+        val totalBytes = voiceFiles.sumOf { runCatching { it.length() }.getOrDefault(0L) }
         return NaraVoiceDownloadState.Ready(
             voiceId = voiceId,
             totalBytes = totalBytes,
@@ -201,6 +223,10 @@ class NaraMiniModelManager private constructor(
     }
 
     suspend fun deleteVoice(voiceId: String) = withContext(Dispatchers.IO) {
+        invalidateCorruptVoice(voiceId)
+    }
+
+    fun invalidateCorruptVoice(voiceId: String) {
         val cleanVoice = sanitizeVoiceId(voiceId)
         cancelledVoices += cleanVoice
         activeCalls.remove(cleanVoice)?.cancel()
@@ -237,10 +263,13 @@ class NaraMiniModelManager private constructor(
             val rootEntries = fetchRepoTree("")
             ensureNotCancelled(cleanVoice)
 
-            // 1. Download shared config + any lexicon/rule JSON files at repo root
+            // 1. Download shared config + any lexicon/rule/vocab JSON files at repo root
             val sharedJsonEntries = rootEntries.filter { entry ->
                 entry.type == "file" && (
                     entry.path.equals("config.json", ignoreCase = true) ||
+                        entry.path.equals("vocab.json", ignoreCase = true) ||
+                        entry.path.equals("tokens.json", ignoreCase = true) ||
+                        entry.path.equals("tokenizer.json", ignoreCase = true) ||
                         entry.path.contains("lexicon", ignoreCase = true) ||
                         entry.path.contains("exception", ignoreCase = true) ||
                         entry.path.contains("rules", ignoreCase = true)
@@ -248,7 +277,7 @@ class NaraMiniModelManager private constructor(
             }
             for (entry in sharedJsonEntries) {
                 val targetFile = File(rootDir, File(entry.path).name)
-                if (!targetFile.exists() || targetFile.length() < 4L) {
+                if (!targetFile.exists() || targetFile.length() < 4L || looksLikeHtmlOrErrorText(targetFile)) {
                     downloadSingleFile(
                         voiceId = cleanVoice,
                         repoPath = entry.path,
@@ -274,7 +303,10 @@ class NaraMiniModelManager private constructor(
                     ensureNotCancelled(cleanVoice)
                     val localName = File(entry.path).name
                     val destFile = File(voiceDir, localName)
-                    if (!destFile.exists() || (entry.size > 0L && destFile.length() != entry.size)) {
+                    if (!destFile.exists() ||
+                        (entry.size > 0L && destFile.length() != entry.size) ||
+                        looksLikeHtmlOrErrorText(destFile)
+                    ) {
                         downloadSingleFile(
                             voiceId = cleanVoice,
                             repoPath = entry.path,
@@ -440,6 +472,11 @@ class NaraMiniModelManager private constructor(
                         throw IOException("HTTP ${resp.code} downloading $label")
                     }
                     val isResumed = resp.code == 206 && existingBytes > 0L
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    if (contentType.contains("text/html")) {
+                        runCatching { tmpFile.delete() }
+                        throw IOException("Server returned HTML page instead of $label")
+                    }
                     val body = resp.body ?: throw IOException("Empty response body for $label")
                     val bodyRemaining = body.contentLength().coerceAtLeast(0L)
                     val fileTotal = if (isResumed && bodyRemaining > 0L) existingBytes + bodyRemaining else bodyRemaining
@@ -475,6 +512,10 @@ class NaraMiniModelManager private constructor(
                             }
                         }
                     }
+                    if (!validateDownloadedFile(tmpFile, destFile.name)) {
+                        runCatching { tmpFile.delete() }
+                        throw IOException("Downloaded file $label failed integrity verification")
+                    }
                     if (destFile.exists()) destFile.delete()
                     if (!tmpFile.renameTo(destFile)) {
                         tmpFile.copyTo(destFile, overwrite = true)
@@ -493,20 +534,50 @@ class NaraMiniModelManager private constructor(
         throw (lastError as? IOException ?: IOException(lastError?.message ?: "Failed downloading $label", lastError))
     }
 
+    private fun validateDownloadedFile(file: File, targetFileName: String): Boolean {
+        if (!file.exists() || file.length() <= 16L) return false
+        if (looksLikeHtmlOrErrorText(file)) return false
+        val lower = targetFileName.lowercase(Locale.US)
+        if (lower.endsWith(".json")) {
+            return runCatching {
+                val raw = file.readText().trim()
+                if (raw.startsWith("{")) {
+                    org.json.JSONObject(raw)
+                    true
+                } else if (raw.startsWith("[")) {
+                    JSONArray(raw)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+        }
+        if (lower.endsWith(".onnx")) {
+            return isLikelyValidOnnxFile(file)
+        }
+        if (lower.endsWith(".onnx.data")) {
+            return file.length() > 16L && !looksLikeHtmlOrErrorText(file)
+        }
+        return true
+    }
+
     private fun extractNaraArchive(archiveFile: File, voiceDir: File) {
+        val canonicalRoot = rootDir.canonicalFile
+        val canonicalVoice = voiceDir.canonicalFile
         ZipInputStream(archiveFile.inputStream().buffered()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val safeName = File(entry.name).name
-                    if (safeName.isNotEmpty() && !safeName.startsWith(".")) {
-                        val target = if (safeName.equals("config.json", ignoreCase = true) || safeName.contains("lexicon", ignoreCase = true)) {
-                            File(rootDir, safeName)
-                        } else {
-                            File(voiceDir, safeName)
+                    if (safeName.isNotEmpty() && !safeName.startsWith(".") && !safeName.contains("..")) {
+                        val isSharedConfig = safeName.equals("config.json", ignoreCase = true) ||
+                            safeName.contains("lexicon", ignoreCase = true)
+                        val baseDir = if (isSharedConfig) canonicalRoot else canonicalVoice
+                        val target = File(baseDir, safeName).canonicalFile
+                        if (target.path.startsWith(baseDir.path + File.separator)) {
+                            target.parentFile?.mkdirs()
+                            FileOutputStream(target).use { out -> zis.copyTo(out) }
                         }
-                        target.parentFile?.mkdirs()
-                        FileOutputStream(target).use { out -> zis.copyTo(out) }
                     }
                 }
                 zis.closeEntry()
@@ -559,6 +630,48 @@ class NaraMiniModelManager private constructor(
         fun formatMegabytes(bytes: Long): String {
             if (bytes <= 0L) return "0 MB"
             return String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+        }
+
+        fun looksLikeHtmlOrErrorText(file: File): Boolean {
+            if (!file.exists() || !file.isFile || file.length() <= 0L) return true
+            return runCatching {
+                val headBuf = ByteArray(minOf(128L, file.length()).toInt())
+                file.inputStream().use { it.read(headBuf) }
+                val head = String(headBuf, Charsets.UTF_8).trimStart().lowercase(Locale.US)
+                head.startsWith("<!doctype") ||
+                    head.startsWith("<html") ||
+                    head.startsWith("<?xml") ||
+                    head.startsWith("<head") ||
+                    head.startsWith("<body") ||
+                    head.startsWith("entry not found")
+            }.getOrDefault(true)
+        }
+
+        fun isLikelyValidOnnxFile(file: File): Boolean {
+            if (!file.exists() || !file.isFile || file.length() <= 4096L) return false
+            if (looksLikeHtmlOrErrorText(file)) return false
+            return runCatching {
+                val headBuf = ByteArray(minOf(32L, file.length()).toInt())
+                file.inputStream().use { it.read(headBuf) }
+                val text = String(headBuf, Charsets.UTF_8).trimStart()
+                // Reject plain JSON/text error responses saved with .onnx extension
+                !text.startsWith("{") && !text.startsWith("[")
+            }.getOrDefault(false)
+        }
+
+        fun isValidVoiceJsonContent(jsonText: String): Boolean {
+            val trimmed = jsonText.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) return false
+            return runCatching {
+                val obj = org.json.JSONObject(trimmed)
+                obj.has("style_vectors") ||
+                    obj.has("styles") ||
+                    obj.has("style") ||
+                    obj.has("voice") ||
+                    obj.has("vectors") ||
+                    obj.has("bins") ||
+                    obj.has("vocab")
+            }.getOrDefault(false)
         }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ClonedVoiceEntry
 import com.example.model.ElevenLabsModelOption
+import com.example.model.EmotionRealityPreset
 import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
@@ -43,6 +44,10 @@ interface NeuralVoiceStore {
     fun setCompressorStrength(strength: Float)
     fun setSoftDeEsserEnabled(enabled: Boolean)
     fun setDeEsserStrength(strength: Float)
+    fun setVoiceRealityEnabled(enabled: Boolean)
+    fun setBreathingRealism(realism: Float)
+    fun setEmotionExpressiveness(expressiveness: Float)
+    fun selectEmotionPreset(preset: EmotionRealityPreset)
 }
 
 object ClonedVoiceSerializer {
@@ -131,7 +136,7 @@ class SharedPreferencesNeuralVoiceStore(
             return com.example.model.NeuralVoicePresets.isFemaleVoice(engine, voiceId, fallbackIsFemale = targetFemale)
         }
 
-        val currentEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
+        val currentEdge = prefs.safeString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE).orEmpty()
         val isLegacyPersona = currentEdge.contains('#') && !currentEdge.contains("#freeclone_", ignoreCase = true)
         if (currentEdge.isBlank() || isLegacyPersona || isVoiceFemale(NeuralVoiceEngineType.EDGE_TTS, currentEdge) != targetFemale) {
             val mappedEdge = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.EDGE_TTS, profile)
@@ -139,21 +144,21 @@ class SharedPreferencesNeuralVoiceStore(
             changed = true
         }
 
-        val currentAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
+        val currentAzure = prefs.safeString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE).orEmpty()
         if (currentAzure.isBlank() || isVoiceFemale(NeuralVoiceEngineType.AZURE_NEURAL_MM, currentAzure) != targetFemale) {
             val mappedAzure = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.AZURE_NEURAL_MM, profile)
             editor.putString(KEY_AZURE_VOICE, mappedAzure)
             changed = true
         }
 
-        val currentGemini = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE).orEmpty()
+        val currentGemini = prefs.safeString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE).orEmpty()
         if (currentGemini.isBlank() || isVoiceFemale(NeuralVoiceEngineType.GEMINI_TTS, currentGemini) != targetFemale) {
             val mappedGemini = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.GEMINI_TTS, profile)
             editor.putString(KEY_GEMINI_VOICE, mappedGemini)
             changed = true
         }
 
-        val currentEleven = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID).orEmpty()
+        val currentEleven = prefs.safeString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID).orEmpty()
         val elevenPreset = com.example.model.NeuralVoicePresets.findPreset(NeuralVoiceEngineType.ELEVENLABS, currentEleven)
         if (elevenPreset != null && elevenPreset.isFemale != targetFemale) {
             val mappedEleven = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.ELEVENLABS, profile)
@@ -161,7 +166,7 @@ class SharedPreferencesNeuralVoiceStore(
             changed = true
         }
 
-        val currentFish = prefs.getString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID).orEmpty()
+        val currentFish = prefs.safeString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID).orEmpty()
         val fishPreset = com.example.model.NeuralVoicePresets.findPreset(NeuralVoiceEngineType.FISH_AUDIO, currentFish)
         if (fishPreset != null && fishPreset.isFemale != targetFemale) {
             val mappedFish = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.FISH_AUDIO, profile)
@@ -169,14 +174,14 @@ class SharedPreferencesNeuralVoiceStore(
             changed = true
         }
 
-        val currentOpenAi = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE).orEmpty()
+        val currentOpenAi = prefs.safeString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE).orEmpty()
         if (currentOpenAi.isBlank() || isVoiceFemale(NeuralVoiceEngineType.OPENAI_TTS, currentOpenAi) != targetFemale) {
             val mappedOpenAi = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.OPENAI_TTS, profile)
             editor.putString(KEY_OPENAI_VOICE, mappedOpenAi)
             changed = true
         }
 
-        val currentNara = prefs.getString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE).orEmpty()
+        val currentNara = prefs.safeString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE).orEmpty()
         if (currentNara.isBlank() || isVoiceFemale(NeuralVoiceEngineType.NARA_MINI, currentNara) != targetFemale) {
             val mappedNara = com.example.model.NeuralVoicePresets.defaultVoiceFor(NeuralVoiceEngineType.NARA_MINI, profile)
             editor.putString(KEY_NARA_VOICE, mappedNara)
@@ -385,25 +390,42 @@ class SharedPreferencesNeuralVoiceStore(
         _state.value = loadConfig()
     }
 
+    override fun setVoiceRealityEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_REALITY, enabled).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setBreathingRealism(realism: Float) {
+        prefs.edit().putFloat(KEY_BREATHING_REALISM, realism.coerceIn(0f, 1.0f)).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun setEmotionExpressiveness(expressiveness: Float) {
+        prefs.edit().putFloat(KEY_EMOTION_EXPRESSIVENESS, expressiveness.coerceIn(0f, 1.0f)).apply()
+        _state.value = loadConfig()
+    }
+
+    override fun selectEmotionPreset(preset: EmotionRealityPreset) {
+        prefs.edit().putString(KEY_EMOTION_PRESET, preset.name).apply()
+        _state.value = loadConfig()
+    }
+
     private fun loadConfig(): NeuralVoiceConfig {
-        val rawEngine = prefs.getString(KEY_ENGINE, null)
+        val rawEngine = prefs.safeString(KEY_ENGINE, null)
             ?.let { runCatching { NeuralVoiceEngineType.valueOf(it) }.getOrNull() }
             ?: NeuralVoiceEngineType.EDGE_TTS
 
-        val geminiModel = prefs.getString(KEY_GEMINI_TTS_MODEL, null)
+        val geminiModel = prefs.safeString(KEY_GEMINI_TTS_MODEL, null)
             ?.let { runCatching { GeminiTtsModelOption.valueOf(it) }.getOrNull() }
             ?: GeminiTtsModelOption.FLASH_2_5_TTS
 
-        val elevenModel = prefs.getString(KEY_ELEVENLABS_MODEL, null)
+        val elevenModel = prefs.safeString(KEY_ELEVENLABS_MODEL, null)
             ?.let { runCatching { ElevenLabsModelOption.valueOf(it) }.getOrNull() }
             ?: ElevenLabsModelOption.ELEVEN_V4
 
-        val savedEdge = prefs.getString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
+        val savedEdge = prefs.safeString(KEY_EDGE_VOICE, NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
             .orEmpty().trim()
-        val cleanEdge = if (savedEdge.equals(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE, ignoreCase = true) ||
-            savedEdge.equals(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE, ignoreCase = true) ||
-            (savedEdge.startsWith("my-MM", ignoreCase = true) && savedEdge.contains("#freeclone_", ignoreCase = true))
-        ) {
+        val cleanEdge = if (savedEdge.startsWith("my-MM", ignoreCase = true)) {
             savedEdge
         } else if (EdgeFreeTtsClient.isLikelyFemaleVoiceName(savedEdge)) {
             NeuralVoiceConfig.DEFAULT_EDGE_VOICE_FEMALE
@@ -411,7 +433,7 @@ class SharedPreferencesNeuralVoiceStore(
             NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE
         }
 
-        val savedAzure = prefs.getString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE)
+        val savedAzure = prefs.safeString(KEY_AZURE_VOICE, NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE)
             .orEmpty().trim()
         val cleanAzure = if (savedAzure.startsWith("my-MM", ignoreCase = true)) {
             savedAzure
@@ -421,7 +443,7 @@ class SharedPreferencesNeuralVoiceStore(
             NeuralVoiceConfig.DEFAULT_AZURE_VOICE_MALE
         }
 
-        val savedGeminiStyle = prefs.getString(KEY_GEMINI_STYLE, NeuralVoiceConfig.DEFAULT_GEMINI_STYLE)
+        val savedGeminiStyle = prefs.safeString(KEY_GEMINI_STYLE, NeuralVoiceConfig.DEFAULT_GEMINI_STYLE)
             .orEmpty().trim()
         val cleanGeminiStyle = if (savedGeminiStyle.equals(
                 "Narrate in natural, expressive Burmese movie recap style with engaging pacing and clear emotion.",
@@ -433,15 +455,15 @@ class SharedPreferencesNeuralVoiceStore(
             savedGeminiStyle
         }
 
-        val savedNara = prefs.getString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE)
+        val savedNara = prefs.safeString(KEY_NARA_VOICE, NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE)
             .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_NARA_VOICE_FEMALE }
 
-        val azureKey = prefs.getString(KEY_AZURE_KEY, "").orEmpty().trim()
-        val azureRegion = prefs.getString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
+        val azureKey = prefs.safeString(KEY_AZURE_KEY, "").orEmpty().trim()
+        val azureRegion = prefs.safeString(KEY_AZURE_REGION, NeuralVoiceConfig.DEFAULT_AZURE_REGION)
             .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_AZURE_REGION }
-        val elevenKey = prefs.getString(KEY_ELEVENLABS_KEY, "").orEmpty().trim()
-        val fishKey = prefs.getString(KEY_FISH_KEY, "").orEmpty().trim()
-        val openAiKey = prefs.getString(KEY_OPENAI_KEY, "").orEmpty().trim()
+        val elevenKey = prefs.safeString(KEY_ELEVENLABS_KEY, "").orEmpty().trim()
+        val fishKey = prefs.safeString(KEY_FISH_KEY, "").orEmpty().trim()
+        val openAiKey = prefs.safeString(KEY_OPENAI_KEY, "").orEmpty().trim()
 
         val engine = when (rawEngine) {
             NeuralVoiceEngineType.EDGE_TTS -> NeuralVoiceEngineType.EDGE_TTS
@@ -461,7 +483,7 @@ class SharedPreferencesNeuralVoiceStore(
             readyNaraVoices = syncedReadyNaraVoices,
             geminiApiKey = syncedGeminiApiKey,
             geminiTtsModel = geminiModel,
-            geminiVoiceName = prefs.getString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
+            geminiVoiceName = prefs.safeString(KEY_GEMINI_VOICE, NeuralVoiceConfig.DEFAULT_GEMINI_VOICE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_GEMINI_VOICE },
             geminiActingStyle = cleanGeminiStyle,
             azureKey = azureKey,
@@ -469,22 +491,28 @@ class SharedPreferencesNeuralVoiceStore(
             azureVoiceName = cleanAzure,
             elevenLabsKey = elevenKey,
             elevenLabsModel = elevenModel,
-            elevenLabsVoiceId = prefs.getString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)
+            elevenLabsVoiceId = prefs.safeString(KEY_ELEVENLABS_VOICE, NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_ELEVENLABS_VOICE_ID },
             fishAudioKey = fishKey,
-            fishReferenceId = prefs.getString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID)
+            fishReferenceId = prefs.safeString(KEY_FISH_REF_ID, NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_FISH_VOICE_ID },
             openAiKey = openAiKey,
-            openAiVoice = prefs.getString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE)
+            openAiVoice = prefs.safeString(KEY_OPENAI_VOICE, NeuralVoiceConfig.DEFAULT_OPENAI_VOICE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_VOICE },
-            openAiActingStyle = prefs.getString(KEY_OPENAI_STYLE, NeuralVoiceConfig.DEFAULT_OPENAI_STYLE)
+            openAiActingStyle = prefs.safeString(KEY_OPENAI_STYLE, NeuralVoiceConfig.DEFAULT_OPENAI_STYLE)
                 .orEmpty().trim().ifBlank { NeuralVoiceConfig.DEFAULT_OPENAI_STYLE },
-            clonedVoices = ClonedVoiceSerializer.deserialize(prefs.getString(KEY_CLONED_VOICES, "").orEmpty()),
-            autoFallbackToDevice = prefs.getBoolean(KEY_AUTO_FALLBACK, true),
-            autoLoudnessCompressorEnabled = prefs.getBoolean(KEY_AUTO_LOUDNESS_COMPRESSOR, true),
-            compressorStrength = prefs.getFloat(KEY_COMPRESSOR_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
-            softDeEsserEnabled = prefs.getBoolean(KEY_SOFT_DEESSER, true),
-            deEsserStrength = prefs.getFloat(KEY_DEESSER_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
+            clonedVoices = ClonedVoiceSerializer.deserialize(prefs.safeString(KEY_CLONED_VOICES, "").orEmpty()),
+            autoFallbackToDevice = prefs.safeBoolean(KEY_AUTO_FALLBACK, true),
+            autoLoudnessCompressorEnabled = prefs.safeBoolean(KEY_AUTO_LOUDNESS_COMPRESSOR, true),
+            compressorStrength = prefs.safeFloat(KEY_COMPRESSOR_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
+            softDeEsserEnabled = prefs.safeBoolean(KEY_SOFT_DEESSER, true),
+            deEsserStrength = prefs.safeFloat(KEY_DEESSER_STRENGTH, 0.65f).coerceIn(0.15f, 1.0f),
+            voiceRealityEnabled = prefs.safeBoolean(KEY_VOICE_REALITY, true),
+            breathingRealism = prefs.safeFloat(KEY_BREATHING_REALISM, 0.55f).coerceIn(0f, 1.0f),
+            emotionExpressiveness = prefs.safeFloat(KEY_EMOTION_EXPRESSIVENESS, 0.70f).coerceIn(0f, 1.0f),
+            emotionPreset = prefs.safeString(KEY_EMOTION_PRESET, null)
+                ?.let { runCatching { EmotionRealityPreset.valueOf(it) }.getOrNull() }
+                ?: EmotionRealityPreset.AUTO_SCENE_AWARE,
         )
     }
 
@@ -513,5 +541,9 @@ class SharedPreferencesNeuralVoiceStore(
         private const val KEY_COMPRESSOR_STRENGTH = "nv_compressor_strength"
         private const val KEY_SOFT_DEESSER = "nv_soft_deesser"
         private const val KEY_DEESSER_STRENGTH = "nv_deesser_strength"
+        private const val KEY_VOICE_REALITY = "nv_voice_reality"
+        private const val KEY_BREATHING_REALISM = "nv_breathing_realism"
+        private const val KEY_EMOTION_EXPRESSIVENESS = "nv_emotion_expressiveness"
+        private const val KEY_EMOTION_PRESET = "nv_emotion_preset"
     }
 }

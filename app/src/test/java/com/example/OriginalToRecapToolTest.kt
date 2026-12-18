@@ -88,7 +88,7 @@ class OriginalToRecapToolTest {
     }
 
     @Test
-    fun `generateLongFormRecap executes ORIGINAL_TO_RECAP using gemini-3_8-flash and respects 15min cap`() = runBlocking {
+    fun `generateLongFormRecap executes ORIGINAL_TO_RECAP using gemini-3_8-flash and respects 3h cap`() = runBlocking {
         var capturedModel = ""
         var capturedPrompt = ""
         val aqKey = "AQ." + "Ab8RNValidOriginalRecapKey0001"
@@ -117,6 +117,6 @@ class OriginalToRecapToolTest {
         assertEquals("gemini-3.8-flash", capturedModel)
         assertTrue(capturedPrompt.contains("Original-Video-to-Story-Recap"))
         assertTrue(result.paragraphs.isNotEmpty())
-        assertEquals(900_000L, MAX_RECAP_DURATION_MS)
+        assertEquals(10_800_000L, MAX_RECAP_DURATION_MS)
     }
 }

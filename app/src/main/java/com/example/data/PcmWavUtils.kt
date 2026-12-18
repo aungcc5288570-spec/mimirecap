@@ -173,6 +173,97 @@ object PcmWavUtils {
         }
     }
 
+    data class WavConcatResult(
+        val totalSamples: Long,
+        val sampleRate: Int,
+    )
+
+    /**
+     * Streams multiple WAV segment files into a single mono 16-bit PCM WAV file on disk,
+     * resampling individual segments only if needed and patching the 44-byte RIFF header at the end
+     * so multi-minute recaps never exhaust heap RAM.
+     */
+    fun concatenateMonoWavFiles(
+        wavFiles: List<File>,
+        pauseMs: Int = 200,
+        targetSampleRate: Int? = null,
+        outWavFile: File,
+    ): WavConcatResult {
+        require(wavFiles.isNotEmpty()) { "wavFiles cannot be empty" }
+        var resolvedRate = targetSampleRate
+        var totalSamplesWritten = 0L
+        outWavFile.parentFile?.mkdirs()
+
+        val placeholderHeader = ByteArray(44)
+        var dataBytesWritten = 0L
+
+        java.io.BufferedOutputStream(FileOutputStream(outWavFile), 32 * 1024).use { out ->
+            out.write(placeholderHeader)
+
+            for ((idx, wavFile) in wavFiles.withIndex()) {
+                val parsed = parseWavPcm(wavFile.readBytes())
+                val segRate = resolvedRate ?: parsed.sampleRate.also { resolvedRate = it }
+                val mono = if (parsed.sampleRate != segRate) {
+                    resampleAndTimeScaleMono(
+                        samples = parsed.samplesMono,
+                        srcRate = parsed.sampleRate,
+                        dstRate = segRate,
+                        speedFactor = 1.0f,
+                    )
+                } else {
+                    parsed.samplesMono
+                }
+
+                if (mono.isNotEmpty()) {
+                    val buf = ByteArray(mono.size * 2)
+                    for (i in mono.indices) {
+                        val s = mono[i].toInt()
+                        buf[i * 2] = (s and 0xFF).toByte()
+                        buf[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                    }
+                    out.write(buf)
+                    dataBytesWritten += buf.size
+                    totalSamplesWritten += mono.size
+                }
+
+                if (pauseMs > 0 && idx < wavFiles.lastIndex) {
+                    val pauseSamples = ((segRate * pauseMs.toLong()) / 1000L).toInt().coerceAtLeast(0)
+                    if (pauseSamples > 0) {
+                        val pauseBytes = ByteArray(pauseSamples * 2)
+                        out.write(pauseBytes)
+                        dataBytesWritten += pauseBytes.size
+                        totalSamplesWritten += pauseSamples
+                    }
+                }
+            }
+            out.flush()
+        }
+
+        val finalRate = resolvedRate ?: TARGET_SAMPLE_RATE
+        val safeDataSize = dataBytesWritten.coerceAtMost(Int.MAX_VALUE.toLong() - 36L).toInt()
+        val finalHeader = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(36 + safeDataSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1)
+            putShort(1)
+            putInt(finalRate)
+            putInt(finalRate * 2)
+            putShort(2)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(safeDataSize)
+        }.array()
+
+        java.io.RandomAccessFile(outWavFile, "rw").use { raf ->
+            raf.seek(0L)
+            raf.write(finalHeader)
+        }
+        return WavConcatResult(totalSamples = totalSamplesWritten, sampleRate = finalRate)
+    }
+
     private fun catmullRomSample(samples: ShortArray, pos: Double): Double {
         val last = samples.lastIndex
         val i1 = pos.toInt().coerceIn(0, last)

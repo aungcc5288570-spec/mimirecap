@@ -93,6 +93,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppUpdateUiState
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BurmeseVoiceProfile
+import com.example.model.ClonedVoiceEntry
 import com.example.model.ChannelStylePreset
 import com.example.model.DashboardTab
 import com.example.model.DashboardTool
@@ -182,6 +183,11 @@ fun ToolsDirectoryTab(
     onOpenEpisodeSplitter: () -> Unit = {},
     onOpenViralPreCheck: () -> Unit = {},
     onOpenBatchAutoQueue: () -> Unit = {},
+    onOpenVideoSearch: () -> Unit = {},
+    onOpenAiPeakCut: () -> Unit = {},
+    onOpenTextToVoice: () -> Unit = { onSelectTool(DashboardTool.DUBBING) },
+    onOpenManualAi: () -> Unit = {},
+    onOpenComicPdfRecap: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -204,6 +210,17 @@ fun ToolsDirectoryTab(
             },
             style = MaterialTheme.typography.bodySmall,
             color = Slate400,
+        )
+
+        QuickToolsGridSection(
+            onOpenVideoSearch = onOpenVideoSearch,
+            onOpenDownload = { onSelectTool(DashboardTool.DOWNLOAD) },
+            onOpenAiPeakCut = onOpenAiPeakCut,
+            onOpenEpisodeSplitter = onOpenEpisodeSplitter,
+            onOpenSrtStudio = { onSelectTool(DashboardTool.SRT) },
+            onOpenTextToVoice = onOpenTextToVoice,
+            onOpenManualAi = onOpenManualAi,
+            onOpenComicPdfRecap = onOpenComicPdfRecap,
         )
 
         Surface(
@@ -907,6 +924,10 @@ fun AccountTab(
     onVoiceCompressorStrengthChange: (Float) -> Unit = {},
     onToggleVoiceDeEsser: (Boolean) -> Unit = {},
     onVoiceDeEsserStrengthChange: (Float) -> Unit = {},
+    onToggleVoiceReality: (Boolean) -> Unit = {},
+    onBreathingRealismChange: (Float) -> Unit = {},
+    onEmotionExpressivenessChange: (Float) -> Unit = {},
+    onSelectEmotionPreset: (com.example.model.EmotionRealityPreset) -> Unit = {},
     onSelectPresetAndPreview: ((NeuralVoicePreset) -> Unit)? = null,
     naraDownloadStates: Map<String, NaraVoiceDownloadState> = emptyMap(),
     onSelectNaraVoice: (String) -> Unit = {},
@@ -915,6 +936,12 @@ fun AccountTab(
     onDownloadNaraPair: (() -> Unit)? = null,
     onCancelNaraDownload: (String) -> Unit = {},
     onDeleteNaraVoice: (String) -> Unit = {},
+    isMicCloneRecording: Boolean = false,
+    micCloneElapsedSec: Int = 0,
+    onStartMicCloneRecord: (String) -> Unit = {},
+    onStopMicCloneRecord: (String) -> Unit = {},
+    onCancelMicCloneRecord: () -> Unit = {},
+    onSelectClonedVoiceForRecap: ((ClonedVoiceEntry) -> Unit)? = null,
     appUpdateState: AppUpdateUiState = AppUpdateUiState.Idle,
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
@@ -1287,6 +1314,10 @@ fun AccountTab(
             onVoiceCompressorStrengthChange = onVoiceCompressorStrengthChange,
             onToggleVoiceDeEsser = onToggleVoiceDeEsser,
             onVoiceDeEsserStrengthChange = onVoiceDeEsserStrengthChange,
+            onToggleVoiceReality = onToggleVoiceReality,
+            onBreathingRealismChange = onBreathingRealismChange,
+            onEmotionExpressivenessChange = onEmotionExpressivenessChange,
+            onSelectEmotionPreset = onSelectEmotionPreset,
             onSelectPresetAndPreview = onSelectPresetAndPreview,
             naraDownloadStates = naraDownloadStates,
             onSelectNaraVoice = onSelectNaraVoice,
@@ -1295,6 +1326,12 @@ fun AccountTab(
             onDownloadNaraPair = onDownloadNaraPair,
             onCancelNaraDownload = onCancelNaraDownload,
             onDeleteNaraVoice = onDeleteNaraVoice,
+            isMicCloneRecording = isMicCloneRecording,
+            micCloneElapsedSec = micCloneElapsedSec,
+            onStartMicCloneRecord = onStartMicCloneRecord,
+            onStopMicCloneRecord = onStopMicCloneRecord,
+            onCancelMicCloneRecord = onCancelMicCloneRecord,
+            onSelectClonedVoiceForRecap = onSelectClonedVoiceForRecap,
         )
 
         // Channel Style Preset Profiles (1-Tap Voice + BGM + Watermark + Subtitle + Shield)

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCut
@@ -52,14 +53,17 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material3.Button
@@ -89,6 +93,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,10 +111,16 @@ import com.example.R
 import com.example.data.SrtFormatter
 import com.example.data.UrlVideoDownloader
 import com.example.data.VideoPartSplitterEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import com.example.model.BatchExportedPartItem
+import com.example.model.DashboardTool
 import com.example.model.DeviceSaveState
 import com.example.model.EpisodeSplitterState
+import com.example.model.HighlightMoment
 import com.example.model.RecapTargetLanguage
 import com.example.model.SplitterSplitMode
 import com.example.model.VideoSplitPart
@@ -172,6 +183,12 @@ fun EpisodeSplitterScreen(
     onSaveAllBatchPartsToGallery: () -> Unit = {},
     onDownloadFullUrlVideo: () -> Unit = {},
     onCancelBackgroundExport: () -> Unit = {},
+    onSourceTitleChange: (String) -> Unit = {},
+    onScanPeakCut: () -> Unit = {},
+    onPreviewPeakCutMoment: (HighlightMoment) -> Unit = {},
+    onDownloadPeakCutMoment: (HighlightMoment) -> Unit = {},
+    onRecapPeakCutMoment: (HighlightMoment) -> Unit = {},
+    onRunToolForPart: (Int, DashboardTool) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
@@ -302,10 +319,55 @@ fun EpisodeSplitterScreen(
                     isPreviewDialogOpen = activePreview != null,
                     isAnyExportRunning = isAnyExportRunning,
                     onPickVideo = onPickVideo,
+                    onSourceTitleChange = onSourceTitleChange,
                     onSourceUrlChange = onSourceUrlChange,
                     onInspectUrl = onInspectUrl,
                     onDownloadFullUrlVideo = onDownloadFullUrlVideo,
                 )
+            }
+
+            // Card 1.5: AI PeakCut Clips (အကောင်းဆုံးအပိုင်းများ)
+            if (state.hasPlayableSource && state.totalDurationMs > 0L) {
+                item {
+                    SplitterPeakCutCard(
+                        moments = state.peakCutMoments,
+                        isScanning = state.isScanningPeakCut,
+                        errorMessage = state.peakCutError,
+                        onScanPeakCut = onScanPeakCut,
+                        onPreviewMoment = onPreviewPeakCutMoment,
+                        onDownloadMoment = onDownloadPeakCutMoment,
+                        onRecapMoment = onRecapPeakCutMoment,
+                    )
+                }
+            } else if (state.autoRunPeakCutPending) {
+                item {
+                    Surface(
+                        color = GoldTintDark.copy(alpha = 0.7f),
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("splitter_peakcut_pending_hint"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = Gold400,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.splitter_peakcut_pick_first_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PureWhite,
+                            )
+                        }
+                    }
+                }
             }
 
             // Card 2: Dedicated Auto Split Mode & Presets (3m / 5m or 50 / 60 Parts)
@@ -445,15 +507,18 @@ fun EpisodeSplitterScreen(
                     }
                     SplitterPartRowCard(
                         part = part,
+                        totalParts = state.parts.size,
                         isSelected = part.partNumber in state.selectedPartNumbers,
                         thumbnail = thumbnail,
                         canPreviewOrDownload = canPreviewOrDownload,
                         isDownloadingThisPart = state.singlePartActionPartNumber == part.partNumber,
                         isSavedToPhone = exportedItem?.savedToGallery == true,
+                        completedTools = state.completedPartTools[part.partNumber].orEmpty(),
                         onToggleSelect = { onTogglePartSelection(part.partNumber) },
                         onSelectOnlyThis = { onSelectSinglePart(part.partNumber) },
                         onPreviewPart = { onPreviewPart(part.partNumber) },
                         onDownloadPart = { onDownloadSinglePart(part.partNumber) },
+                        onRunToolForPart = { tool -> onRunToolForPart(part.partNumber, tool) },
                     )
                 }
             }
@@ -664,6 +729,7 @@ private fun SplitterSourceCard(
     isPreviewDialogOpen: Boolean,
     isAnyExportRunning: Boolean,
     onPickVideo: () -> Unit,
+    onSourceTitleChange: (String) -> Unit,
     onSourceUrlChange: (String) -> Unit,
     onInspectUrl: () -> Unit,
     onDownloadFullUrlVideo: () -> Unit,
@@ -913,6 +979,36 @@ private fun SplitterSourceCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = Slate200,
                     )
+                    OutlinedTextField(
+                        value = state.sourceTitle,
+                        onValueChange = onSourceTitleChange,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.splitter_video_title_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold300,
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "ဥပမာ - Movie Ep 1",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Slate400,
+                            )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedContainerColor = Obsidian950,
+                            unfocusedContainerColor = Obsidian950,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("splitter_video_title_input"),
+                    )
                     Button(
                         onClick = onPickVideo,
                         shape = MaterialTheme.shapes.medium,
@@ -1124,7 +1220,55 @@ private fun SplitterChunkSelectorCard(
             }
 
             if (splitMode == SplitterSplitMode.BY_DURATION) {
-                // Short-form presets (60s, 90s) + Duration presets (3m, 5m, 7m, 10m, 15m)
+                // 2-Column 1m–90m Preset Grid with Dynamic Part Counts ("10 မိနစ်စီ · 10 ပိုင်း")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VideoPartSplitterEngine.PRESET_LONG_MINUTES.chunked(2).forEach { rowMins ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowMins.forEach { mins ->
+                                val selected = chunkDurationSec == mins * 60
+                                val labelText = if (totalDurationMs > 0L) {
+                                    val count = VideoPartSplitterEngine.estimatePartCountForMinutes(totalDurationMs, mins)
+                                    stringResource(R.string.splitter_minute_part_count_fmt, mins, count)
+                                } else {
+                                    stringResource(R.string.splitter_minute_only_fmt, mins)
+                                }
+                                Surface(
+                                    color = if (selected) PurpleAccent400 else Obsidian950,
+                                    shape = CircleShape,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (selected) Gold400 else PurpleBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onSelectChunkMinutes(mins) }
+                                        .testTag("splitter_preset_${mins}m"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = labelText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) PureWhite else Slate200,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Short-form Reels presets (60s, 90s)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1151,41 +1295,16 @@ private fun SplitterChunkSelectorCard(
                         ) {
                             Text(
                                 text = chipText,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (selected) Obsidian950 else Gold300,
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                             )
                         }
                     }
-
-                    VideoPartSplitterEngine.PRESET_CHUNK_MINUTES.forEach { mins ->
-                        val selected = chunkDurationSec == mins * 60
-                        Surface(
-                            color = if (selected) Gold400 else Obsidian950,
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (selected) Gold400 else PurpleBorder,
-                            ),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectChunkMinutes(mins) }
-                                .testTag("splitter_preset_${mins}m"),
-                        ) {
-                            Text(
-                                text = "$mins min",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Obsidian950 else PureWhite,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
                 }
 
-                // Custom Minute Stepper (1m to 30m)
+                // Custom Minute Stepper (1m to 90m)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1234,8 +1353,8 @@ private fun SplitterChunkSelectorCard(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable(enabled = chunkMinutes < 30) {
-                                    onSelectChunkMinutes((chunkMinutes + 1).coerceAtMost(30))
+                                .clickable(enabled = chunkMinutes < 90) {
+                                    onSelectChunkMinutes((chunkMinutes + 1).coerceAtMost(90))
                                 }
                                 .testTag("splitter_plus_min_btn"),
                         ) {
@@ -1383,26 +1502,29 @@ private fun SplitterChunkSelectorCard(
 @Composable
 private fun SplitterPartRowCard(
     part: VideoSplitPart,
+    totalParts: Int,
     isSelected: Boolean,
     thumbnail: Bitmap?,
     canPreviewOrDownload: Boolean,
     isDownloadingThisPart: Boolean,
     isSavedToPhone: Boolean,
+    completedTools: Set<DashboardTool>,
     onToggleSelect: () -> Unit,
     onSelectOnlyThis: () -> Unit,
     onPreviewPart: () -> Unit,
     onDownloadPart: () -> Unit,
+    onRunToolForPart: (DashboardTool) -> Unit,
 ) {
     Surface(
         color = if (isSelected) PurpleTintDark.copy(alpha = 0.7f) else PurpleCardSurface,
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
             color = if (isSelected) Gold400 else PurpleBorder,
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
+            .clip(MaterialTheme.shapes.large)
             .minimumInteractiveComponentSize()
             .clickable(onClick = onToggleSelect)
             .testTag("splitter_part_card_${part.partNumber}"),
@@ -1410,8 +1532,8 @@ private fun SplitterPartRowCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1457,34 +1579,15 @@ private fun SplitterPartRowCard(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.splitter_part_title, part.partNumber),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PureWhite,
-                        )
-                        Surface(
-                            color = Obsidian950,
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = SrtFormatter.formatDurationReadable(part.durationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Slate400,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
                     Text(
-                        text = part.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isSelected) Gold300 else Slate200,
+                        text = stringResource(R.string.splitter_part_header_ratio, part.partNumber, totalParts.coerceAtLeast(1), part.label),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelected) Gold300 else PureWhite,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -1511,8 +1614,8 @@ private fun SplitterPartRowCard(
                 ) {
                     OutlinedButton(
                         onClick = onPreviewPart,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.7f)),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PurpleBorder),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -1540,10 +1643,10 @@ private fun SplitterPartRowCard(
                     OutlinedButton(
                         onClick = onDownloadPart,
                         enabled = !isDownloadingThisPart,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         border = BorderStroke(
                             1.dp,
-                            if (isSavedToPhone) EmeraldSuccessDark else Gold400.copy(alpha = 0.75f),
+                            if (isSavedToPhone) EmeraldSuccessDark else PurpleBorder,
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -1578,10 +1681,319 @@ private fun SplitterPartRowCard(
                                 text = if (isSavedToPhone) "Saved" else stringResource(R.string.splitter_part_download_btn),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isSavedToPhone) EmeraldSuccessDark else Gold300,
+                                color = if (isSavedToPhone) EmeraldSuccessDark else PureWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+            }
+
+            // Direct per-episode AI Action Grid: Recap | Recap to Recap / Dubbing | Subtitles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SplitterPartToolButton(
+                    label = "Recap",
+                    isReady = DashboardTool.RECAP in completedTools,
+                    onClick = { onRunToolForPart(DashboardTool.RECAP) },
+                    testTag = "splitter_part_${part.partNumber}_recap_btn",
+                    modifier = Modifier.weight(1f),
+                )
+                SplitterPartToolButton(
+                    label = "Recap to Recap",
+                    isReady = DashboardTool.RECAP_TO_RECAP in completedTools,
+                    onClick = { onRunToolForPart(DashboardTool.RECAP_TO_RECAP) },
+                    testTag = "splitter_part_${part.partNumber}_recap2recap_btn",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SplitterPartToolButton(
+                    label = "Dubbing",
+                    isReady = DashboardTool.DUBBING in completedTools,
+                    onClick = { onRunToolForPart(DashboardTool.DUBBING) },
+                    testTag = "splitter_part_${part.partNumber}_dubbing_btn",
+                    modifier = Modifier.weight(1f),
+                )
+                SplitterPartToolButton(
+                    label = "Subtitles",
+                    isReady = DashboardTool.SUBTITLES in completedTools,
+                    onClick = { onRunToolForPart(DashboardTool.SUBTITLES) },
+                    testTag = "splitter_part_${part.partNumber}_subtitles_btn",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitterPartToolButton(
+    label: String,
+    isReady: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = if (isReady) PurpleAccent400 else Obsidian950,
+        shape = CircleShape,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isReady) Gold400.copy(alpha = 0.7f) else PurpleBorder,
+        ),
+        modifier = modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isReady) {
+                Text(
+                    text = stringResource(R.string.splitter_part_tool_ready_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Gold300,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitterPeakCutCard(
+    moments: List<HighlightMoment>,
+    isScanning: Boolean,
+    errorMessage: String?,
+    onScanPeakCut: () -> Unit,
+    onPreviewMoment: (HighlightMoment) -> Unit,
+    onDownloadMoment: (HighlightMoment) -> Unit,
+    onRecapMoment: (HighlightMoment) -> Unit,
+) {
+    Surface(
+        color = PurpleCardSurface,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("splitter_peakcut_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocalFireDepartment,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = stringResource(R.string.splitter_peakcut_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.splitter_peakcut_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate200,
+            )
+
+            Button(
+                onClick = onScanPeakCut,
+                enabled = !isScanning,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PurpleAccent400,
+                    contentColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("splitter_peakcut_scan_btn"),
+            ) {
+                if (isScanning) {
+                    CircularProgressIndicator(
+                        color = PureWhite,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.splitter_peakcut_scanning_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.splitter_peakcut_cta_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrimsonErrorDark,
+                )
+            }
+
+            moments.forEach { moment ->
+                val timeRange = "${SrtFormatter.formatDurationReadable(moment.startMs)} – ${SrtFormatter.formatDurationReadable(moment.endMs)}"
+                Surface(
+                    color = Obsidian950,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "#${moment.rank} • ${moment.category.badge} • $timeRange",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                color = GoldTintDark,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                            ) {
+                                Text(
+                                    text = "${moment.score}/100",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = moment.reasonMm,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onPreviewMoment(moment) },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, PurpleBorder),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Gold400,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = stringResource(R.string.splitter_part_preview_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onDownloadMoment(moment) },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = Gold400,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = stringResource(R.string.splitter_part_download_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                            }
+                            Button(
+                                onClick = { onRecapMoment(moment) },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Gold400,
+                                    contentColor = Obsidian950,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize(),
+                            ) {
+                                Text(
+                                    text = "Recap",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
@@ -1747,7 +2159,7 @@ private fun SplitterCutExportStatusCard(
 }
 
 @Composable
-private fun SplitterInlineSourcePlayer(
+internal fun SplitterInlineSourcePlayer(
     sourceUri: Uri,
     sourceHeaders: Map<String, String>,
     fallbackThumbnail: Bitmap?,
@@ -1755,6 +2167,8 @@ private fun SplitterInlineSourcePlayer(
     pauseSignal: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    val isDisposed = remember(sourceUri, sourceHeaders) { AtomicBoolean(false) }
     var mediaPlayer by remember(sourceUri, sourceHeaders) { mutableStateOf<MediaPlayer?>(null) }
     var mediaSurface by remember(sourceUri, sourceHeaders) { mutableStateOf<AndroidSurface?>(null) }
     var isPrepared by remember(sourceUri, sourceHeaders) { mutableStateOf(false) }
@@ -1766,7 +2180,23 @@ private fun SplitterInlineSourcePlayer(
     }
     var videoRatio by remember(sourceUri, sourceHeaders) { mutableFloatStateOf(16f / 9f) }
 
+    fun releaseActivePlayer() {
+        isDisposed.set(true)
+        val mpToRelease = mediaPlayer
+        val surfaceToRelease = mediaSurface
+        mediaPlayer = null
+        mediaSurface = null
+        isPrepared = false
+        isPlaying = false
+        runCatching {
+            if (mpToRelease?.isPlaying == true) mpToRelease.stop()
+        }
+        runCatching { mpToRelease?.release() }
+        runCatching { surfaceToRelease?.release() }
+    }
+
     fun seekToMs(mp: MediaPlayer, targetMs: Long) {
+        if (isDisposed.get() || !isPrepared) return
         val clamped = targetMs.coerceIn(0L, playerDurationMs.coerceAtLeast(1_000L))
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1780,7 +2210,7 @@ private fun SplitterInlineSourcePlayer(
 
     fun togglePlayback() {
         val mp = mediaPlayer ?: return
-        if (!isPrepared) return
+        if (!isPrepared || isDisposed.get()) return
         if (isPlaying) {
             runCatching { mp.pause() }
             isPlaying = false
@@ -1804,22 +2234,14 @@ private fun SplitterInlineSourcePlayer(
 
     DisposableEffect(sourceUri, sourceHeaders) {
         onDispose {
-            runCatching {
-                if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
-                mediaPlayer?.release()
-            }
-            runCatching { mediaSurface?.release() }
-            mediaPlayer = null
-            mediaSurface = null
-            isPrepared = false
-            isPlaying = false
+            releaseActivePlayer()
         }
     }
 
     LaunchedEffect(isPlaying, isPrepared, mediaPlayer) {
         val mp = mediaPlayer
         if (!isPlaying || !isPrepared || mp == null) return@LaunchedEffect
-        while (isPlaying) {
+        while (isPlaying && !isDisposed.get()) {
             val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(currentPosMs)
             currentPosMs = pos.coerceIn(0L, playerDurationMs.coerceAtLeast(1_000L))
             delay(150L)
@@ -1853,53 +2275,80 @@ private fun SplitterInlineSourcePlayer(
                                         width: Int,
                                         height: Int,
                                     ) {
+                                        isDisposed.set(false)
                                         val surface = AndroidSurface(surfaceTexture)
                                         mediaSurface = surface
+                                        // Create MediaPlayer on Main thread so callback Looper stays bound
                                         val mp = MediaPlayer()
-                                        val ok = runCatching {
-                                            mp.setAudioAttributes(
-                                                AudioAttributes.Builder()
-                                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                                                    .build()
-                                            )
-                                            val isHttp = sourceUri.scheme?.startsWith("http", ignoreCase = true) == true
-                                            if (isHttp && sourceHeaders.isNotEmpty()) {
-                                                mp.setDataSource(ctx, sourceUri, sourceHeaders)
-                                            } else {
-                                                mp.setDataSource(ctx, sourceUri)
+                                        mediaPlayer = mp
+                                        mp.setAudioAttributes(
+                                            AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                .build()
+                                        )
+                                        mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                            if (!isDisposed.get() && vw > 0 && vh > 0) {
+                                                videoRatio = vw.toFloat() / vh.toFloat()
                                             }
-                                            mp.setSurface(surface)
-                                            mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                                                if (vw > 0 && vh > 0) {
-                                                    videoRatio = vw.toFloat() / vh.toFloat()
-                                                }
+                                        }
+                                        mp.setOnPreparedListener { preparedMp ->
+                                            if (isDisposed.get() || mediaPlayer !== preparedMp) {
+                                                runCatching { preparedMp.release() }
+                                                return@setOnPreparedListener
                                             }
-                                            mp.setOnPreparedListener { preparedMp ->
-                                                isPrepared = true
-                                                val realDur = runCatching { preparedMp.duration.toLong() }.getOrDefault(0L)
-                                                if (realDur > 0L) {
-                                                    playerDurationMs = realDur
-                                                }
-                                                seekToMs(preparedMp, 1L)
+                                            isPrepared = true
+                                            val realDur = runCatching { preparedMp.duration.toLong() }.getOrDefault(0L)
+                                            if (realDur > 0L) {
+                                                playerDurationMs = realDur
                                             }
-                                            mp.setOnCompletionListener {
-                                                isPlaying = false
-                                                seekToMs(it, 0L)
-                                            }
-                                            mp.setOnErrorListener { _, _, _ ->
+                                            seekToMs(preparedMp, 1L)
+                                        }
+                                        mp.setOnCompletionListener { completedMp ->
+                                            if (isDisposed.get() || mediaPlayer !== completedMp) return@setOnCompletionListener
+                                            isPlaying = false
+                                            seekToMs(completedMp, 0L)
+                                        }
+                                        mp.setOnErrorListener { _, _, _ ->
+                                            if (!isDisposed.get()) {
                                                 loadError = "တိုက်ရိုက်ဖွင့်၍မရပါ — Download ဆွဲပြီး ကြည့်ရှုကြည့်ပါ။"
+                                                isPrepared = false
                                                 isPlaying = false
-                                                true
                                             }
-                                            mp.prepareAsync()
-                                        }.isSuccess
-                                        if (ok) {
-                                            mediaPlayer = mp
-                                        } else {
-                                            runCatching { mp.release() }
-                                            runCatching { surface.release() }
-                                            loadError = "ဗီဒီယို stream ဖွင့်၍မရပါ — Download ဆွဲပြီး ကြည့်ရှုပါ။"
+                                            true
+                                        }
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                if (isDisposed.get()) return@withContext false
+                                                val localCached = if (sourceUri.scheme?.startsWith("http", ignoreCase = true) == true) {
+                                                    UrlVideoDownloader.cacheFileForUrl(ctx, sourceUri.toString())
+                                                        .takeIf { UrlVideoDownloader.isLikelyValidCachedVideoFile(it) }
+                                                } else {
+                                                    null
+                                                }
+                                                val effectiveUri = localCached?.let { Uri.fromFile(it) } ?: sourceUri
+                                                val isHttp = effectiveUri.scheme?.startsWith("http", ignoreCase = true) == true
+                                                runCatching {
+                                                    if (isHttp && sourceHeaders.isNotEmpty()) {
+                                                        mp.setDataSource(ctx, effectiveUri, sourceHeaders)
+                                                    } else {
+                                                        mp.setDataSource(ctx, effectiveUri)
+                                                    }
+                                                    mp.setSurface(surface)
+                                                    if (isDisposed.get()) return@withContext false
+                                                    mp.prepareAsync()
+                                                    true
+                                                }.getOrDefault(false)
+                                            }
+                                            if (!ok || isDisposed.get()) {
+                                                runCatching { mp.release() }
+                                                if (mediaPlayer === mp) mediaPlayer = null
+                                                if (!isDisposed.get() && !ok) {
+                                                    runCatching { surface.release() }
+                                                    if (mediaSurface === surface) mediaSurface = null
+                                                    loadError = "ဗီဒီယို stream ဖွင့်၍မရပါ — Download ဆွဲပြီး ကြည့်ရှုပါ။"
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1910,15 +2359,7 @@ private fun SplitterInlineSourcePlayer(
                                     ) = Unit
 
                                     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                                        runCatching {
-                                            if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
-                                            mediaPlayer?.release()
-                                        }
-                                        runCatching { mediaSurface?.release() }
-                                        mediaPlayer = null
-                                        mediaSurface = null
-                                        isPrepared = false
-                                        isPlaying = false
+                                        releaseActivePlayer()
                                         return true
                                     }
 

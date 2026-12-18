@@ -61,6 +61,40 @@ enum class TimelineToolPanel {
     SHIELD,
 }
 
+enum class SocialSafeZonePreset(
+    val label: String,
+    val badge: String,
+    val topUnsafeFraction: Float,
+    val bottomUnsafeFraction: Float,
+    val rightUnsafeFraction: Float,
+    val leftUnsafeFraction: Float,
+    val recommendedSubtitleY: Float,
+) {
+    OFF("Off", "ပိတ်", 0f, 0f, 0f, 0f, 0.75f),
+    TIKTOK("TikTok", "9:16 UI", 0.12f, 0.25f, 0.15f, 0.04f, 0.66f),
+    REELS_SHORTS("Reels/Shorts", "IG / YT", 0.11f, 0.23f, 0.14f, 0.04f, 0.68f),
+    YOUTUBE_16_9("YouTube", "16:9 UI", 0.08f, 0.16f, 0.05f, 0.05f, 0.78f);
+
+    fun isSubtitlePositionSafe(xFraction: Float, yFraction: Float): Boolean {
+        if (this == OFF) return true
+        val minY = topUnsafeFraction + 0.03f
+        val maxY = 1f - bottomUnsafeFraction - 0.03f
+        val minX = leftUnsafeFraction + 0.04f
+        val maxX = 1f - rightUnsafeFraction - 0.04f
+        return yFraction in minY..maxY && xFraction in minX..maxX
+    }
+
+    companion object {
+        fun defaultForCanvasRatio(ratio: CanvasAspectRatio): SocialSafeZonePreset = when (ratio) {
+            CanvasAspectRatio.RATIO_9_16,
+            CanvasAspectRatio.RATIO_4_5,
+            CanvasAspectRatio.RATIO_1_1 -> TIKTOK
+            CanvasAspectRatio.RATIO_16_9,
+            CanvasAspectRatio.ORIGINAL -> YOUTUBE_16_9
+        }
+    }
+}
+
 enum class KenBurnsMotionPreset(
     val label: String,
     val badge: String,
@@ -255,6 +289,7 @@ data class TimelineEditorState(
     val subtitleCues: List<SrtCue> = emptyList(),
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val canvasRatio: CanvasAspectRatio = CanvasAspectRatio.ORIGINAL,
+    val safeZonePreset: SocialSafeZonePreset = SocialSafeZonePreset.OFF,
     val scaleMode: VideoScaleMode = VideoScaleMode.FIT,
     val backgroundStyle: CanvasBackgroundStyle = CanvasBackgroundStyle.BLUR_BACKGROUND,
     val cropSpec: CropSpec = CropSpec(),
@@ -282,6 +317,16 @@ data class TimelineEditorState(
     val voiceOverWavPath: String? = null,
     val climaxRiserIntroMs: Long = 0L,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
+    val fastProxyEnabled: Boolean = true,
+    val proxyVideoUri: android.net.Uri? = null,
+    val isGeneratingProxy: Boolean = false,
+    val proxyProgress: Float = 0f,
+    val proxyStatusLabel: String = "",
+    val showExportCompleteScreen: Boolean = false,
+    val retentionBannerDismissed: Boolean = false,
+    val keepOriginalFilesConfirmed: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 ) {
     val totalDurationMs: Long
         get() = clips.sumOf { it.effectiveDurationMs }
