@@ -909,101 +909,98 @@ internal fun FullScreenOverlaysHost(
     val selectedVideo by viewModel.selectedVideo.collectAsStateWithLifecycle()
     val autoHardsubScanState by viewModel.autoHardsubScanState.collectAsStateWithLifecycle()
 
-    if (timelineEditorState.isOpen) {
-        VideoTimelineEditorScreen(
-            state = timelineEditorState,
-            videoThumbnail = selectedVideo?.thumbnail,
-            onClose = viewModel::closeTimelineEditor,
-            onSelectToolPanel = viewModel::selectTimelineToolPanel,
-            onSelectClip = viewModel::selectTimelineClip,
-            onPlayheadChange = viewModel::updateTimelineEditorPlayhead,
-            onTogglePlay = viewModel::setTimelineEditorPlaying,
-            onSplitAtPlayhead = viewModel::splitTimelineClipAtPlayhead,
-            onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
-            onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
-            onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
-            onDragSubtitle = viewModel::dragSubtitlePosition,
-            onSelectCanvasRatio = viewModel::updateCanvasRatio,
-            onSelectScaleMode = viewModel::updateScaleMode,
-            onSelectBackgroundStyle = viewModel::updateBackgroundStyle,
-            onSelectCanvasBgColor = viewModel::updateCanvasBackground,
-            onResolvedSourceDimensions = viewModel::updateResolvedSourceDimensions,
-            onApplyCropPreset = viewModel::applyCropPreset,
-            onAdjustCropBounds = viewModel::adjustCropBounds,
-            onResetCrop = viewModel::resetCrop,
-            onExportVideo = viewModel::exportTimelineVideo,
-            onSaveExportedVideo = {
-                createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
-            },
-            onSaveExportedToGallery = viewModel::saveExportedTimelineToGallery,
-            onToggleDisclaimer = viewModel::toggleAutoDisclaimer,
-            onUpdateDisclaimerText = viewModel::updateDisclaimerText,
-            onResetDisclaimer = viewModel::resetDisclaimerToDefault,
-            onUpdateWatermark = viewModel::updateWatermarkConfig,
-            onPickWatermarkLogo = {
-                watermarkLogoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onClearWatermarkLogo = viewModel::clearWatermarkLogo,
-            onUpdateHardsubMask = viewModel::updateHardsubMask,
-            onDragHardsubMask = viewModel::dragHardsubMask,
-            onApplyHardsubMaskPreset = viewModel::applyHardsubMaskPreset,
-            onResetHardsubMask = viewModel::resetHardsubMask,
-            autoHardsubScanState = autoHardsubScanState,
-            onAutoDetectHardsubMask = viewModel::scanAndApplyAutoHardsubMask,
-            onUpdateBgm = viewModel::updateBgmConfig,
-            onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
-            onClearBgmFile = viewModel::clearCustomBgmAudio,
-            onResetBgm = viewModel::resetBgmConfig,
-            onUseCreatorSampleBgm = viewModel::useCreatorSampleAsBgmAudio,
-            onUpdateOriginalAudioEnvelope = viewModel::updateOriginalAudioEnvelope,
-            onUpdateKenBurnsConfig = viewModel::updateKenBurnsConfig,
-            onApplyKenBurnsPreset = viewModel::applyKenBurnsPreset,
-            onRefreshKenBurnsBeats = viewModel::refreshKenBurnsBeatPeaks,
-            onResetKenBurns = viewModel::resetKenBurnsConfig,
-            onUpdateCopyrightShield = viewModel::updateCopyrightShield,
-            onApplyCopyrightShieldPreset = viewModel::applyCopyrightShieldPreset,
-            onSliceTimelineWithShield = viewModel::sliceTimelineClipsWithShield,
-            onResetCopyrightShield = viewModel::resetCopyrightShield,
-            onOpenThumbnailMaker = { playhead -> viewModel.openThumbnailMaker(playhead) },
-            smartFairUseScore = smartFairUseReport.overallScore,
-            onAutoFixSmartFairUse = viewModel::applyOneTapSmartFairUseFix,
-            onCancelExport = viewModel::cancelActiveBackgroundExport,
-            onSelectBatchPreset = viewModel::selectTimelineBatchPreset,
-            onToggleBatchPartBadge = viewModel::toggleTimelineBatchPartBadge,
-            onExportBatchSplitParts = viewModel::exportTimelineBatchSplitParts,
-            onSaveAllBatchPartsToGallery = viewModel::saveAllTimelineBatchPartsToGallery,
-            onSaveSingleBatchPartToGallery = viewModel::saveSingleTimelineBatchPartToGallery,
-            onToggleFastProxy = viewModel::toggleTimelineFastProxy,
-            onSelectSafeZonePreset = viewModel::selectTimelineSafeZonePreset,
-            onCycleSafeZonePreset = viewModel::cycleTimelineSafeZonePreset,
-            onSnapSubtitleToSafeZone = viewModel::snapSubtitleToSafeZone,
-            onUndo = viewModel::undoTimelineEdit,
-            onRedo = viewModel::redoTimelineEdit,
-            onDismissRetentionBanner = viewModel::dismissTimelineRetentionBanner,
-            onOpenExportComplete = viewModel::openExportCompleteScreen,
-        )
-    }
-
     val exportedPathForComplete = timelineEditorState.exportedFilePath
-    if (timelineEditorState.isOpen &&
-        timelineEditorState.showExportCompleteScreen &&
-        !exportedPathForComplete.isNullOrBlank()
-    ) {
-        ExportCompleteScreen(
-            sourceTitle = timelineEditorState.sourceTitle,
-            exportedFilePath = exportedPathForComplete,
-            keepOriginalFilesConfirmed = timelineEditorState.keepOriginalFilesConfirmed,
-            saveState = timelineEditorState.saveState,
-            onBackToEditor = viewModel::dismissExportCompleteScreen,
-            onKeepOriginalFiles = viewModel::confirmKeepOriginalFiles,
-            onSaveToGallery = viewModel::saveExportedTimelineToGallery,
-            onSaveToFiles = {
-                createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
-            },
-            onGoHome = viewModel::returnHomeFromExportComplete,
-        )
+    if (timelineEditorState.isOpen) {
+        if (timelineEditorState.showExportCompleteScreen && !exportedPathForComplete.isNullOrBlank()) {
+            ExportCompleteScreen(
+                sourceTitle = timelineEditorState.sourceTitle,
+                exportedFilePath = exportedPathForComplete,
+                keepOriginalFilesConfirmed = timelineEditorState.keepOriginalFilesConfirmed,
+                saveState = timelineEditorState.saveState,
+                onBackToEditor = viewModel::dismissExportCompleteScreen,
+                onKeepOriginalFiles = viewModel::confirmKeepOriginalFiles,
+                onSaveToGallery = viewModel::saveExportedTimelineToGallery,
+                onSaveToFiles = {
+                    createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
+                },
+                onGoHome = viewModel::returnHomeFromExportComplete,
+            )
+        } else {
+            VideoTimelineEditorScreen(
+                state = timelineEditorState,
+                videoThumbnail = selectedVideo?.thumbnail,
+                onClose = viewModel::closeTimelineEditor,
+                onSelectToolPanel = viewModel::selectTimelineToolPanel,
+                onSelectClip = viewModel::selectTimelineClip,
+                onPlayheadChange = viewModel::updateTimelineEditorPlayhead,
+                onTogglePlay = viewModel::setTimelineEditorPlaying,
+                onSplitAtPlayhead = viewModel::splitTimelineClipAtPlayhead,
+                onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
+                onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
+                onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
+                onDragSubtitle = viewModel::dragSubtitlePosition,
+                onSelectCanvasRatio = viewModel::updateCanvasRatio,
+                onSelectScaleMode = viewModel::updateScaleMode,
+                onSelectBackgroundStyle = viewModel::updateBackgroundStyle,
+                onSelectCanvasBgColor = viewModel::updateCanvasBackground,
+                onResolvedSourceDimensions = viewModel::updateResolvedSourceDimensions,
+                onApplyCropPreset = viewModel::applyCropPreset,
+                onAdjustCropBounds = viewModel::adjustCropBounds,
+                onResetCrop = viewModel::resetCrop,
+                onExportVideo = viewModel::exportTimelineVideo,
+                onSaveExportedVideo = {
+                    createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
+                },
+                onSaveExportedToGallery = viewModel::saveExportedTimelineToGallery,
+                onToggleDisclaimer = viewModel::toggleAutoDisclaimer,
+                onUpdateDisclaimerText = viewModel::updateDisclaimerText,
+                onResetDisclaimer = viewModel::resetDisclaimerToDefault,
+                onUpdateWatermark = viewModel::updateWatermarkConfig,
+                onPickWatermarkLogo = {
+                    watermarkLogoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onClearWatermarkLogo = viewModel::clearWatermarkLogo,
+                onUpdateHardsubMask = viewModel::updateHardsubMask,
+                onDragHardsubMask = viewModel::dragHardsubMask,
+                onApplyHardsubMaskPreset = viewModel::applyHardsubMaskPreset,
+                onResetHardsubMask = viewModel::resetHardsubMask,
+                autoHardsubScanState = autoHardsubScanState,
+                onAutoDetectHardsubMask = viewModel::scanAndApplyAutoHardsubMask,
+                onUpdateBgm = viewModel::updateBgmConfig,
+                onPickBgmFile = { pickBgmAudioLauncher.launch(arrayOf("audio/*")) },
+                onClearBgmFile = viewModel::clearCustomBgmAudio,
+                onResetBgm = viewModel::resetBgmConfig,
+                onUseCreatorSampleBgm = viewModel::useCreatorSampleAsBgmAudio,
+                onUpdateOriginalAudioEnvelope = viewModel::updateOriginalAudioEnvelope,
+                onUpdateKenBurnsConfig = viewModel::updateKenBurnsConfig,
+                onApplyKenBurnsPreset = viewModel::applyKenBurnsPreset,
+                onRefreshKenBurnsBeats = viewModel::refreshKenBurnsBeatPeaks,
+                onResetKenBurns = viewModel::resetKenBurnsConfig,
+                onUpdateCopyrightShield = viewModel::updateCopyrightShield,
+                onApplyCopyrightShieldPreset = viewModel::applyCopyrightShieldPreset,
+                onSliceTimelineWithShield = viewModel::sliceTimelineClipsWithShield,
+                onResetCopyrightShield = viewModel::resetCopyrightShield,
+                onOpenThumbnailMaker = { playhead -> viewModel.openThumbnailMaker(playhead) },
+                smartFairUseScore = smartFairUseReport.overallScore,
+                onAutoFixSmartFairUse = viewModel::applyOneTapSmartFairUseFix,
+                onCancelExport = viewModel::cancelActiveBackgroundExport,
+                onSelectBatchPreset = viewModel::selectTimelineBatchPreset,
+                onToggleBatchPartBadge = viewModel::toggleTimelineBatchPartBadge,
+                onExportBatchSplitParts = viewModel::exportTimelineBatchSplitParts,
+                onSaveAllBatchPartsToGallery = viewModel::saveAllTimelineBatchPartsToGallery,
+                onSaveSingleBatchPartToGallery = viewModel::saveSingleTimelineBatchPartToGallery,
+                onToggleFastProxy = viewModel::toggleTimelineFastProxy,
+                onSelectSafeZonePreset = viewModel::selectTimelineSafeZonePreset,
+                onCycleSafeZonePreset = viewModel::cycleTimelineSafeZonePreset,
+                onSnapSubtitleToSafeZone = viewModel::snapSubtitleToSafeZone,
+                onUndo = viewModel::undoTimelineEdit,
+                onRedo = viewModel::redoTimelineEdit,
+                onDismissRetentionBanner = viewModel::dismissTimelineRetentionBanner,
+                onOpenExportComplete = viewModel::openExportCompleteScreen,
+            )
+        }
     }
 
     if (thumbnailMakerState.isOpen) {

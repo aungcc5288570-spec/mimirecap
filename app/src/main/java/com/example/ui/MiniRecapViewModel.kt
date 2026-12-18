@@ -5629,6 +5629,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
             existing.climaxRiserIntroMs
         }
 
+        if (!isSameSource) {
+            timelineUndoStack.clear()
+            timelineRedoStack.clear()
+        }
         _isTimelinePlaying.value = false
         activeTtsSpeaker.stop()
         _timelineEditorState.value = existing.copy(
@@ -5646,6 +5650,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
             canvasRatio = if (isSameSource) existing.canvasRatio else CanvasAspectRatio.ORIGINAL,
             cropSpec = if (isSameSource) existing.cropSpec else com.example.model.CropSpec(canvasBackgroundArgb = existing.cropSpec.canvasBackgroundArgb),
             exportedFilePath = null,
+            showExportCompleteScreen = false,
+            keepOriginalFilesConfirmed = false,
+            canUndo = timelineUndoStack.isNotEmpty(),
+            canRedo = timelineRedoStack.isNotEmpty(),
             exportError = null,
             disclaimerConfig = disclaimerStore.state.value,
             watermarkConfig = watermarkStore.state.value,

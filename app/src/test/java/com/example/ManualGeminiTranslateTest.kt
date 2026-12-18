@@ -251,8 +251,10 @@ class ManualGeminiTranslateTest {
         assertEquals(2, validState.parsedResult.actualLineCount)
         assertEquals(2, validState.parsedResult.expectedLineCount)
 
-        // Step 3: Continue applies result, Social Kit caption/hashtags, and Thumbnail title
+        // Step 3: Continue opens All-Parts-Done review; Confirm applies result, Social Kit caption/hashtags, and Thumbnail title
         viewModel.applyManualGeminiTranslationAndContinue()
+        assertTrue(viewModel.manualGeminiState.value.isAllPartsCompletedReview)
+        viewModel.confirmManualGeminiFinal()
         assertFalse(viewModel.manualGeminiState.value.isOpen)
 
         val successState = viewModel.uiState.value as? RecapUiState.Success
