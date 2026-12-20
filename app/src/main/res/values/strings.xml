@@ -234,7 +234,9 @@
     <string name="msg_assembly_key_auto_switched">Assembly Key #%1$d Limit ပြည့်သွား၍ Key #%2$d သို့ အလိုအလျောက် ပြောင်းလဲလိုက်ပါပြီ</string>
     <string name="msg_assembly_limits_reset">Assembly Key အားလုံး၏ Limit Status ကို Reset လုပ်ပြီးပါပြီ</string>
     <string name="assembly_pool_title">Assembly Key Pool (6 Slots • Auto-Failover)</string>
-    <string name="assembly_pool_subtitle">Key (၆) ခုအထိ ထည့်ထားနိုင်ပြီး တစ်ခု Limit ပြည့်သွားပါက နောက် Key များဖြင့် အလိုအလျောက် ဆက်လက်အလုပ်လုပ်ပေးမည်</string>
+    <string name="assembly_pool_subtitle">Key (၆) ခုအထိ ထည့်ထားနိုင်ပြီး ဘာသာစကား အလိုအလျောက်သိရှိစနစ် (Auto Language Detect) ဖြင့် Recap / Dubbing / Subtitles / Manual AI အားလုံးတွင် စကားပြောကို စာသားအဖြစ် ပြောင်းပေးမည်</string>
+    <string name="assembly_recap_connected_badge">✓ Recap • Original to Recap • Dubbing • Subtitles • Manual AI နဲ့ ချိတ်ဆက်ပြီး</string>
+    <string name="assembly_recap_connect_hint">AssemblyAI Key ထည့်လိုက်ရင် Recap / Dubbing / Subtitles / Manual AI အားလုံးမှာ စကားပြောကို စာသားအဖြစ် အလိုအလျောက် ပြောင်းပေးပါမည်</string>
     <string name="assembly_pool_reset_limits_btn">Reset Limits</string>
     <string name="assembly_slot_primary_label">Assembly Key #1 (Primary)</string>
     <string name="assembly_slot_backup_label">Assembly Key #%1$d (Backup #%2$d)</string>
@@ -677,8 +679,12 @@
     <string name="wallet_assembly_summary_title">AssemblyAI Speech-to-Text Pool (6 Keys)</string>
     <string name="wallet_assembly_summary_subtitle">Audio Transcription အတွက် AssemblyAI Key (%1$d/6 Ready) ကို အလှည့်ကျ ထည့်သွင်းထားပါသည်</string>
     <string name="wallet_open_full_api_settings">AssemblyAI 6-Key &amp; Voice Settings ဖွင့်ရန်</string>
-    <string name="nv_edge_box_title">Edge Free Neural TTS (API Key မလို • 100% အခမဲ့)</string>
-    <string name="nv_edge_box_subtitle">လူအစစ်အတိုင်း သဘာဝကျသော မြန်မာ အမျိုးသား (၅) သံ + အမျိုးသမီး (၅) သံ ကို API Key မလိုဘဲ .mp3 / .wav ထုတ်ယူနိုင်ပါသည်</string>
+    <string name="nv_edge_box_title">Edge Free Neural TTS</string>
+    <string name="nv_edge_box_subtitle">API Key မလို • 100% အခမဲ့ • အကြည်ဆုံး မြန်မာ Native အသံ (my-MM-ThihaNeural / my-MM-NilarNeural) ကို .mp3 / .wav ဖြင့် အသုံးပြုနိုင်ပါသည်</string>
+    <string name="nv_edge_thiha_recap_note">Recap၊ Recap to Recap၊ Original to Recap၊ Dubbing နှင့် Batch Queue အားလုံးတွင် Edge Free Neural (သီဟ / Thiha) ကို တိုက်ရိုက် ချိတ်ဆက်အသုံးပြုပါမည်</string>
+    <string name="nv_edge_thiha_connect_btn">Edge Free • Thiha ♂ ကို Recap နဲ့ ချိတ်မည်</string>
+    <string name="nv_edge_thiha_connected_badge">Recap အားလုံးနဲ့ ချိတ်ဆက်ပြီး ✓ (Edge • Thiha ♂)</string>
+    <string name="nv_edge_thiha_connected_msg">✓ Edge Free Neural (သီဟ / Thiha) ကို Recap အားလုံးနဲ့ ချိတ်ဆက်ပြီးပါပြီ (100% Free)</string>
     <string name="nv_gender_lock_male">♂ အမျိုးသားအသံ ရွေးထားသည် • အမျိုးသမီးအသံသို့ တစ်ချက်နှိပ်ပြောင်းနိုင်သည်</string>
     <string name="nv_gender_lock_female">♀ အမျိုးသမီးအသံ ရွေးထားသည် • အမျိုးသားအသံသို့ တစ်ချက်နှိပ်ပြောင်းနိုင်သည်</string>
     <string name="nv_all_voices_unlocked_hint">✨ အသံအားလုံး ဖွင့်ထားပါသည် (အမျိုးသား + အမျိုးသမီး တစ်ချက်နှိပ် ပြောင်းနိုင်သည်)</string>
@@ -767,6 +773,8 @@
     <string name="original_to_recap_workspace_hint_mm">Original Video -> Recap Mode: မူရင်း ရုပ်ရှင်/ဇာတ်လမ်း ဗီဒီယိုမှ ဇာတ်ကောင်မိတ်ဆက်နှင့် ဇာတ်လမ်းစီးဆင်းမှုအပြည့် မြန်မာ Storytelling Recap အဖြစ် တိုက်ရိုက်ပြောင်းလဲပေးပါမည်။</string>
     <string name="original_to_recap_workspace_hint_en">Original Video -> Recap Mode: Converts raw movie/drama footage and dialogue directly into chronological 3rd-person storytelling narration.</string>
     <string name="action_original_to_recap">Original Video မှ Recap ပြောင်းမယ်</string>
+    <string name="gpu_sync_badge_label">%1$s • 0ms Sync</string>
+    <string name="gpu_sync_detail_mm">%1$s တိုက်ရိုက်သုံး Render မြန်ဆန်ပြီး ရုပ်နဲ့အသံ Sample-Locked 0ms ချိန်ညှိထားပါသည်။</string>
 
     <!-- Auto Split URL Video Streaming & Downloading -->
     <string name="splitter_url_video_ready">URL ဗီဒီယို အဆင်သင့်ဖြစ်ပါပြီ — တိုက်ရိုက်ကြည့်ရှု &amp; အပိုင်းခွဲ Download ဆွဲနိုင်ပါပြီ</string>
@@ -833,9 +841,9 @@
     <string name="nv_nara_thiha_offline_note">သီဟ (♂ Male) Offline အတွက် ကိုဗညား / ထက်မြတ်၊ နီလာ (♀ Female) Offline အတွက် ရွှန်း / သဇင် ကို အသုံးပြုပါသည်</string>
     <string name="nv_nara_badge_ready">Offline Ready ✓</string>
     <string name="nv_nara_badge_not_downloaded">Download Needed</string>
-    <string name="nv_nara_download_btn">Download Voice Model (%1$s)</string>
+    <string name="nv_nara_download_btn">Download (%1$s)</string>
     <string name="nv_nara_download_pair_btn">Thiha ♂ + Nilar ♀ Pair</string>
-    <string name="nv_nara_download_all_btn">All 4 Voices Download</string>
+    <string name="nv_nara_download_all_btn">Download All 4 Voices</string>
     <string name="nv_nara_downloading">Model ဒေါင်းလုဒ်ဆွဲနေသည်… %1$d%% (%2$s)</string>
     <string name="nv_nara_cancel_btn">Cancel</string>
     <string name="nv_nara_delete_cd">Delete downloaded Nara Mini voice model</string>
@@ -1048,6 +1056,15 @@
     <string name="batch_queue_badge_cover_ready">🖼️ Cover PNG ✓</string>
     <string name="batch_queue_badge_parts_ready">✂️ %1$d Parts ✓</string>
     <string name="batch_queue_item_resume_ready">Checkpoint / Queue ပြန်ဆက်ရန် အဆင်သင့်</string>
+    <string name="batch_queue_config_zero_quota">🛡️ Zero-Quota Offline Mode (Gemini API မသုံးပါ — 0 Quota)</string>
+    <string name="batch_queue_config_zero_quota_hint">အင်တာနက်/API Limit မလိုဘဲ ဖုန်း GPU + Local TTS + Attached SRT နဲ့ပဲ Background ထုတ်ပေးမည်</string>
+    <string name="batch_queue_config_auto_retry">🔁 အမှားဖြစ်ပါက ၁ ကြိမ် အလိုအလျောက် ပြန်စမ်းမည်</string>
+    <string name="batch_queue_badge_zero_quota">Zero-Quota • 0 API</string>
+    <string name="batch_queue_badge_ai_mode">AI Auto Mode</string>
+    <string name="batch_queue_badge_srt_attached">SRT Script ပါပြီး (0 Quota)</string>
+    <string name="batch_queue_resume_banner_title">ပြန်ဆက်ရန် ကျန်သည့် ဗီဒီယို %1$d ခု ရှိနေပါသည်</string>
+    <string name="batch_queue_resume_banner_btn">ဆက်လုပ်မယ်</string>
+    <string name="batch_queue_offline_url_error">Offline Zero-Quota Mode တွင် Video URL မဆွဲနိုင်ပါ။ ဖုန်းထဲက Video ဖိုင်ကို ရွေးထည့်ပါ (သို့) AI Mode ဖွင့်ပါ။</string>
 
     <!-- Voice Clone Studio Mic + Recap Wiring -->
     <string name="nv_clone_mic_start_btn">🎙️ မိုက်ဖြင့် ၁၀ စက္ကန့် အသံသွင်း Clone မည်</string>
@@ -1304,5 +1321,99 @@
     <string name="export_complete_home_btn">ပင်မစာမျက်နှာ</string>
     <string name="export_complete_no_player">Video ဖွင့်ရန် Player app မတွေ့ပါ</string>
     <string name="export_complete_file_missing">Video ဖိုင်ကို မတွေ့ပါ — ပြန်ထုတ်ပေးပါ</string>
+
+    <!-- 3-Step Dubbing Wizard (matching video flow) -->
+    <string name="dubbing_step1_pill">၁ / ၃ ဗီဒီယိုထည့်မယ်</string>
+    <string name="dubbing_step2_pill">၂ / ၃ ဘာသာစကား</string>
+    <string name="dubbing_step3_pill">၃ / ၃ အသံနဲ့ ပုံစံ</string>
+    <string name="dubbing_step1_title">သင့်ဗီဒီယိုကို ထည့်ပါ</string>
+    <string name="dubbing_title_label">ဗီဒီယို ခေါင်းစဉ်</string>
+    <string name="dubbing_title_placeholder">ဗီဒီယို ခေါင်းစဉ် ထည့်ပါ (ရွေးချယ်နိုင်)</string>
+    <string name="dubbing_action_mode_label">လုပ်ဆောင်ချက်</string>
+    <string name="dubbing_pick_video_btn">Video ဖိုင် ရွေးမယ်</string>
+    <string name="dubbing_change_video_btn">Video ပြောင်းမယ်</string>
+    <string name="dubbing_add_link_toggle">Link ထည့်မယ်</string>
+    <string name="dubbing_link_label">Video Link (YouTube / TikTok / MP4)</string>
+    <string name="dubbing_link_placeholder">https://…</string>
+    <string name="dubbing_check_link_btn">Link စစ်မယ်</string>
+    <string name="dubbing_checking_link_msg">Link စစ်နေပါတယ်…</string>
+    <string name="dubbing_link_ready_msg">Link စစ်ပြီးပါပြီ ✓ ဆက်သွားနိုင်ပါပြီ</string>
+    <string name="dubbing_direct_tts_link">စာသားမှ အသံတိုက်ရိုက်ထုတ်မယ် (Text → Voice)</string>
+    <string name="dubbing_next_btn">ဆက်သွားမယ်</string>
+    <string name="dubbing_back_btn">‹ ပြန်သွားမယ်</string>
+    <string name="dubbing_step2_title">ဘာသာစကား ရွေးပါ</string>
+    <string name="dubbing_step2_output_label">ထွက်မည့် ဘာသာစကား</string>
+    <string name="dubbing_step2_auto_detect_note">မူရင်း ဗီဒီယို ဘာသာစကားကို Auto-detect ဖြင့် အလိုအလျောက် စစ်ဆေးပြီး သဘာဝကျသော စကားပြောပုံစံဖြင့် ဘာသာပြန်ပေးပါမည်။</string>
+    <string name="dubbing_step3_title">အသံနဲ့ ပုံစံ</string>
+    <string name="dubbing_voice_type_label">အသံ အမျိုးအစား</string>
+    <string name="dubbing_voice_standard">Standard Voice</string>
+    <string name="dubbing_voice_neural">Neural HD</string>
+    <string name="dubbing_voice_nara">Offline Nara</string>
+    <string name="dubbing_voice_sample_btn">အသံနမူနာ နားထောင်မယ်</string>
+    <string name="dubbing_voice_sample_stop_btn">နမူနာ ရပ်မယ်</string>
+    <string name="dubbing_aspect_ratio_label">Aspect Ratio</string>
+    <string name="dubbing_one_click_bypass_title">One-Click Copyright Bypass (Auto)</string>
+    <string name="dubbing_one_click_bypass_desc">Freeze (50s/0.6s) • Zoom • Color • Canvas • Jump FX</string>
+    <string name="dubbing_freeze_frame_title">Freeze Frame</string>
+    <string name="dubbing_freeze_frame_desc">အပိုင်းအလိုက် ပုံရပ် + Zoom/Pan ကာကွယ်မှု</string>
+    <string name="dubbing_freeze_count_label">အပိုင်းအရေအတွက်</string>
+    <string name="dubbing_voice_style_label">အသံ စတိုင်</string>
+    <string name="dubbing_voice_single_style">အသံတစ်မျိုးတည်း</string>
+    <string name="dubbing_voice_multi_style">ဇာတ်ကောင်အလိုက် အသံစုံ</string>
+    <string name="dubbing_manual_ai_toggle_title">ကိုယ်ပိုင် AI App နဲ့ ပြန်တောင်းမယ် (လိုမှသာ ဖွင့်ပါ)</string>
+    <string name="dubbing_manual_ai_toggle_desc">Gemini / ChatGPT App ထဲမှာ Prompt ကူးထည့်ပြီး JSON အဖြေ ပြန်ထည့်မယ်</string>
+    <string name="dubbing_start_btn">လုပ်ဆောင်မယ်</string>
+
+    <!-- Manual AI Dubbing Ready Banner -->
+    <string name="manual_ai_dubbing_ready_banner">စာသား အဆင်သင့်ဖြစ်ပါပြီ။ AI App ထဲက အဖြေကို ပြန်ထည့်ပါ။</string>
+    <string name="manual_ai_dubbing_paste_cta">AI အဖြေ ထည့်မယ်</string>
+
+    <!-- Dubbing Voice Batch Studio Refinements (matching video) -->
+    <string name="voice_batch_dubbing_title">Dubbing အသံထုတ်မယ်</string>
+    <string name="voice_batch_dubbing_done_badge">%1$d / %2$d အသံရပြီး</string>
+    <string name="voice_batch_auto_generate_btn">Auto Generate</string>
+    <string name="voice_batch_pause_btn">ခဏရပ်မယ်</string>
+    <string name="voice_batch_active_line_banner">▶ စာကြောင်း %1$d ကို အသံထုတ်နေပါတယ်</string>
+    <string name="voice_batch_preparing_editor_btn">Editor ပြင်နေပါတယ်…</string>
+    <string name="voice_batch_line_generating_label">အသံထုတ်နေပါတယ်…</string>
+    <string name="voice_batch_gen_line_dubbing_btn">အသံထုတ်မယ်</string>
+
+    <!-- Upgraded Video Splitter & Linked Screens (matching 19 screenshots) -->
+    <string name="how_to_use_btn">ဘယ်လိုသုံးရမလဲ</string>
+    <string name="how_to_use_close_btn">နားလည်ပါပြီ</string>
+    <string name="splitter_how_to_title">ဗီဒီယိုရှည် အပိုင်းခွဲ အသုံးပြုနည်း</string>
+    <string name="splitter_how_to_body">၁။ ဖုန်းထဲက ဗီဒီယိုရှည် (သို့) Video Link ကို ရွေးပါ။ မူရင်းဖိုင်ကို ဖုန်းထဲမှာပဲ ထားပြီး မဖျက်ပါနဲ့။\n၂။ အပိုင်းတစ်ခု ကြာချိန် (ဥပမာ 30s, 1–5 မိနစ်) သို့မဟုတ် အပိုင်းအရေအတွက်ကို ရွေးပါ။\n၃။ အပိုင်းတိုင်းကို ▷ နှိပ်ပြီး ကြိုတင်ကြည့်လို့ရပြီး ကြိုက်တဲ့အပိုင်းကို Recap / Recap to Recap / Dubbing / Subtitles လုပ်နိုင်ပါတယ်။\n၄။ သိမ်းထားတဲ့ ဗီဒီယိုရှည်များ ကဏ္ဍမှ ကျန်တဲ့အပိုင်းတွေကို အချိန်မရွေး ဆက်လုပ်နိုင်ပါတယ်။</string>
+    <string name="splitter_keep_local_title">ဗီဒီယိုရှည်ကို ဖုန်းထဲမှာပဲ ထားမယ်</string>
+    <string name="splitter_keep_local_desc">Video ကို မတင်ပါ။ လိုအပ်တဲ့ အသံကိုပဲ ပို့ပါမယ်။ မူရင်းဖိုင်ကို မရွှေ့မဖျက်ပါနဲ့။ Link ထည့်ရင် ဖုန်းကနေ အရင် ဒေါင်းပါမယ်။\n\nတင်ပြီးရင် အပိုင်းတစ်ခု ဘယ်လောက်ကြာမလဲ (၃၀ စက္ကန့်၊ ၁–၄ မိနစ်၊ ၅ မိနစ်အထက်) ရွေးပါ။ အပိုင်းတိုင်းကို ▷ နှိပ်ပြီး ကြည့်လို့ရပြီး ကြိုက်တာကိုပဲ Recap / Recap to Recap / Dubbing / Subtitles လုပ်နိုင်ပါတယ်။</string>
+    <string name="splitter_continue_btn">ဆက်လုပ်မယ်</string>
+    <string name="splitter_link_card_label">Video Link</string>
+    <string name="splitter_link_submit_btn">Link နဲ့ တင်မယ်</string>
+    <string name="splitter_saved_videos_title">သိမ်းထားတဲ့ ဗီဒီယိုရှည်များ</string>
+    <string name="splitter_saved_videos_empty">သိမ်းထားတဲ့ ဗီဒီယိုရှည် မရှိသေးပါ။ ဗီဒီယိုရွေးပြီးတာနဲ့ အလိုအလျောက် သိမ်းပေးပါမယ်။</string>
+    <string name="splitter_saved_meta">ကြာချိန် %1$s · လုပ်ထားတဲ့အပိုင်း: %2$d</string>
+    <string name="splitter_view_parts_btn">အပိုင်းများ ကြည့်မယ် ›</string>
+    <string name="splitter_delete_saved_btn">ဖျက်မည်</string>
+    <string name="tools_resume_long_video_pill">▷ ကျန်တဲ့အပိုင်းတွေ ဆက်လုပ်မယ်: %1$s</string>
+    <string name="manual_ai_how_to_title">Manual AI အသုံးပြုနည်း</string>
+    <string name="manual_ai_how_to_body">၁။ \'AI အတွက်စာ Copy ယူမယ်\' ကို နှိပ်ပြီး ChatGPT (သို့) Gemini App မှာ Paste လုပ်ပို့ပါ။\n၂။ AI ပြန်ဖြေတဲ့ စာသား (သို့) JSON ကို အပြည့် Copy ပြန်ယူပါ။\n၃။ ဒီစာမျက်နှာမှာ \'AI အဖြေ Paste လုပ်မယ်\' ကို နှိပ်ပြီး \'သိမ်းပြီး ဆက်သွားမယ်\' လုပ်ပါ။\n၄။ အပိုင်းအားလုံးပြီးရင် \'စာသား အတည်ပြုပြီး ဆက်လုပ်မယ်\' ကို နှိပ်ပါ။</string>
+    <string name="voice_batch_how_to_title">အသံထုတ်မယ် အသုံးပြုနည်း</string>
+    <string name="voice_batch_how_to_body">၁။ \'အားလုံးထုတ်မယ်\' ကို နှိပ်ပြီး စာကြောင်းတိုင်းအတွက် အသံဖိုင်များကို အလိုအလျောက် ထုတ်ပါ။\n၂။ ထွက်ပြီးတဲ့ စာကြောင်းတိုင်းကို \'နားထောင်မယ်\' နှိပ်ပြီး စစ်နိုင်သလို \'စာပြင်မယ်\' နဲ့ ပြင်နိုင်ပါတယ်။\n၃။ အားလုံးပြီးရင် \'Editor ဖွင့်မယ်\' ကို နှိပ်ပြီး Video ထဲ အသံနဲ့ စာတန်း ပေါင်းထည့်နိုင်ပါတယ်။</string>
+    <string name="export_modal_title">Video Export</string>
+    <string name="export_modal_resolution_label">Video အရည်အသွေး (Resolution)</string>
+    <string name="export_modal_start_btn">Video ထုတ်မယ်</string>
+    <string name="export_modal_save_draft_btn">ပြင်ဆင်ချက်ပဲ သိမ်းမယ်</string>
+    <string name="export_progress_status_pct">Video ထုတ်နေပါတယ် · %1$d%%</string>
+    <string name="export_progress_preparing_pct">Export ဖိုင် ပြင်ဆင်နေပါတယ် · %1$d%%</string>
+    <string name="export_progress_keep_screen_warning">Video ထုတ်နေတုန်း ဒီစာမျက်နှာကို ဖွင့်ထားပါ။ Screen မပိတ်ပါနဲ့။ တခြား App မဖွင့်ပါနဲ့။</string>
+    <string name="export_progress_stop_btn">ရပ်မယ်</string>
+    <string name="subtitle_size_preset_small">သေး</string>
+    <string name="subtitle_size_preset_medium">လတ်</string>
+    <string name="subtitle_size_preset_large">ကြီး</string>
+    <string name="subtitle_size_preset_xlarge">အကြီး</string>
+    <string name="subtitle_pos_label">စာတန်း နေရာချထားမှု (Position)</string>
+    <string name="subtitle_pos_bottom">အောက်ဘက်</string>
+    <string name="subtitle_pos_center">အလယ်</string>
+    <string name="subtitle_pos_top">အပေါ်ဘက်</string>
 </resources>
+
 

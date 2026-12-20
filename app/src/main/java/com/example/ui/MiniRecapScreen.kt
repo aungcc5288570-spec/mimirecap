@@ -249,6 +249,7 @@ fun MiniRecapScreen(
                             }
 
                             DashboardTab.TOOLS -> {
+                                val savedLongVideos by viewModel.savedLongVideoSessions.collectAsStateWithLifecycle()
                                 ToolsDirectoryTab(
                                     appLanguage = appLanguage,
                                     onSelectTool = viewModel::openTool,
@@ -260,6 +261,8 @@ fun MiniRecapScreen(
                                     onOpenTextToVoice = viewModel::openTextToVoiceQuickTool,
                                     onOpenManualAi = { viewModel.openManualGeminiTranslate(allowStandaloneIfEmpty = true) },
                                     onOpenComicPdfRecap = viewModel::openComicPdfQuickTool,
+                                    savedLongVideoSessions = savedLongVideos,
+                                    onResumeLongVideoSession = viewModel::openSavedLongVideoSession,
                                 )
                             }
 

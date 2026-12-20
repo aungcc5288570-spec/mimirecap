@@ -95,6 +95,11 @@ fun ExportCompleteScreen(
     onSaveToGallery: () -> Unit,
     onSaveToFiles: () -> Unit,
     onGoHome: () -> Unit,
+    isExporting: Boolean = false,
+    exportProgress: Float = 1f,
+    resolutionLabel: String = "",
+    durationLabel: String = "",
+    onCancelExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToEditor)
@@ -219,8 +224,22 @@ fun ExportCompleteScreen(
                         )
                     }
 
+                    val safePct = (exportProgress.coerceIn(0f, 1f) * 100f).toInt()
+                    val statusText = when {
+                        isExporting && safePct < 20 -> stringResource(R.string.export_progress_preparing_pct, safePct)
+                        isExporting -> stringResource(R.string.export_progress_status_pct, safePct)
+                        else -> stringResource(R.string.export_complete_done_status)
+                    }
+                    if (resolutionLabel.isNotBlank() || durationLabel.isNotBlank()) {
+                        Text(
+                            text = listOf(resolutionLabel, durationLabel).filter { it.isNotBlank() }.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Slate400,
+                        )
+                    }
+
                     Text(
-                        text = stringResource(R.string.export_complete_done_status),
+                        text = statusText,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Gold400,
@@ -228,7 +247,7 @@ fun ExportCompleteScreen(
                     )
 
                     LinearProgressIndicator(
-                        progress = { 1f },
+                        progress = { if (isExporting) exportProgress.coerceIn(0.02f, 1f) else 1f },
                         color = Gold400,
                         trackColor = Obsidian950,
                         modifier = Modifier
@@ -238,12 +257,17 @@ fun ExportCompleteScreen(
                     )
 
                     Text(
-                        text = stringResource(R.string.export_complete_keep_originals_note),
+                        text = if (isExporting) {
+                            stringResource(R.string.export_progress_keep_screen_warning)
+                        } else {
+                            stringResource(R.string.export_complete_keep_originals_note)
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
+                        color = if (isExporting) Gold300 else Slate400,
                     )
 
-                    OutlinedButton(
+                    if (!isExporting) {
+                        OutlinedButton(
                         onClick = onKeepOriginalFiles,
                         shape = CircleShape,
                         border = BorderStroke(
@@ -348,6 +372,7 @@ fun ExportCompleteScreen(
                     }
 
                     DeviceSaveProgressBanner(saveState = saveState)
+                    }
                 }
             }
 
@@ -361,62 +386,86 @@ fun ExportCompleteScreen(
                 )
             }
 
-            // Primary Action: Video ကြည့်မယ်
-            Button(
-                onClick = {
-                    val err = launchExportedVideoPlayer(context, exportedFilePath, noPlayerMsg, fileMissingMsg)
-                    actionMessage = err
-                },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = PureWhite,
-                ),
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(PurpleAccent400, PurpleAccent300)
-                        )
+            if (isExporting) {
+                OutlinedButton(
+                    onClick = onCancelExport,
+                    shape = CircleShape,
+                    border = BorderStroke(1.2.dp, com.example.ui.theme.CrimsonErrorDark.copy(alpha = 0.8f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = com.example.ui.theme.CrimsonTintDark.copy(alpha = 0.45f),
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_progress_stop_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.export_progress_stop_btn),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
                     )
-                    .minimumInteractiveComponentSize()
-                    .testTag("export_complete_watch_btn"),
-            ) {
-                Text(
-                    text = stringResource(R.string.export_complete_watch_btn),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = PureWhite,
-                )
-            }
+                }
+            } else {
+                // Primary Action: Video ကြည့်မယ်
+                Button(
+                    onClick = {
+                        val err = launchExportedVideoPlayer(context, exportedFilePath, noPlayerMsg, fileMissingMsg)
+                        actionMessage = err
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = PureWhite,
+                    ),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(PurpleAccent400, PurpleAccent300)
+                            )
+                        )
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_complete_watch_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.export_complete_watch_btn),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                }
 
-            // Secondary Action: မျှဝေမယ်
-            OutlinedButton(
-                onClick = {
-                    val err = shareExportedVideoFile(context, exportedFilePath, sourceTitle, fileMissingMsg)
-                    actionMessage = err
-                },
-                shape = CircleShape,
-                border = BorderStroke(1.dp, PurpleBorder),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = PurpleCardSurface.copy(alpha = 0.45f),
-                    contentColor = PureWhite,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("export_complete_share_btn"),
-            ) {
-                Text(
-                    text = stringResource(R.string.export_complete_share_btn),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PureWhite,
-                )
+                // Secondary Action: မျှဝေမယ်
+                OutlinedButton(
+                    onClick = {
+                        val err = shareExportedVideoFile(context, exportedFilePath, sourceTitle, fileMissingMsg)
+                        actionMessage = err
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = PurpleCardSurface.copy(alpha = 0.45f),
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_complete_share_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.export_complete_share_btn),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PureWhite,
+                    )
+                }
             }
 
             // Tertiary Action: ပင်မစာမျက်နှာ

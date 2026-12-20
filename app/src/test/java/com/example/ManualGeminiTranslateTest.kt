@@ -281,4 +281,52 @@ class ManualGeminiTranslateTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RecapUiState.Success)
     }
+
+    @Test
+    fun dubbingPromptAndJsonArrayParser_roundTripCorrectly() {
+        val sourceLines = listOf(
+            com.example.model.ManualTranscriptLine(
+                lineNumber = 1,
+                startMs = 6_000L,
+                endMs = 8_500L,
+                timestampLabel = "00:06 - 00:08",
+                text = "Who is there?",
+            ),
+            com.example.model.ManualTranscriptLine(
+                lineNumber = 2,
+                startMs = 9_000L,
+                endMs = 12_000L,
+                timestampLabel = "00:09 - 00:12",
+                text = "Wait for me!",
+            ),
+        )
+        val prompt = ManualGeminiTranslateEngine.buildCopyPromptPayload(
+            sourceLines = sourceLines,
+            sourceTitle = "Episode 1",
+            targetLanguage = com.example.model.RecapTargetLanguage.MYANMAR,
+            toolUsed = com.example.model.DashboardTool.DUBBING,
+        )
+        assertTrue(prompt.contains("Task: Dubbing into Burmese"))
+        assertTrue(prompt.contains("ID: 1 | Duration: 2.5s | Text: Who is there?"))
+        assertTrue(prompt.contains("ID: 2 | Duration: 3.0s | Text: Wait for me!"))
+        assertTrue(prompt.contains("[{\"id\":1,\"text\":\"...\"}"))
+
+        val rawResponse = """
+            ```json
+            [
+              {"id": 2, "text": "ငါ့ကို စောင့်ဦး!"},
+              {"id": 1, "text": "ဘယ်သူလဲ?"}
+            ]
+            ```
+        """.trimIndent()
+        val parsed = ManualGeminiTranslateEngine.parseAndValidatePastedResult(
+            rawPastedText = rawResponse,
+            sourceLines = sourceLines,
+            promptPreset = com.example.model.ManualAiPromptPreset.TRANSLATE,
+        )
+        assertTrue(parsed.isJsonDetected)
+        assertEquals(ManualGeminiValidationStatus.EXACT_MATCH, parsed.validationStatus)
+        assertTrue(parsed.isPassed)
+        assertEquals(listOf("ဘယ်သူလဲ?", "ငါ့ကို စောင့်ဦး!"), parsed.translatedLines)
+    }
 }

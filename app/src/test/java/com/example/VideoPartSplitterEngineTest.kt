@@ -161,4 +161,87 @@ class VideoPartSplitterEngineTest {
         assertEquals(12, resultOver3h.processedChunkCount)
         assertTrue(resultOver3h.srtCues.last().endMs <= MAX_RECAP_DURATION_MS)
     }
+
+    @Test
+    fun savedLongVideoCodec_roundTripsAndTracksRemainingParts() {
+        val s1 = com.example.model.SavedLongVideoSession(
+            id = "vid_1",
+            title = "Movie \"Ep 1\" - ဇာတ်လမ်း",
+            sourceUriString = "content://media/video/1",
+            sourceUrl = "",
+            durationMs = 600_000L,
+            splitMode = com.example.model.SplitterSplitMode.BY_DURATION,
+            chunkMinutes = 5,
+            chunkDurationSec = 300,
+            targetPartCount = 2,
+            totalPartsCount = 2,
+            completedPartNumbers = setOf(1),
+            lastUpdatedMs = 1_000L,
+        )
+        val s2 = com.example.model.SavedLongVideoSession(
+            id = "vid_2",
+            title = "Full Series",
+            sourceUrl = "https://example.com/movie.mp4",
+            durationMs = 900_000L,
+            splitMode = com.example.model.SplitterSplitMode.BY_PART_COUNT,
+            chunkMinutes = 3,
+            chunkDurationSec = 180,
+            targetPartCount = 5,
+            totalPartsCount = 5,
+            completedPartNumbers = setOf(1, 2, 3, 4, 5),
+            lastUpdatedMs = 2_000L,
+        )
+
+        val encoded = com.example.data.SavedLongVideoJsonCodec.encodeList(listOf(s1, s2))
+        val decoded = com.example.data.SavedLongVideoJsonCodec.decodeList(encoded)
+        assertEquals(2, decoded.size)
+        // Sorted by lastUpdatedMs descending
+        assertEquals("vid_2", decoded[0].id)
+        assertFalse(decoded[0].hasRemainingParts)
+
+        val restored1 = decoded[1]
+        assertEquals("vid_1", restored1.id)
+        assertEquals("Movie \"Ep 1\" - ဇာတ်လမ်း", restored1.title)
+        assertEquals(1, restored1.completedPartsCount)
+        assertTrue(restored1.hasRemainingParts)
+        assertEquals(2, restored1.nextPartNumber)
+
+        val updatedList = com.example.data.SavedLongVideoJsonCodec.upsertSorted(
+            current = decoded,
+            incoming = restored1.copy(completedPartNumbers = setOf(1, 2), lastUpdatedMs = 5_000L),
+        )
+        assertEquals("vid_1", updatedList[0].id)
+        assertFalse(updatedList[0].hasRemainingParts)
+    }
+
+    @Test
+    fun exportResolutionPreset_computesRealEvenDimensions() {
+        val hd = com.example.data.CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = com.example.model.CanvasAspectRatio.RATIO_16_9,
+            sourceWidth = 1920,
+            sourceHeight = 1080,
+            targetLongEdgePx = com.example.model.ExportResolutionPreset.HD_720P.longEdgePx,
+        )
+        assertEquals(1280, hd.width)
+        assertEquals(720, hd.height)
+
+        val fhd = com.example.data.CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = com.example.model.CanvasAspectRatio.RATIO_16_9,
+            sourceWidth = 1920,
+            sourceHeight = 1080,
+            targetLongEdgePx = com.example.model.ExportResolutionPreset.FULL_HD_1080P.longEdgePx,
+        )
+        assertEquals(1920, fhd.width)
+        assertEquals(1080, fhd.height)
+
+        val uhd = com.example.data.CanvasLayoutMath.computeExportDimensions(
+            canvasRatio = com.example.model.CanvasAspectRatio.RATIO_16_9,
+            sourceWidth = 1920,
+            sourceHeight = 1080,
+            targetLongEdgePx = com.example.model.ExportResolutionPreset.UHD_4K.longEdgePx,
+        )
+        assertEquals(3840, uhd.width)
+        assertEquals(2160, uhd.height)
+    }
 }
+

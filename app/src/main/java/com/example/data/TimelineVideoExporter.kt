@@ -18,6 +18,7 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SpeedProvider
@@ -150,7 +151,9 @@ class TimelineVideoExporter(
             context = context,
             totalTimelineDurationMs = effectiveTotalDurationMs,
         )
-        val upscaleTargetPx = CopyrightShieldEngine.resolveTargetUpscaleLongEdgePx(shield, safetyProfile)
+        val shieldUpscalePx = CopyrightShieldEngine.resolveTargetUpscaleLongEdgePx(shield, safetyProfile)
+        val presetLongEdgePx = state.exportResolutionPreset.longEdgePx
+        val upscaleTargetPx = if (presetLongEdgePx > 0) presetLongEdgePx else shieldUpscalePx
         val encoderBitrateBps = CopyrightShieldEngine.resolveTargetEncoderBitrateBps(shield)
 
         val normalizedState = state.copy(
@@ -206,6 +209,7 @@ class TimelineVideoExporter(
                                 composition = segCompo,
                                 outputFile = segFile,
                                 targetBitrateBps = encoderBitrateBps,
+                                targetLongEdgePx = upscaleTargetPx,
                                 highFramerate60Fps = shield.smooth60FpsEnabled,
                             ) { segProg ->
                                 val overall = ((idx + segProg) / segments.size.toFloat()) * renderSpan
@@ -258,6 +262,7 @@ class TimelineVideoExporter(
                     composition = compo,
                     outputFile = target,
                     targetBitrateBps = encoderBitrateBps,
+                    targetLongEdgePx = upscaleTargetPx,
                     highFramerate60Fps = shield.smooth60FpsEnabled,
                 ) { p ->
                     onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
@@ -282,6 +287,7 @@ class TimelineVideoExporter(
                 composition = compo,
                 outputFile = target,
                 targetBitrateBps = encoderBitrateBps,
+                targetLongEdgePx = upscaleTargetPx,
                 highFramerate60Fps = shield.smooth60FpsEnabled,
             ) { p ->
                 onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
@@ -471,25 +477,32 @@ class TimelineVideoExporter(
         composition: Composition,
         outputFile: File,
         targetBitrateBps: Int = 0,
+        targetLongEdgePx: Int = 0,
         highFramerate60Fps: Boolean = false,
         onProgress: (Float) -> Unit,
     ) = suspendCancellableCoroutine<Unit> { continuation ->
         var progressJob: Job? = null
-        val transformerBuilder = Transformer.Builder(context)
-        if (targetBitrateBps > 0 || highFramerate60Fps) {
-            val videoSettingsBuilder = VideoEncoderSettings.Builder()
-                .setBitrate(if (targetBitrateBps > 0) targetBitrateBps else 8_000_000)
-                .setiFrameIntervalSeconds(1.0f)
-            if (highFramerate60Fps) {
-                videoSettingsBuilder.setEncoderPerformanceParameters(60, 0)
-            }
-            val encoderFactory = DefaultEncoderFactory.Builder(context)
-                .setEnableFallback(true)
-                .setRequestedVideoEncoderSettings(videoSettingsBuilder.build())
-                .build()
-            transformerBuilder.setEncoderFactory(encoderFactory)
+        val resolvedBitrateBps = when {
+            targetBitrateBps > 0 -> targetBitrateBps
+            targetLongEdgePx >= 3_840 -> 18_000_000
+            targetLongEdgePx >= 2_560 -> 12_000_000
+            targetLongEdgePx >= 1_920 -> 8_000_000
+            else -> 5_500_000
         }
-        val transformer = transformerBuilder
+        val targetFps = if (highFramerate60Fps) 60 else 30
+        val videoSettings = VideoEncoderSettings.Builder()
+            .setBitrate(resolvedBitrateBps)
+            .setiFrameIntervalSeconds(1.0f)
+            .setEncoderPerformanceParameters(targetFps, 0)
+            .build()
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setEnableFallback(true)
+            .setRequestedVideoEncoderSettings(videoSettings)
+            .build()
+        val transformer = Transformer.Builder(context)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderFactory)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     progressJob?.cancel()

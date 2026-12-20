@@ -33,12 +33,18 @@ data class BatchQueueItem(
     val thumbnailSavedToGallery: Boolean = false,
     val socialKitCopyText: String? = null,
     val splitPartCount: Int = 0,
+    val attachedSrtContent: String? = null,
 ) {
     val isFinished: Boolean
         get() = status == BatchQueueItemStatus.COMPLETED || status == BatchQueueItemStatus.FAILED
+
+    val hasAttachedScript: Boolean
+        get() = !attachedSrtContent.isNullOrBlank()
 }
 
 data class BatchQueueConfig(
+    val zeroQuotaOfflineMode: Boolean = true,
+    val autoRetryTransientOnce: Boolean = true,
     val autoClimaxIntro: Boolean = true,
     val autoKenBurnsZoom: Boolean = true,
     val autoDetectHardsub: Boolean = true,

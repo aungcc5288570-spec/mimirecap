@@ -425,6 +425,60 @@ fun BatchAutoQueueScreen(
                                 color = Slate200,
                             )
 
+                            val hwGpuLabel = remember {
+                                com.example.data.AvSyncClock.formatFriendlyGpuLabel(
+                                    com.example.data.AvSyncClock.detectHardwareVideoEncoderName()
+                                )
+                            }
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    color = if (state.config.zeroQuotaOfflineMode) EmeraldTintDark else PurpleTintDark,
+                                    shape = CircleShape,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (state.config.zeroQuotaOfflineMode) {
+                                            EmeraldSuccessDark.copy(alpha = 0.60f)
+                                        } else {
+                                            PurpleAccent300.copy(alpha = 0.55f)
+                                        },
+                                    ),
+                                    modifier = Modifier.testTag("batch_queue_mode_badge"),
+                                ) {
+                                    Text(
+                                        text = if (state.config.zeroQuotaOfflineMode) {
+                                            stringResource(R.string.batch_queue_badge_zero_quota)
+                                        } else {
+                                            stringResource(R.string.batch_queue_badge_ai_mode)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (state.config.zeroQuotaOfflineMode) EmeraldSuccessDark else PurpleAccent300,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                }
+                                Surface(
+                                    color = Obsidian900,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.45f)),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.gpu_sync_badge_label, hwGpuLabel),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Gold300,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+
                             if (state.thermalGuardBadge.isNotBlank()) {
                                 Surface(
                                     color = Obsidian900.copy(alpha = 0.85f),
@@ -544,6 +598,59 @@ fun BatchAutoQueueScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Resumable Pending Queue Banner (when queued items remain ready after restart or pause)
+                val resumableCount = state.pendingCount
+                if (!state.isRunning && resumableCount > 0 && state.items.any {
+                        it.stageLabel.contains("Resume", ignoreCase = true) ||
+                            it.stageLabel.contains("ပြန်ဆက်") ||
+                            it.progress > 0f
+                    }
+                ) {
+                    item {
+                        Surface(
+                            color = PurpleTintDark,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("batch_queue_resume_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.batch_queue_resume_banner_title, resumableCount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    onClick = startBatchWithNotificationPermission,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Gold400,
+                                        contentColor = Obsidian950,
+                                    ),
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("batch_queue_resume_banner_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.batch_queue_resume_banner_btn),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
                         }
@@ -815,6 +922,26 @@ private fun BatchQueueConfigCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_zero_quota),
+                checked = config.zeroQuotaOfflineMode,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(zeroQuotaOfflineMode = checked) } },
+                testTag = "batch_config_zero_quota_switch",
+            )
+            Text(
+                text = stringResource(R.string.batch_queue_config_zero_quota_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = EmeraldSuccessDark.copy(alpha = 0.90f),
+            )
+            BatchToggleRow(
+                label = stringResource(R.string.batch_queue_config_auto_retry),
+                checked = config.autoRetryTransientOnce,
+                enabled = enabled,
+                onCheckedChange = { checked -> onUpdateConfig { it.copy(autoRetryTransientOnce = checked) } },
+                testTag = "batch_config_auto_retry_switch",
+            )
+
             BatchToggleRow(
                 label = stringResource(R.string.batch_queue_config_karaoke),
                 checked = config.burnKaraokeSubtitles,
@@ -1095,6 +1222,20 @@ private fun BatchQueueItemCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (item.hasAttachedScript) {
+                        Surface(
+                            color = EmeraldTintDark.copy(alpha = 0.72f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.50f)),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.batch_queue_badge_srt_attached),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccessDark,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
 
                 if (canReorder && item.status == BatchQueueItemStatus.PENDING) {

@@ -139,6 +139,23 @@ class AssemblyKeyFailoverTest {
         assertTrue(state.hasAnyLimitedAssemblySlot)
     }
 
+    @Test
+    fun buildAssemblyAiTranscriptRequestBody_enablesLanguageDetectionByDefault() {
+        val bodyWithDetect = LongFormRecapEngine.buildAssemblyAiTranscriptRequestBody(
+            uploadUrl = "https://cdn.assemblyai.com/audio/demo.wav",
+            enableLanguageDetection = true,
+        )
+        assertTrue(bodyWithDetect.contains("\"speech_models\":[\"universal-2\"]"))
+        assertTrue(bodyWithDetect.contains("\"language_detection\":true"))
+        assertTrue(bodyWithDetect.contains("\"audio_url\":\"https://cdn.assemblyai.com/audio/demo.wav\""))
+
+        val bodyWithoutDetect = LongFormRecapEngine.buildAssemblyAiTranscriptRequestBody(
+            uploadUrl = "https://cdn.assemblyai.com/audio/demo.wav",
+            enableLanguageDetection = false,
+        )
+        assertFalse(bodyWithoutDetect.contains("language_detection"))
+    }
+
     private fun jsonResponse(request: okhttp3.Request, code: Int, body: String): Response {
         return Response.Builder()
             .request(request)

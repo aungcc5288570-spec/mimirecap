@@ -185,6 +185,43 @@ fun DashboardHomeSection(
             )
         }
 
+        // Real device hardware GPU encoder & sample-locked 0ms A/V Sync badge for Recap Tools
+        val hwGpuLabel = androidx.compose.runtime.remember {
+            com.example.data.AvSyncClock.formatFriendlyGpuLabel(
+                com.example.data.AvSyncClock.detectHardwareVideoEncoderName()
+            )
+        }
+        Surface(
+            color = EmeraldTintDark.copy(alpha = 0.72f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.50f)),
+            modifier = Modifier
+                .align(Alignment.Start)
+                .testTag("home_gpu_sync_badge"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = EmeraldSuccessDark,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = stringResource(R.string.gpu_sync_badge_label, hwGpuLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = EmeraldSuccessDark,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
         // 2-Column Grid of 6 Core Tools
         gridTools.chunked(2).forEach { rowTools ->
             Row(
@@ -841,29 +878,30 @@ private fun OriginalToRecapFeaturedCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    color = Gold400.copy(alpha = 0.20f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
                 ) {
                     Text(
-                        text = tool.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = stringResource(R.string.original_to_recap_badge),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = PureWhite,
+                        color = Gold300,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
-                    Surface(
-                        color = Gold400.copy(alpha = 0.20f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.original_to_recap_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Gold300,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
                 }
+                Text(
+                    text = tool.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = if (appLanguage == AppLanguage.MM) tool.subtitleMm else tool.subtitleEn,
                     style = MaterialTheme.typography.bodySmall,

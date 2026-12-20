@@ -44,6 +44,7 @@ object LocalAutoRecapEngine {
         context: Context? = null,
         precomputedAudioBuckets: List<AudioEnergyBucket>? = null,
         onScannedAudioBuckets: ((List<AudioEnergyBucket>) -> Unit)? = null,
+        assemblyTranscriptProvider: (suspend (RecapRequest.LocalVideo, List<RecapTimeWindow>, (ProcessingStage, Float, String?) -> Unit) -> String?)? = null,
         onProgressDetail: (ProcessingStage, Float, String?) -> Unit = { _, _, _ -> },
     ): RecapResult {
         val toolUsed = when (request) {
@@ -169,8 +170,35 @@ object LocalAutoRecapEngine {
             "On-Device Story LLM (${speechAnalysis.dominantSceneType.name}) • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} ဇာတ်ညွှန်းစီနေသည်…",
         )
 
+        val assemblyTranscript: String? = if (
+            request is RecapRequest.LocalVideo &&
+            assemblyTranscriptProvider != null
+        ) {
+            runCatching {
+                assemblyTranscriptProvider(request, cappedPlan.windows, onProgressDetail)
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+
         // Derive paragraphs & time-aligned cues across the FULL effective duration
         val (paragraphs, rawCues) = when {
+            !assemblyTranscript.isNullOrBlank() -> {
+                onProgressDetail(
+                    ProcessingStage.WRITING_BURMESE_SCRIPT,
+                    0.82f,
+                    "AssemblyAI စာသားပြောင်းပြီး ✓ • ${SrtFormatter.formatDurationReadable(effectiveDurationMs)} Recap / SRT စီနေသည်…",
+                )
+                buildFromSourceText(
+                    rawText = assemblyTranscript,
+                    sourceTitle = sourceTitle,
+                    effectiveDurationMs = effectiveDurationMs,
+                    targetBeats = targetBeats,
+                    toolUsed = toolUsed,
+                    targetLang = targetLang,
+                    tone = viralConfig.narrativeTone,
+                )
+            }
             request is RecapRequest.TextInput -> {
                 val cappedText = LongFormRecapEngine.sliceTextToRecapCap(
                     rawText = request.text,

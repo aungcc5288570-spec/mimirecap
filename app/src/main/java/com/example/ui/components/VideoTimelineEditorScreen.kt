@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -164,6 +165,7 @@ import com.example.model.ShieldColorTone
 import com.example.model.SocialSafeZonePreset
 import com.example.model.SplitExportDurationPreset
 import com.example.model.SrtCue
+import com.example.model.ExportResolutionPreset
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
@@ -228,6 +230,7 @@ fun VideoTimelineEditorScreen(
     onAdjustCropBounds: (Float, Float, Float) -> Unit,
     onResetCrop: () -> Unit,
     onExportVideo: () -> Unit,
+    onSelectExportResolution: (ExportResolutionPreset) -> Unit = {},
     onSaveExportedVideo: () -> Unit,
     onSaveExportedToGallery: () -> Unit = {},
     onToggleDisclaimer: (Boolean) -> Unit = {},
@@ -279,6 +282,7 @@ fun VideoTimelineEditorScreen(
     var showFullscreenPreview by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    var showExportResolutionModal by remember { mutableStateOf(false) }
     val startSingleExportWithPermission = rememberBackgroundExportStarter(onLaunchExport = onExportVideo)
     val totalMs = state.totalDurationMs.coerceAtLeast(1_000L)
     val selectedClip = state.clips.firstOrNull { it.id == state.selectedClipId } ?: state.clips.firstOrNull()
@@ -538,12 +542,29 @@ fun VideoTimelineEditorScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
         ) {
+            if (showExportResolutionModal) {
+                ExportResolutionModalDialog(
+                    durationMs = totalMs,
+                    canvasRatioLabel = state.canvasRatio.label,
+                    selectedPreset = state.exportResolutionPreset,
+                    onSelectPreset = onSelectExportResolution,
+                    onConfirmExport = {
+                        showExportResolutionModal = false
+                        startSingleExportWithPermission()
+                    },
+                    onSaveDraftOnly = {
+                        showExportResolutionModal = false
+                    },
+                    onDismiss = { showExportResolutionModal = false },
+                )
+            }
+
             // Top Studio Header
             TimelineTopBar(
                 state = state,
                 onClose = onClose,
                 onToggleFastProxy = onToggleFastProxy,
-                onExportVideo = startSingleExportWithPermission,
+                onExportVideo = { showExportResolutionModal = true },
                 onSaveExportedVideo = onSaveExportedVideo,
             )
 
@@ -2634,6 +2655,85 @@ private fun SubtitleStylePanel(
         }
     }
 
+    // Quick Size Presets (သေး / လတ် / ကြီး / အကြီး) matching screenshot 17-57-01
+    val sizePresets = listOf(
+        14f to R.string.subtitle_size_preset_small,
+        18f to R.string.subtitle_size_preset_medium,
+        23f to R.string.subtitle_size_preset_large,
+        28f to R.string.subtitle_size_preset_xlarge,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        sizePresets.forEach { (presetSize, labelRes) ->
+            val selected = abs(style.fontSizeSp - presetSize) <= 1.5f
+            Surface(
+                color = if (selected) GoldTintDark else Obsidian950,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, if (selected) Gold400 else PurpleBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable { onUpdateStyle { it.copy(fontSizeSp = presetSize) } }
+                    .testTag("timeline_font_size_preset_${presetSize.toInt()}"),
+            ) {
+                Text(
+                    text = stringResource(labelRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) Gold300 else Slate200,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    // Subtitle Position Presets (အောက်ဘက် / အလယ် / အပေါ်ဘက်) matching screenshot 17-57-01
+    Text(
+        text = stringResource(R.string.subtitle_pos_label),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = Slate200,
+    )
+    val positionPresets = listOf(
+        0.78f to R.string.subtitle_pos_bottom,
+        0.50f to R.string.subtitle_pos_center,
+        0.18f to R.string.subtitle_pos_top,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        positionPresets.forEach { (yFrac, labelRes) ->
+            val selected = abs(style.verticalPositionFraction - yFrac) <= 0.12f
+            Surface(
+                color = if (selected) PurpleTintDark else Obsidian950,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, if (selected) PurpleAccent400 else PurpleBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable { onUpdateStyle { it.copy(verticalPositionFraction = yFrac) } }
+                    .testTag("timeline_subtitle_pos_${(yFrac * 100).toInt()}"),
+            ) {
+                Text(
+                    text = stringResource(labelRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) PureWhite else Slate200,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
     if (showFontSizeSheet) {
         SubtitleFontSizePickerSheet(
             selectedSizePx = style.fontSizeSp.roundToInt().coerceIn(12, 28),
@@ -3821,4 +3921,172 @@ private fun createFastBlurredBitmap(source: Bitmap, radius: Int = 8): Bitmap {
     copy.setPixels(pixels, 0, w, 0, 0, w, h)
     return copy
 }
+
+@Composable
+private fun ExportResolutionModalDialog(
+    durationMs: Long,
+    canvasRatioLabel: String,
+    selectedPreset: ExportResolutionPreset,
+    onSelectPreset: (ExportResolutionPreset) -> Unit,
+    onConfirmExport: () -> Unit,
+    onSaveDraftOnly: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val durText = SrtFormatter.formatDurationReadable(durationMs)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PurpleCardElevated,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.export_modal_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+                Text(
+                    text = "$durText · ${canvasRatioLabel.lowercase()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Slate400,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.export_modal_resolution_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Slate200,
+                )
+
+                val presets = ExportResolutionPreset.entries
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (rowStart in 0 until presets.size step 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            presets.subList(rowStart, minOf(rowStart + 2, presets.size)).forEach { preset ->
+                                val selected = preset == selectedPreset
+                                Surface(
+                                    color = if (selected) GoldTintDark else Obsidian950,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) Gold400 else PurpleBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectPreset(preset) }
+                                        .testTag("export_res_chip_${preset.name}"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) Gold300 else PureWhite,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    color = Obsidian950,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = selectedPreset.detailMm,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate200,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+
+                val hwGpuLabel = remember {
+                    com.example.data.AvSyncClock.formatFriendlyGpuLabel(
+                        com.example.data.AvSyncClock.detectHardwareVideoEncoderName()
+                    )
+                }
+                Surface(
+                    color = EmeraldTintDark.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.50f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_gpu_sync_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = EmeraldSuccessDark,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.gpu_sync_detail_mm, hwGpuLabel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldSuccessDark,
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onConfirmExport,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold400,
+                        contentColor = Obsidian950,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_modal_start_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.export_modal_start_btn),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onSaveDraftOnly,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("export_modal_save_draft_btn"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.export_modal_save_draft_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PureWhite,
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
 

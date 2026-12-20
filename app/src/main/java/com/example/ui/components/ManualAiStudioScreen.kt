@@ -110,6 +110,7 @@ fun ManualAiStudioScreen(
     onAutoTimedContinueClick: () -> Unit,
     onConfirmFinalClick: (openVoiceStudio: Boolean) -> Unit = { _ -> onContinueClick() },
     onReviewSavedPartsClick: () -> Unit = { onSelectChunkIndex(0) },
+    onDismissDubbingReadyBanner: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
@@ -237,15 +238,80 @@ fun ManualAiStudioScreen(
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            var showHowToDialog by remember { mutableStateOf(false) }
+            if (showHowToDialog) {
+                HowToUseGuideDialog(
+                    title = stringResource(R.string.manual_ai_how_to_title),
+                    body = stringResource(R.string.manual_ai_how_to_body),
+                    onDismiss = { showHowToDialog = false },
+                )
+            }
+            HowToUseGuideButton(
+                onClick = { showHowToDialog = true },
+                testTag = "manual_ai_how_to_use_btn",
+            )
             if (state.isAllPartsCompletedReview) {
                 ManualAiAllPartsCompletedCard(
                     totalParts = totalChunks,
                     lineCount = state.pendingConfirmedLines.size.coerceAtLeast(state.completedChunkResponses.values.sumOf { it.size }),
-                    onConfirmContinue = { onConfirmFinalClick(false) },
+                    isDubbingMode = state.isDubbingMode,
+                    onConfirmContinue = { onConfirmFinalClick(state.isDubbingMode) },
                     onConfirmAndOpenVoiceStudio = { onConfirmFinalClick(true) },
                     onReviewSavedParts = onReviewSavedPartsClick,
                 )
             } else {
+            if (state.isDubbingMode && state.showDubbingReadyBanner && !state.isPreparingTranscript) {
+                Surface(
+                    color = EmeraldTintDark.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_ai_dubbing_ready_banner"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = EmeraldSuccessDark,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.manual_ai_dubbing_ready_banner),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
+                        Button(
+                            onClick = onDismissDubbingReadyBanner,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold400,
+                                contentColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("manual_ai_dubbing_ready_cta"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.manual_ai_dubbing_paste_cta),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
             // Part indicator & subtitle
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -812,6 +878,7 @@ fun ManualAiStudioScreen(
 private fun ManualAiAllPartsCompletedCard(
     totalParts: Int,
     lineCount: Int,
+    isDubbingMode: Boolean = false,
     onConfirmContinue: () -> Unit,
     onConfirmAndOpenVoiceStudio: () -> Unit,
     onReviewSavedParts: () -> Unit,

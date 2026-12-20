@@ -42,6 +42,7 @@ data class VoiceBatchStudioState(
     val mergedMp3Path: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val isDubbingMode: Boolean = false,
 ) {
     val totalCount: Int
         get() = items.size
@@ -72,6 +73,9 @@ data class VoiceBatchStudioState(
 
     val progressFraction: Float
         get() = if (items.isEmpty()) 0f else (completedCount.toFloat() / items.size.toFloat()).coerceIn(0f, 1f)
+
+    val progressPercent: Int
+        get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
 
     val allCompleted: Boolean
         get() = items.isNotEmpty() && completedCount == items.size

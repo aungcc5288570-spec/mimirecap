@@ -135,19 +135,24 @@ fun ProcessingSection(
                 }
 
                 if (isProcessing) {
-                    Surface(
-                        color = GoldTintDark,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .testTag("processing_percent"),
                     ) {
+                        CircularProgressIndicator(
+                            progress = { animatedProgress.coerceIn(0.04f, 1f) },
+                            color = PurpleAccent300,
+                            trackColor = PurpleTintDark,
+                            strokeWidth = 4.dp,
+                            modifier = Modifier.size(54.dp),
+                        )
                         Text(
                             text = "$displayPercent%",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Gold300,
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .testTag("processing_percent"),
+                            color = PureWhite,
                         )
                     }
                 } else if (isSuccess) {

@@ -85,6 +85,8 @@ data class ManualGeminiWorkflowState(
     val pendingConfirmedLines: List<String> = emptyList(),
     val pendingConfirmedIsMultiChunk: Boolean = false,
     val pendingConfirmedParsedResult: ManualGeminiParsedResult? = null,
+    val isDubbingMode: Boolean = false,
+    val showDubbingReadyBanner: Boolean = false,
 ) {
     val completedChunkCount: Int
         get() = completedChunkResponses.size

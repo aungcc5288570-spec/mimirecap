@@ -1189,6 +1189,7 @@ fun NeuralVoiceAccountCard(
     onUpdateOpenAiStyle: (String) -> Unit,
     onToggleAutoFallback: (Boolean) -> Unit,
     onSelectEdgeVoice: (String) -> Unit = {},
+    onActivateEdgeThihaForRecaps: (() -> Unit)? = null,
     onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onUpdateGeminiActingStyle: (String) -> Unit = {},
@@ -2123,21 +2124,30 @@ fun NeuralVoiceAccountCard(
                                 imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = null,
                                 tint = EmeraldSuccessDark,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                             Text(
                                 text = stringResource(R.string.nv_edge_box_title),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = "100% Free ✓",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = EmeraldSuccessDark,
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = EmeraldTintDark,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = "100% Free ✓",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccessDark,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
                     }
 
                     Text(
@@ -2145,6 +2155,93 @@ fun NeuralVoiceAccountCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = EmeraldSuccessDark,
                     )
+
+                    val isEdgeThihaActive = config.engine == NeuralVoiceEngineType.EDGE_TTS &&
+                        config.edgeVoiceName.equals(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE, ignoreCase = true)
+
+                    Surface(
+                        color = PurpleCardElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isEdgeThihaActive) EmeraldSuccessDark.copy(alpha = 0.65f) else Gold400.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nv_edge_thiha_recap_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isEdgeThihaActive) EmeraldSuccessDark else Gold300,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+
+                    if (isEdgeThihaActive) {
+                        Surface(
+                            color = EmeraldTintDark,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("nv_edge_thiha_connected_badge"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = EmeraldSuccessDark,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.nv_edge_thiha_connected_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldSuccessDark,
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (onActivateEdgeThihaForRecaps != null) {
+                                    onActivateEdgeThihaForRecaps()
+                                } else {
+                                    onSelectEdgeVoice(NeuralVoiceConfig.DEFAULT_EDGE_VOICE_MALE)
+                                    onSelectEngine(NeuralVoiceEngineType.EDGE_TTS)
+                                }
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldSuccessDark,
+                                contentColor = Obsidian950,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("nv_edge_thiha_connect_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.nv_edge_thiha_connect_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
 
                     val cleanEdgePresets = remember {
                         NeuralVoicePresets.uiSelectablePresetsFor(NeuralVoiceEngineType.EDGE_TTS)

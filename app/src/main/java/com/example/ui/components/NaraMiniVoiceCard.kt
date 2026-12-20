@@ -440,10 +440,10 @@ fun NaraMiniModelCard(
                 }
             }
 
-            // Action Buttons: Download Active Voice + Download All 4
-            Row(
+            // Action Buttons: full-width vertical stack to prevent truncation on narrow phones
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val activeIsDownloading = activeState is NaraVoiceDownloadState.Downloading
                 val activeIsReady = activeState is NaraVoiceDownloadState.Ready || config.isNaraVoiceReady(activeCleanVoice)
@@ -462,7 +462,7 @@ fun NaraMiniModelCard(
                         contentColor = if (activeIsDownloading) PureWhite else Obsidian950,
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .height(48.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("nara_download_active_button"),
@@ -472,14 +472,14 @@ fun NaraMiniModelCard(
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when {
                             activeIsDownloading -> stringResource(R.string.nv_nara_cancel_btn)
                             activeIsReady -> "$activeCleanVoice ✓"
                             else -> stringResource(R.string.nv_nara_download_btn, activeCleanVoice)
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -493,7 +493,7 @@ fun NaraMiniModelCard(
                         shape = MaterialTheme.shapes.small,
                         border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(48.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("nara_download_pair_button"),
@@ -504,24 +504,26 @@ fun NaraMiniModelCard(
                             tint = Gold300,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.nv_nara_download_pair_btn),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Gold300,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                } else if (readyCount < naraPresets.size) {
+                }
+
+                if (readyCount < naraPresets.size) {
                     OutlinedButton(
                         onClick = onDownloadAllVoices,
                         enabled = !anyDownloading,
                         shape = MaterialTheme.shapes.small,
                         border = BorderStroke(1.dp, PurpleAccent400),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(48.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("nara_download_all_button"),
@@ -532,45 +534,16 @@ fun NaraMiniModelCard(
                             tint = Gold300,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.nv_nara_download_all_btn),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Gold300,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            }
-            if (onDownloadPair != null && (!thihaReady || !nilarReady) && readyCount < naraPresets.size) {
-                OutlinedButton(
-                    onClick = onDownloadAllVoices,
-                    enabled = !anyDownloading,
-                    shape = MaterialTheme.shapes.small,
-                    border = BorderStroke(1.dp, PurpleAccent400),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("nara_download_all_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = Gold300,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.nv_nara_download_all_btn),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }

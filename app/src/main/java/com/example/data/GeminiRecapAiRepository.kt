@@ -321,11 +321,17 @@ class GeminiRecapAiRepository(
             )
             var localTranscript: String? = null
             if (request is RecapRequest.LocalVideo && hasAnyAssemblyKey && context != null) {
+                onProgressDetail(
+                    ProcessingStage.TRANSCRIBING,
+                    0.38f,
+                    "AssemblyAI Speech-to-Text • ${singleWindow.label} စကားပြောကို စာသားပြောင်းနေသည်…",
+                )
                 val wav = LongFormRecapEngine.extractWindowedMonoWav(
                     context = context,
                     videoUri = request.info.uri,
                     startMs = singleWindow.startMs,
                     endMs = singleWindow.endMs,
+                    applyVadSilenceTrim = turboConfig.enableVadSilenceSkip,
                 )
                 if (wav != null) {
                     localTranscript = transcribeWindowWithFailover(wav) { switchMsg ->
@@ -367,6 +373,8 @@ class GeminiRecapAiRepository(
                 ProcessingStage.WRITING_BURMESE_SCRIPT,
                 0.72f,
                 when {
+                    !localTranscript.isNullOrBlank() ->
+                        "AssemblyAI စာသားပြောင်းပြီး ✓ • writing ${viralConfig.narrativeTone.shortLabel} recap in ${targetLang.label}…"
                     singleWindowFrames.isNotEmpty() && singleWindowAudioBytes != null ->
                         "Watching ${singleWindowFrames.size} scenes & listening to audio (${viralConfig.narrativeTone.shortLabel}) → ${targetLang.label}…"
                     singleWindowFrames.isNotEmpty() ->
@@ -446,7 +454,7 @@ class GeminiRecapAiRepository(
                 onProgressDetail(
                     ProcessingStage.TRANSCRIBING,
                     0.20f,
-                    "Transcribing $totalSteps parts ($speedLabel$vadLabel)…",
+                    "AssemblyAI Speech-to-Text • $totalSteps ပိုင်း ($speedLabel$vadLabel)…",
                 )
                 coroutineScope {
                     (0 until totalSteps).map { idx ->

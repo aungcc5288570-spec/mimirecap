@@ -205,6 +205,55 @@ class BatchQueueAndViralKaraokeTest {
             assertEquals(3, done.splitPartCount)
             assertTrue(loaded.config.autoSplitPartsEnabled)
             assertEquals(90, loaded.config.splitPartDurationSec)
+            assertTrue(loaded.config.zeroQuotaOfflineMode)
+            assertTrue(loaded.config.autoRetryTransientOnce)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `OvernightAutoPilotEngine persists attached SRT and builds offline RecapResult with zero API calls`() {
+        val tempDir = createTempDirectory("zero_quota_srt_test").toFile()
+        val srt = """
+            1
+            00:00:00,000 --> 00:00:03,000
+            ပထမဆုံး မြန်မာစာကြောင်း
+
+            2
+            00:00:03,100 --> 00:00:06,500
+            ဒုတိယ ဇာတ်လမ်းအကျဉ်း
+        """.trimIndent()
+        try {
+            val item = BatchQueueItem(
+                id = "offline-1",
+                title = "Drama Ep 1.mp4",
+                sourceKind = BatchQueueSourceKind.LOCAL_VIDEO,
+                durationMs = 6_500L,
+                attachedSrtContent = srt,
+            )
+            val cfg = BatchQueueConfig(
+                zeroQuotaOfflineMode = true,
+                autoRetryTransientOnce = false,
+            )
+            OvernightAutoPilotEngine.saveQueueState(tempDir, listOf(item), cfg)
+            val loaded = OvernightAutoPilotEngine.loadQueueState(tempDir)
+            assertNotNull(loaded)
+            assertTrue(loaded!!.config.zeroQuotaOfflineMode)
+            assertEquals(false, loaded.config.autoRetryTransientOnce)
+            assertTrue(loaded.items.single().hasAttachedScript)
+
+            val recap = OvernightAutoPilotEngine.buildRecapFromAttachedSrt(
+                title = item.title,
+                durationMs = item.durationMs,
+                srtContent = loaded.items.single().attachedSrtContent!!,
+                language = com.example.model.RecapTargetLanguage.MYANMAR,
+                toolMode = com.example.model.DashboardTool.RECAP,
+            )
+            assertNotNull(recap)
+            assertEquals(2, recap!!.srtCues.size)
+            assertEquals("ပထမဆုံး မြန်မာစာကြောင်း", recap.paragraphs.first())
+            assertEquals(6_500L, recap.durationMs)
         } finally {
             tempDir.deleteRecursively()
         }

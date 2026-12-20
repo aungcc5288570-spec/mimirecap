@@ -268,6 +268,33 @@ enum class SplitExportDurationPreset(
     SHORT_3M(180, "3m", "Long Shorts / TikTok"),
 }
 
+enum class ExportResolutionPreset(
+    val longEdgePx: Int,
+    val label: String,
+    val detailMm: String,
+) {
+    HD_720P(
+        longEdgePx = 1280,
+        label = "720p HD",
+        detailMm = "ဖိုင်အရွယ်သေးပြီး အမြန်ထွက်ပါမယ် (Social Upload အတွက် သင့်တော်ပါတယ်)",
+    ),
+    FULL_HD_1080P(
+        longEdgePx = 1920,
+        label = "1080p Full HD",
+        detailMm = "ကြည်လင်ပြတ်သားတဲ့ စံအရည်အသွေး (YouTube · TikTok · Facebook အတွက် အကောင်းဆုံး)",
+    ),
+    QHD_1440P(
+        longEdgePx = 2560,
+        label = "2K (1440p)",
+        detailMm = "ပိုမိုကြည်လင်သော အရည်အသွေးဖြစ်ပြီး Export ချိန် အနည်းငယ် ပိုကြာပါမယ်",
+    ),
+    UHD_4K(
+        longEdgePx = 3840,
+        label = "4K Ultra HD",
+        detailMm = "အမြင့်ဆုံး ကြည်လင်မှုဖြစ်ပြီး ဖိုင်အရွယ်ကြီးကာ အချိန်ပိုကြာပါမယ်",
+    ),
+}
+
 data class BatchExportedPartItem(
     val partNumber: Int,
     val totalParts: Int,
@@ -325,6 +352,7 @@ data class TimelineEditorState(
     val showExportCompleteScreen: Boolean = false,
     val retentionBannerDismissed: Boolean = false,
     val keepOriginalFilesConfirmed: Boolean = false,
+    val exportResolutionPreset: ExportResolutionPreset = ExportResolutionPreset.FULL_HD_1080P,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {

@@ -73,6 +73,8 @@ data class EpisodeSplitterState(
     val peakCutError: String? = null,
     val autoRunPeakCutPending: Boolean = false,
     val completedPartTools: Map<Int, Set<DashboardTool>> = emptyMap(),
+    val savedSessions: List<SavedLongVideoSession> = emptyList(),
+    val activeSessionId: String? = null,
     val errorMessage: String? = null,
 ) {
     val selectedParts: List<VideoSplitPart>
@@ -84,3 +86,35 @@ data class EpisodeSplitterState(
     val hasPlayableSource: Boolean
         get() = sourceVideoUri != null || !playableStreamUrl.isNullOrBlank()
 }
+
+data class SavedLongVideoSession(
+    val id: String,
+    val title: String,
+    val sourceUriString: String? = null,
+    val sourceUrl: String = "",
+    val playableStreamUrl: String? = null,
+    val durationMs: Long = 0L,
+    val splitMode: SplitterSplitMode = SplitterSplitMode.BY_DURATION,
+    val chunkMinutes: Int = 3,
+    val chunkDurationSec: Int = 180,
+    val targetPartCount: Int = 50,
+    val totalPartsCount: Int = 0,
+    val completedPartNumbers: Set<Int> = emptySet(),
+    val lastUpdatedMs: Long = 0L,
+) {
+    val completedPartsCount: Int
+        get() = completedPartNumbers.size
+
+    val hasRemainingParts: Boolean
+        get() = totalPartsCount > 0 && completedPartNumbers.size < totalPartsCount
+
+    val nextPartNumber: Int
+        get() {
+            if (totalPartsCount <= 0) return 1
+            for (part in 1..totalPartsCount) {
+                if (part !in completedPartNumbers) return part
+            }
+            return totalPartsCount
+        }
+}
+

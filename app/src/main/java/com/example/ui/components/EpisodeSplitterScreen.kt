@@ -116,12 +116,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.DeleteOutline
+import com.example.model.AppLanguage
 import com.example.model.BatchExportedPartItem
 import com.example.model.DashboardTool
 import com.example.model.DeviceSaveState
 import com.example.model.EpisodeSplitterState
 import com.example.model.HighlightMoment
 import com.example.model.RecapTargetLanguage
+import com.example.model.SavedLongVideoSession
 import com.example.model.SplitterSplitMode
 import com.example.model.VideoSplitPart
 import com.example.ui.theme.CrimsonErrorDark
@@ -189,9 +193,25 @@ fun EpisodeSplitterScreen(
     onDownloadPeakCutMoment: (HighlightMoment) -> Unit = {},
     onRecapPeakCutMoment: (HighlightMoment) -> Unit = {},
     onRunToolForPart: (Int, DashboardTool) -> Unit = { _, _ -> },
+    appLanguage: AppLanguage = AppLanguage.MM,
+    onToggleLanguage: (AppLanguage) -> Unit = {},
+    onOpenSavedSession: (SavedLongVideoSession) -> Unit = {},
+    onDeleteSavedSession: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
+
+    var showHowToDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+
+    if (showHowToDialog) {
+        HowToUseGuideDialog(
+            title = stringResource(R.string.splitter_how_to_title),
+            body = stringResource(R.string.splitter_how_to_body),
+            onDismiss = { showHowToDialog = false },
+        )
+    }
 
     val activePreview = state.previewTarget
     if (activePreview != null) {
@@ -272,39 +292,44 @@ fun EpisodeSplitterScreen(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onPickVideo,
-                    enabled = !state.isInspectingSource && !isAnyExportRunning,
+                // MM / EN Language toggle matching screenshot 17-51-28
+                Surface(
+                    color = PurpleCardSurface,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.65f)),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("splitter_header_pick_video_btn"),
+                    border = BorderStroke(1.dp, PurpleBorder),
+                    modifier = Modifier.testTag("splitter_lang_toggle"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VideoLibrary,
-                        contentDescription = null,
-                        tint = Gold400,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (state.hasPlayableSource) {
-                            stringResource(R.string.splitter_change_video_btn)
-                        } else {
-                            "Pick Video"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Gold300,
-                    )
+                    Row(
+                        modifier = Modifier.padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(AppLanguage.MM to "MM", AppLanguage.EN to "EN").forEach { (lang, label) ->
+                            val selected = appLanguage == lang
+                            Surface(
+                                color = if (selected) PurpleAccent400 else androidx.compose.ui.graphics.Color.Transparent,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onToggleLanguage(lang) }
+                                    .testTag("splitter_lang_${label.lowercase()}"),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) PureWhite else Slate400,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         // Scrollable Body
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -312,18 +337,62 @@ fun EpisodeSplitterScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Card 1: Source Long Video / URL Picker Card
+            // How-to-Use Guide Button ("ဘယ်လိုသုံးရမလဲ")
+            item {
+                HowToUseGuideButton(
+                    onClick = { showHowToDialog = true },
+                    testTag = "splitter_how_to_use_btn",
+                )
+            }
+
+            // Card 1: Keep Long Video Local Card + Title + Pick Video + Continue
             item {
                 SplitterSourceCard(
                     state = state,
                     isPreviewDialogOpen = activePreview != null,
                     isAnyExportRunning = isAnyExportRunning,
                     onPickVideo = onPickVideo,
+                    onContinueClick = {
+                        when {
+                            state.parts.isNotEmpty() -> coroutineScope.launch {
+                                listState.animateScrollToItem(index = 3)
+                            }
+                            state.sourceUrl.isNotBlank() -> onInspectUrl()
+                            else -> onPickVideo()
+                        }
+                    },
                     onSourceTitleChange = onSourceTitleChange,
                     onSourceUrlChange = onSourceUrlChange,
                     onInspectUrl = onInspectUrl,
                     onDownloadFullUrlVideo = onDownloadFullUrlVideo,
                 )
+            }
+
+            // Card 1.2: Dedicated Video Link Card ("Video Link" + "Link နဲ့ တင်မယ်")
+            item {
+                SplitterLinkCard(
+                    sourceUrl = state.sourceUrl,
+                    isInspecting = state.isInspectingSource,
+                    onSourceUrlChange = onSourceUrlChange,
+                    onInspectUrl = onInspectUrl,
+                )
+            }
+
+            // Card 1.3: Saved Long Videos ("သိမ်းထားတဲ့ ဗီဒီယိုရှည်များ")
+            if (state.savedSessions.isNotEmpty()) {
+                item {
+                    SplitterSavedVideosSection(
+                        sessions = state.savedSessions,
+                        activeSessionId = state.activeSessionId,
+                        onOpenSession = { session ->
+                            onOpenSavedSession(session)
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(index = 4)
+                            }
+                        },
+                        onDeleteSession = onDeleteSavedSession,
+                    )
+                }
             }
 
             // Card 1.5: AI PeakCut Clips (အကောင်းဆုံးအပိုင်းများ)
@@ -729,6 +798,7 @@ private fun SplitterSourceCard(
     isPreviewDialogOpen: Boolean,
     isAnyExportRunning: Boolean,
     onPickVideo: () -> Unit,
+    onContinueClick: () -> Unit,
     onSourceTitleChange: (String) -> Unit,
     onSourceUrlChange: (String) -> Unit,
     onInspectUrl: () -> Unit,
@@ -874,6 +944,21 @@ private fun SplitterSourceCard(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = onPickVideo,
+                                enabled = !state.isInspectingSource && !isAnyExportRunning,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("splitter_header_pick_video_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.splitter_change_video_btn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                )
+                            }
                         }
                     }
                 }
@@ -956,39 +1041,28 @@ private fun SplitterSourceCard(
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(GoldTintDark)
-                            .border(1.dp, Gold400.copy(alpha = 0.5f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCut,
-                            contentDescription = null,
-                            tint = Gold400,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
                     Text(
-                        text = stringResource(R.string.splitter_empty_hint),
+                        text = stringResource(R.string.splitter_keep_local_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.splitter_keep_local_desc),
                         style = MaterialTheme.typography.bodySmall,
+                        color = Slate200,
+                    )
+                    Text(
+                        text = stringResource(R.string.splitter_video_title_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = Slate200,
                     )
                     OutlinedTextField(
                         value = state.sourceTitle,
                         onValueChange = onSourceTitleChange,
-                        label = {
-                            Text(
-                                text = stringResource(R.string.splitter_video_title_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Gold300,
-                            )
-                        },
                         placeholder = {
                             Text(
                                 text = "ဥပမာ - Movie Ep 1",
@@ -997,8 +1071,9 @@ private fun SplitterSourceCard(
                             )
                         },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold400,
+                            focusedBorderColor = PurpleAccent400,
                             unfocusedBorderColor = PurpleBorder,
                             focusedContainerColor = Obsidian950,
                             unfocusedContainerColor = Obsidian950,
@@ -1009,85 +1084,284 @@ private fun SplitterSourceCard(
                             .fillMaxWidth()
                             .testTag("splitter_video_title_input"),
                     )
-                    Button(
+                    OutlinedButton(
                         onClick = onPickVideo,
-                        shape = MaterialTheme.shapes.medium,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Gold400,
-                            contentColor = Obsidian950,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PurpleBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = PurpleCardElevated.copy(alpha = 0.65f),
+                            contentColor = PureWhite,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(50.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("splitter_pick_video_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.VideoLibrary,
                             contentDescription = null,
+                            tint = PureWhite,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.splitter_pick_video_btn),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                        )
+                    }
+                    Button(
+                        onClick = onContinueClick,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            contentColor = PureWhite,
+                        ),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(PurpleAccent400, PurpleAccent300)
+                                )
+                            )
+                            .minimumInteractiveComponentSize()
+                            .testTag("splitter_continue_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.splitter_continue_btn),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
                         )
                     }
                 }
             }
+        }
+    }
+}
 
-            // Optional URL timeline loader for long YouTube/Video links
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = state.sourceUrl,
-                    onValueChange = onSourceUrlChange,
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.url_input_placeholder),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Slate400,
-                            maxLines = 1,
-                        )
-                    },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = Gold400,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Gold400,
-                        unfocusedBorderColor = PurpleBorder,
-                        focusedContainerColor = Obsidian950,
-                        unfocusedContainerColor = Obsidian950,
-                        focusedTextColor = PureWhite,
-                        unfocusedTextColor = PureWhite,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(
-                    onClick = onInspectUrl,
-                    enabled = state.sourceUrl.isNotBlank() && !state.isInspectingSource,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, PurpleAccent400),
-                    modifier = Modifier
-                        .height(52.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("splitter_inspect_url_button"),
-                ) {
+@Composable
+private fun SplitterLinkCard(
+    sourceUrl: String,
+    isInspecting: Boolean,
+    onSourceUrlChange: (String) -> Unit,
+    onInspectUrl: () -> Unit,
+) {
+    Surface(
+        color = PurpleCardSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("splitter_link_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.splitter_link_card_label),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Slate200,
+            )
+            OutlinedTextField(
+                value = sourceUrl,
+                onValueChange = onSourceUrlChange,
+                placeholder = {
                     Text(
-                        text = "Load",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
+                        text = stringResource(R.string.url_input_placeholder),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 1,
                     )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PurpleAccent400,
+                    unfocusedBorderColor = PurpleBorder,
+                    focusedContainerColor = Obsidian950,
+                    unfocusedContainerColor = Obsidian950,
+                    focusedTextColor = PureWhite,
+                    unfocusedTextColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("splitter_link_input"),
+            )
+            OutlinedButton(
+                onClick = onInspectUrl,
+                enabled = sourceUrl.isNotBlank() && !isInspecting,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, PurpleBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = PurpleCardElevated.copy(alpha = 0.5f),
+                    contentColor = PureWhite,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("splitter_inspect_url_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.splitter_link_submit_btn),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (sourceUrl.isNotBlank()) PureWhite else Slate400,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitterSavedVideosSection(
+    sessions: List<SavedLongVideoSession>,
+    activeSessionId: String?,
+    onOpenSession: (SavedLongVideoSession) -> Unit,
+    onDeleteSession: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("splitter_saved_videos_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.splitter_saved_videos_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = PureWhite,
+        )
+        sessions.forEach { session ->
+            val isActive = session.id == activeSessionId
+            Surface(
+                color = PurpleCardSurface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    width = if (isActive) 1.4.dp else 1.dp,
+                    color = if (isActive) PurpleAccent400 else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("splitter_saved_item_${session.id}"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PurpleTintDark),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = Gold300,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = session.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PureWhite,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val durLabel = SrtFormatter.formatDurationReadable(session.durationMs)
+                            Text(
+                                text = stringResource(
+                                    R.string.splitter_saved_meta,
+                                    durLabel,
+                                    session.completedPartsCount,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Slate400,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = { onOpenSession(session) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PurpleAccent400,
+                                contentColor = PureWhite,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("splitter_open_saved_btn_${session.id}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.splitter_view_parts_btn),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onDeleteSession(session.id) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CrimsonErrorDark.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = CrimsonErrorDark,
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("splitter_delete_saved_btn_${session.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.splitter_delete_saved_btn),
+                                tint = CrimsonErrorDark,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.splitter_delete_saved_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -718,8 +718,10 @@ object LongFormRecapEngine {
             }
         }
 
-        val transcriptReqBody = """{"audio_url":${jsonEscape(uploadUrl)},"speech_models":["universal-2"]}"""
-            .toRequestBody("application/json; charset=utf-8".toMediaType())
+        val transcriptReqBody = buildAssemblyAiTranscriptRequestBody(
+            uploadUrl = uploadUrl,
+            enableLanguageDetection = true,
+        ).toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val createReq = Request.Builder()
             .url("$baseUrl/transcript")
@@ -760,6 +762,14 @@ object LongFormRecapEngine {
             }
         }
         throw AssemblyAiHttpException(null, "AssemblyAI transcription timed out")
+    }
+
+    internal fun buildAssemblyAiTranscriptRequestBody(
+        uploadUrl: String,
+        enableLanguageDetection: Boolean = true,
+    ): String {
+        val langField = if (enableLanguageDetection) ""","language_detection":true""" else ""
+        return """{"audio_url":${jsonEscape(uploadUrl)},"speech_models":["universal-2"]$langField}"""
     }
 
     private fun jsonEscape(value: String): String = buildString(value.length + 2) {

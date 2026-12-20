@@ -111,6 +111,7 @@ internal fun UploadSectionHost(
     val cameFromEpisodeSplitter by viewModel.cameFromEpisodeSplitter.collectAsStateWithLifecycle()
     val episodeSplitterState by viewModel.episodeSplitterState.collectAsStateWithLifecycle()
     val copyrightShieldConfig by viewModel.copyrightShieldConfig.collectAsStateWithLifecycle()
+    val dubbingWizardState by viewModel.dubbingWizardState.collectAsStateWithLifecycle()
 
     val activeSplitterPartLabel = if (cameFromEpisodeSplitter && episodeSplitterState.parts.isNotEmpty()) {
         val selectedPart = episodeSplitterState.parts.firstOrNull { it.partNumber in episodeSplitterState.selectedPartNumbers }
@@ -162,6 +163,49 @@ internal fun UploadSectionHost(
         },
     )
 
+    if (activeTool == DashboardTool.DUBBING && inputMode != InputMode.TEXT) {
+        com.example.ui.components.DubbingWizardSection(
+            wizardState = dubbingWizardState,
+            inputMode = inputMode,
+            selectedVideo = selectedVideo,
+            videoUrl = videoUrl,
+            isInspectingVideo = isInspectingVideo,
+            isProcessing = uiState is RecapUiState.Processing,
+            errorMessage = (uiState as? RecapUiState.Error)?.message,
+            urlInspectionState = urlInspectionState,
+            targetLanguage = targetLanguage,
+            neuralVoiceConfig = neuralVoiceConfig,
+            selectedVoiceProfile = selectedVoice,
+            voiceVarietyCastEnabled = voiceVarietyCastEnabled,
+            ttsState = ttsState,
+            onStepChange = viewModel::setDubbingWizardStep,
+            onBackHome = viewModel::closeToolWorkspace,
+            onTitleChange = viewModel::updateDubbingWizardTitle,
+            onActionModeChange = viewModel::selectDubbingActionMode,
+            onPickVideoClick = {
+                videoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                )
+            },
+            onClearVideoClick = viewModel::clearSelectedVideo,
+            onToggleLinkSection = viewModel::toggleDubbingLinkSection,
+            onUrlChange = viewModel::updateVideoUrl,
+            onInspectUrlClick = viewModel::inspectVideoUrl,
+            onSelectTargetLanguage = viewModel::selectTargetLanguage,
+            onSelectNeuralEngine = viewModel::selectNeuralVoiceEngine,
+            onSelectVoiceProfile = viewModel::selectVoice,
+            onPreviewVoiceSample = viewModel::previewVoiceSample,
+            onStopVoicePreview = viewModel::stopVoicePreview,
+            onSelectAspectRatio = viewModel::selectDubbingAspectRatio,
+            onToggleOneClickBypass = viewModel::toggleDubbingOneClickBypass,
+            onToggleFreezeFrame = viewModel::toggleDubbingFreezeFrame,
+            onSelectFreezeFrameCount = viewModel::selectDubbingFreezeFrameCount,
+            onToggleVoiceVarietyCast = viewModel::toggleVoiceVarietyCast,
+            onToggleUseOwnAiApp = viewModel::toggleDubbingUseOwnAiApp,
+            onOpenDirectTextToVoice = viewModel::openTextToVoiceQuickTool,
+            onSubmitDubbing = viewModel::submitDubbingWizard,
+        )
+    } else {
     UploadSection(
         inputMode = inputMode,
         selectedVideo = selectedVideo,
@@ -289,6 +333,7 @@ internal fun UploadSectionHost(
             viewModel.updateCopyrightShield { it.copy(enabled = enabled) }
         },
     )
+    }
 
     ProcessingSection(
         uiState = uiState,
@@ -731,6 +776,7 @@ internal fun AccountTabHost(
         onUpdateOpenAiActingStyle = viewModel::updateOpenAiActingStyle,
         onToggleNeuralAutoFallback = viewModel::toggleNeuralAutoFallback,
         onSelectEdgeVoice = viewModel::selectEdgeNeuralVoice,
+        onActivateEdgeThihaForRecaps = viewModel::activateEdgeFreeThihaForRecaps,
         onSelectGeminiTtsModel = viewModel::selectGeminiTtsModel,
         onSelectGeminiVoice = viewModel::selectGeminiNeuralVoice,
         onUpdateGeminiActingStyle = viewModel::updateGeminiVoiceActingStyle,
@@ -910,13 +956,25 @@ internal fun FullScreenOverlaysHost(
     val autoHardsubScanState by viewModel.autoHardsubScanState.collectAsStateWithLifecycle()
 
     val exportedPathForComplete = timelineEditorState.exportedFilePath
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     if (timelineEditorState.isOpen) {
-        if (timelineEditorState.showExportCompleteScreen && !exportedPathForComplete.isNullOrBlank()) {
+        if (timelineEditorState.showExportCompleteScreen && (timelineEditorState.isExporting || !exportedPathForComplete.isNullOrBlank())) {
+            val exportSize = com.example.data.CanvasLayoutMath.computeExportDimensions(
+                canvasRatio = timelineEditorState.canvasRatio,
+                sourceWidth = timelineEditorState.sourceWidthPx,
+                sourceHeight = timelineEditorState.sourceHeightPx,
+                targetLongEdgePx = timelineEditorState.exportResolutionPreset.longEdgePx,
+            )
             ExportCompleteScreen(
                 sourceTitle = timelineEditorState.sourceTitle,
-                exportedFilePath = exportedPathForComplete,
+                exportedFilePath = exportedPathForComplete.orEmpty(),
                 keepOriginalFilesConfirmed = timelineEditorState.keepOriginalFilesConfirmed,
                 saveState = timelineEditorState.saveState,
+                isExporting = timelineEditorState.isExporting,
+                exportProgress = timelineEditorState.exportProgress,
+                resolutionLabel = "${exportSize.width}×${exportSize.height}",
+                durationLabel = com.example.data.SrtFormatter.formatDurationReadable(timelineEditorState.totalDurationMs),
+                onCancelExport = viewModel::cancelActiveBackgroundExport,
                 onBackToEditor = viewModel::dismissExportCompleteScreen,
                 onKeepOriginalFiles = viewModel::confirmKeepOriginalFiles,
                 onSaveToGallery = viewModel::saveExportedTimelineToGallery,
@@ -948,6 +1006,7 @@ internal fun FullScreenOverlaysHost(
                 onAdjustCropBounds = viewModel::adjustCropBounds,
                 onResetCrop = viewModel::resetCrop,
                 onExportVideo = viewModel::exportTimelineVideo,
+                onSelectExportResolution = viewModel::selectTimelineExportResolution,
                 onSaveExportedVideo = {
                     createTimelineMp4Launcher.launch("mini_recap_timeline_edited.mp4")
                 },
@@ -1069,6 +1128,10 @@ internal fun FullScreenOverlaysHost(
             onDownloadPeakCutMoment = viewModel::downloadSplitterPeakCutMoment,
             onRecapPeakCutMoment = viewModel::recapSplitterPeakCutMoment,
             onRunToolForPart = viewModel::runSplitterToolForPart,
+            appLanguage = appLanguage,
+            onToggleLanguage = viewModel::setLanguage,
+            onOpenSavedSession = viewModel::openSavedLongVideoSession,
+            onDeleteSavedSession = viewModel::deleteSavedLongVideoSession,
         )
     }
 
@@ -1155,6 +1218,7 @@ internal fun FullScreenOverlaysHost(
             onAutoTimedContinueClick = viewModel::applyManualGeminiAutoTimedAndContinue,
             onConfirmFinalClick = viewModel::confirmManualGeminiFinal,
             onReviewSavedPartsClick = viewModel::reviewManualGeminiSavedParts,
+            onDismissDubbingReadyBanner = viewModel::dismissManualDubbingReadyBanner,
         )
     }
 

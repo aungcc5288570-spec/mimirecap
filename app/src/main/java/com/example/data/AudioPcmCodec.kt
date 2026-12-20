@@ -280,7 +280,7 @@ object AndroidAudioCodecHelper {
                     parsed.samplesMono
                 }
                 if (climaxRiserIntroMs > 0L) {
-                    val introPadSamples = ((climaxRiserIntroMs / 1000.0) * targetRate).toInt().coerceAtLeast(0)
+                    val introPadSamples = AvSyncClock.msToSampleIndex(climaxRiserIntroMs, targetRate)
                     ShortArray(introPadSamples + rawMono.size).also { padded ->
                         System.arraycopy(rawMono, 0, padded, introPadSamples, rawMono.size)
                     }
@@ -305,9 +305,10 @@ object AndroidAudioCodecHelper {
         val hasVoiceAudio = voiceOverPcm != null && voiceOverPcm.isNotEmpty()
         if (!hasOriginalAudio && !hasBgmAudio && !hasVoiceAudio && !hasClimaxRiser) return@withContext false
 
-        val fallbackOriginalSamples = ((timelineDurationMs.coerceAtLeast(1_000L) / 1000.0) * targetRate)
-            .toInt()
-            .coerceAtLeast(1)
+        val fallbackOriginalSamples = AvSyncClock.msToSampleIndex(
+            timelineDurationMs.coerceAtLeast(1_000L),
+            targetRate,
+        ).coerceAtLeast(1)
         val normalizedOrig = originalPcm ?: ShortArray(fallbackOriginalSamples)
 
         val cueWindows = subtitleCues.map { it.startMs..it.endMs }
@@ -516,7 +517,7 @@ object AndroidAudioCodecHelper {
                     val inBuf = encoder.getInputBuffer(inIdx) ?: continue
                     inBuf.clear()
                     if (sampleCursor >= monoSamples.size) {
-                        val ptsUs = (samplesFed * 1_000_000L) / sampleRate
+                        val ptsUs = AvSyncClock.sampleIndexToPtsUs(samplesFed, sampleRate)
                         encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
@@ -532,7 +533,7 @@ object AndroidAudioCodecHelper {
                             scratchChunk[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
                         }
                         inBuf.put(scratchChunk, 0, byteLen)
-                        val ptsUs = (samplesFed * 1_000_000L) / sampleRate
+                        val ptsUs = AvSyncClock.sampleIndexToPtsUs(samplesFed, sampleRate)
                         encoder.queueInputBuffer(inIdx, 0, byteLen, ptsUs, 0)
                         sampleCursor += count
                         samplesFed += count
@@ -615,20 +616,42 @@ object AndroidAudioCodecHelper {
             } else {
                 1024 * 1024
             }
-            val videoBuf = ByteBuffer.allocate(maxSampleSize)
+            val frameDurationUs = AvSyncClock.extractFrameDurationUs(sourceVideoFormat)
+            val videoBuf = ByteBuffer.allocateDirect(maxSampleSize)
             val videoInfo = MediaCodec.BufferInfo()
+            var firstVideoPtsUs = -1L
+            var lastWrittenVideoPtsUs = -1L
             while (true) {
+                videoBuf.clear()
                 videoInfo.offset = 0
                 videoInfo.size = extractor.readSampleData(videoBuf, 0)
                 if (videoInfo.size < 0) break
-                videoInfo.presentationTimeUs = extractor.sampleTime
+                val rawPtsUs = extractor.sampleTime.coerceAtLeast(0L)
+                if (firstVideoPtsUs < 0L) firstVideoPtsUs = rawPtsUs
+                val rebasedPts = AvSyncClock.rebasePtsToZero(rawPtsUs, firstVideoPtsUs)
+                val safePts = AvSyncClock.computeMonotonicPts(rebasedPts, lastWrittenVideoPtsUs, frameDurationUs)
+                videoInfo.presentationTimeUs = safePts
                 videoInfo.flags = mapFlags(extractor.sampleFlags)
+                videoBuf.limit(videoInfo.size)
                 muxer.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
+                lastWrittenVideoPtsUs = safePts
                 extractor.advance()
             }
 
+            var firstAudioPtsUs = -1L
+            var lastWrittenAudioPtsUs = -1L
             encodedPackets.forEach { (bytes, info) ->
                 if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                    val rawPts = info.presentationTimeUs.coerceAtLeast(0L)
+                    if (firstAudioPtsUs < 0L) firstAudioPtsUs = rawPts
+                    val alignedPts = AvSyncClock.rebasePtsToZero(rawPts, firstAudioPtsUs)
+                    val safeAudioPts = if (lastWrittenAudioPtsUs < 0L || alignedPts > lastWrittenAudioPtsUs) {
+                        alignedPts
+                    } else {
+                        lastWrittenAudioPtsUs + 1L
+                    }
+                    info.presentationTimeUs = safeAudioPts
+                    lastWrittenAudioPtsUs = safeAudioPts
                     muxer.writeSampleData(muxAudioTrack, ByteBuffer.wrap(bytes), info)
                 }
             }

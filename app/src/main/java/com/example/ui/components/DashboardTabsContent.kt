@@ -103,6 +103,7 @@ import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePreset
 import com.example.model.ProjectDraft
+import com.example.model.SavedLongVideoSession
 import com.example.model.VoiceCloneUiState
 import com.example.ui.theme.CrimsonErrorDark
 import com.example.ui.theme.EmeraldSuccessDark
@@ -188,6 +189,8 @@ fun ToolsDirectoryTab(
     onOpenTextToVoice: () -> Unit = { onSelectTool(DashboardTool.DUBBING) },
     onOpenManualAi: () -> Unit = {},
     onOpenComicPdfRecap: () -> Unit = {},
+    savedLongVideoSessions: List<SavedLongVideoSession> = emptyList(),
+    onResumeLongVideoSession: (SavedLongVideoSession) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -443,6 +446,51 @@ fun ToolsDirectoryTab(
                         tint = Gold400,
                         modifier = Modifier.size(18.dp),
                     )
+                }
+            }
+        }
+
+        val resumableSessions = savedLongVideoSessions.filter { it.hasRemainingParts }.take(3)
+        if (resumableSessions.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                resumableSessions.forEach { session ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PurpleTintDark.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, PurpleAccent400.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { onResumeLongVideoSession(session) }
+                            .testTag("tools_resume_long_video_${session.id}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tools_resume_long_video_pill, session.title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PureWhite,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = Gold300,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -912,6 +960,7 @@ fun AccountTab(
     onUpdateOpenAiActingStyle: (String) -> Unit = {},
     onToggleNeuralAutoFallback: (Boolean) -> Unit = {},
     onSelectEdgeVoice: (String) -> Unit = {},
+    onActivateEdgeThihaForRecaps: (() -> Unit)? = null,
     onSelectGeminiTtsModel: (GeminiTtsModelOption) -> Unit = {},
     onSelectGeminiVoice: (String) -> Unit = {},
     onUpdateGeminiActingStyle: (String) -> Unit = {},
@@ -1302,6 +1351,7 @@ fun AccountTab(
             onUpdateOpenAiStyle = onUpdateOpenAiActingStyle,
             onToggleAutoFallback = onToggleNeuralAutoFallback,
             onSelectEdgeVoice = onSelectEdgeVoice,
+            onActivateEdgeThihaForRecaps = onActivateEdgeThihaForRecaps,
             onSelectGeminiTtsModel = onSelectGeminiTtsModel,
             onSelectGeminiVoice = onSelectGeminiVoice,
             onUpdateGeminiActingStyle = onUpdateGeminiActingStyle,
@@ -2484,6 +2534,30 @@ private fun AssemblyMultiKeyPoolSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate400,
             )
+
+            Surface(
+                color = if (readyCount > 0) EmeraldTintDark else PurpleCardElevated,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (readyCount > 0) EmeraldSuccessDark.copy(alpha = 0.65f) else PurpleBorder,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("assembly_recap_connected_badge"),
+            ) {
+                Text(
+                    text = if (readyCount > 0) {
+                        stringResource(R.string.assembly_recap_connected_badge)
+                    } else {
+                        stringResource(R.string.assembly_recap_connect_hint)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (readyCount > 0) FontWeight.Bold else FontWeight.Normal,
+                    color = if (readyCount > 0) EmeraldSuccessDark else Gold300,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                )
+            }
 
             // Quick 6-Slot Status Selector & Limit Reset Strip
             Row(

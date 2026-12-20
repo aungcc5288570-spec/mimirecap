@@ -216,14 +216,18 @@ object ChunkedTimelineRenderEngine {
                     ?.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE),
             ).maxOrNull()?.coerceAtLeast(512 * 1024) ?: (2 * 1024 * 1024)
 
+            val frameDurationUs = AvSyncClock.extractFrameDurationUs(firstVideoFmt)
             val buffer = ByteBuffer.allocateDirect(maxBufSize)
             val bufferInfo = MediaCodec.BufferInfo()
             var ptsOffsetUs = 0L
+            var lastWrittenVideoPtsUs = -1L
+            var lastWrittenAudioPtsUs = -1L
 
             validFiles.forEachIndexed { segIdx, segFile ->
                 coroutineContext.ensureActive()
                 val extractor = MediaExtractor()
-                var maxSegPtsUs = 0L
+                var maxSegVideoPtsUs = 0L
+                var maxSegAudioPtsUs = 0L
                 try {
                     extractor.setDataSource(segFile.absolutePath)
                     var srcVideo = -1
@@ -236,7 +240,8 @@ object ChunkedTimelineRenderEngine {
                     if (srcVideo >= 0) extractor.selectTrack(srcVideo)
                     if (srcAudio >= 0 && dstAudioTrack >= 0) extractor.selectTrack(srcAudio)
 
-                    var firstSamplePtsUs = -1L
+                    var firstVideoPtsUs = -1L
+                    var firstAudioPtsUs = -1L
                     while (true) {
                         coroutineContext.ensureActive()
                         buffer.clear()
@@ -244,28 +249,50 @@ object ChunkedTimelineRenderEngine {
                         if (sampleSize < 0) break
 
                         val srcTrack = extractor.sampleTrackIndex
-                        val targetTrack = when {
-                            srcTrack == srcVideo -> dstVideoTrack
-                            srcTrack == srcAudio && dstAudioTrack >= 0 -> dstAudioTrack
-                            else -> -1
-                        }
-                        if (targetTrack >= 0) {
+                        val isVideo = srcTrack == srcVideo
+                        val isAudio = srcTrack == srcAudio && dstAudioTrack >= 0
+                        if (isVideo || isAudio) {
                             val rawPts = extractor.sampleTime.coerceAtLeast(0L)
-                            if (firstSamplePtsUs < 0L) firstSamplePtsUs = rawPts
-                            val relPts = (rawPts - firstSamplePtsUs).coerceAtLeast(0L)
-                            if (relPts > maxSegPtsUs) maxSegPtsUs = relPts
+                            val relPts = if (isVideo) {
+                                if (firstVideoPtsUs < 0L) firstVideoPtsUs = rawPts
+                                AvSyncClock.rebasePtsToZero(rawPts, firstVideoPtsUs)
+                            } else {
+                                if (firstAudioPtsUs < 0L) firstAudioPtsUs = rawPts
+                                AvSyncClock.rebasePtsToZero(rawPts, firstAudioPtsUs)
+                            }
+                            val targetTrack = if (isVideo) dstVideoTrack else dstAudioTrack
+                            val candidatePts = ptsOffsetUs + relPts
+                            val finalPts = if (isVideo) {
+                                val monotonic = AvSyncClock.computeMonotonicPts(candidatePts, lastWrittenVideoPtsUs, frameDurationUs)
+                                lastWrittenVideoPtsUs = monotonic
+                                if (relPts > maxSegVideoPtsUs) maxSegVideoPtsUs = relPts
+                                monotonic
+                            } else {
+                                val monotonic = if (lastWrittenAudioPtsUs < 0L || candidatePts > lastWrittenAudioPtsUs) {
+                                    candidatePts
+                                } else {
+                                    lastWrittenAudioPtsUs + 1L
+                                }
+                                lastWrittenAudioPtsUs = monotonic
+                                if (relPts > maxSegAudioPtsUs) maxSegAudioPtsUs = relPts
+                                monotonic
+                            }
 
                             bufferInfo.offset = 0
                             bufferInfo.size = sampleSize
-                            bufferInfo.presentationTimeUs = ptsOffsetUs + relPts
+                            bufferInfo.presentationTimeUs = finalPts
                             bufferInfo.flags = mapExtractorFlagsToCodecFlags(extractor.sampleFlags)
                             buffer.limit(sampleSize)
                             createdMuxer.writeSampleData(targetTrack, buffer, bufferInfo)
                         }
                         extractor.advance()
                     }
-                    // Advance offset by observed duration + 1 frame (~33ms) to preserve strict monotonic PTS
-                    ptsOffsetUs += max(maxSegPtsUs + 33_333L, 33_333L)
+                    // Advance unified offset by longest track duration + exact 1-frame step (zero cumulative chunk drift)
+                    ptsOffsetUs += AvSyncClock.computeSegmentAdvanceUs(
+                        maxVideoPtsUs = maxSegVideoPtsUs,
+                        maxAudioPtsUs = maxSegAudioPtsUs,
+                        frameDurationUs = frameDurationUs,
+                    )
                 } finally {
                     runCatching { extractor.release() }
                 }

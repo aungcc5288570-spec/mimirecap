@@ -58,7 +58,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -190,7 +194,11 @@ fun VoiceBatchStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.voice_batch_screen_title),
+                        text = if (state.isDubbingMode) {
+                            stringResource(R.string.voice_batch_dubbing_title)
+                        } else {
+                            stringResource(R.string.voice_batch_screen_title)
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = PureWhite,
@@ -209,32 +217,75 @@ fun VoiceBatchStudioScreen(
                     )
                 }
 
-                Surface(
-                    color = if (state.allCompleted) EmeraldTintDark else PurpleCardElevated,
-                    shape = CircleShape,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (state.allCompleted) EmeraldSuccessDark else PurpleBorder,
-                    ),
-                    modifier = Modifier.testTag("voice_batch_progress_badge"),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.voice_batch_done_badge,
-                            state.completedCount,
-                            state.totalCount,
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (state.allCompleted) EmeraldSuccessDark else PureWhite,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                var showHowToDialog by remember { mutableStateOf(false) }
+                if (showHowToDialog) {
+                    HowToUseGuideDialog(
+                        title = stringResource(R.string.voice_batch_how_to_title),
+                        body = stringResource(R.string.voice_batch_how_to_body),
+                        onDismiss = { showHowToDialog = false },
                     )
+                }
+                androidx.compose.material3.IconButton(
+                    onClick = { showHowToDialog = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_batch_how_to_use_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = stringResource(R.string.how_to_use_btn),
+                        tint = Gold300,
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Surface(
+                        color = if (state.allCompleted) EmeraldTintDark else PurpleCardElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (state.allCompleted) EmeraldSuccessDark else PurpleBorder,
+                        ),
+                        modifier = Modifier.testTag("voice_batch_progress_badge"),
+                    ) {
+                        Text(
+                            text = if (state.isDubbingMode) {
+                                stringResource(
+                                    R.string.voice_batch_dubbing_done_badge,
+                                    state.completedCount,
+                                    state.totalCount,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.voice_batch_done_badge,
+                                    state.completedCount,
+                                    state.totalCount,
+                                )
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.allCompleted) EmeraldSuccessDark else PureWhite,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (state.isDubbingMode) {
+                        Text(
+                            text = "${state.progressPercent}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.allCompleted) EmeraldSuccessDark else Gold300,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
                 }
             }
 
             LinearProgressIndicator(
                 progress = { animatedProgress },
-                color = if (state.allCompleted) EmeraldSuccessDark else PurpleAccent400,
+                color = if (state.allCompleted) EmeraldSuccessDark else if (state.isDubbingMode) Gold400 else PurpleAccent400,
                 trackColor = PurpleCardSurface,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -267,15 +318,40 @@ fun VoiceBatchStudioScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     val activeNum = (state.activeGeneratingIndex ?: 0) + 1
                     Text(
-                        text = stringResource(
-                            R.string.voice_batch_stop_all_btn,
-                            activeNum,
-                            state.totalCount.coerceAtLeast(1),
-                        ),
+                        text = if (state.isDubbingMode) {
+                            stringResource(R.string.voice_batch_pause_btn)
+                        } else {
+                            stringResource(
+                                R.string.voice_batch_stop_all_btn,
+                                activeNum,
+                                state.totalCount.coerceAtLeast(1),
+                            )
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = PureWhite,
                     )
+                }
+                if (state.isDubbingMode && state.activeGeneratingIndex != null) {
+                    Surface(
+                        color = Gold400.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_batch_active_line_banner"),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.voice_batch_active_line_banner,
+                                state.activeGeneratingIndex + 1,
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
                 }
             } else if (state.allCompleted) {
                 Button(
@@ -303,7 +379,11 @@ fun VoiceBatchStudioScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                     }
                     Text(
-                        text = stringResource(R.string.voice_batch_open_editor_btn),
+                        text = if (state.isMergingFinalWav) {
+                            stringResource(R.string.voice_batch_preparing_editor_btn)
+                        } else {
+                            stringResource(R.string.voice_batch_open_editor_btn)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -332,13 +412,16 @@ fun VoiceBatchStudioScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (state.completedCount > 0) {
-                            stringResource(
-                                R.string.voice_batch_continue_all_btn,
-                                state.totalCount - state.completedCount,
-                            )
-                        } else {
-                            stringResource(R.string.voice_batch_generate_all_btn)
+                        text = when {
+                            state.isDubbingMode && state.completedCount == 0 ->
+                                stringResource(R.string.voice_batch_auto_generate_btn)
+                            state.completedCount > 0 ->
+                                stringResource(
+                                    R.string.voice_batch_continue_all_btn,
+                                    state.totalCount - state.completedCount,
+                                )
+                            else ->
+                                stringResource(R.string.voice_batch_generate_all_btn)
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -598,6 +681,7 @@ fun VoiceBatchStudioScreen(
                 ) { item ->
                     VoiceBatchCueCard(
                         item = item,
+                        isDubbingMode = state.isDubbingMode,
                         isPlaying = state.playingCueIndex == item.index,
                         isBusyGlobal = state.isGeneratingAll && state.activeGeneratingIndex != item.index,
                         onEditClick = { onStartEditCue(item.index) },
@@ -616,6 +700,7 @@ fun VoiceBatchStudioScreen(
 @Composable
 private fun VoiceBatchCueCard(
     item: VoiceCueItemState,
+    isDubbingMode: Boolean = false,
     isPlaying: Boolean,
     isBusyGlobal: Boolean,
     onEditClick: () -> Unit,
@@ -741,16 +826,17 @@ private fun VoiceBatchCueCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (item.isReady) {
+                    val useGoldListen = isPlaying || isDubbingMode
                     OutlinedButton(
                         onClick = onPlayOrStopClick,
                         shape = CircleShape,
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (isPlaying) Gold400 else EmeraldSuccessDark.copy(alpha = 0.65f),
+                            color = if (useGoldListen) Gold400 else EmeraldSuccessDark.copy(alpha = 0.65f),
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isPlaying) Gold400 else Color.Transparent,
-                            contentColor = if (isPlaying) Obsidian950 else PureWhite,
+                            containerColor = if (useGoldListen) Gold400 else Color.Transparent,
+                            contentColor = if (useGoldListen) Obsidian950 else PureWhite,
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
@@ -760,7 +846,7 @@ private fun VoiceBatchCueCard(
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = if (isPlaying) Obsidian950 else PureWhite,
+                            tint = if (useGoldListen) Obsidian950 else PureWhite,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(5.dp))
@@ -771,8 +857,8 @@ private fun VoiceBatchCueCard(
                                 stringResource(R.string.voice_batch_listen_btn)
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isPlaying) Obsidian950 else PureWhite,
+                            fontWeight = FontWeight.Bold,
+                            color = if (useGoldListen) Obsidian950 else PureWhite,
                         )
                     }
                 }
@@ -844,9 +930,17 @@ private fun VoiceBatchCueCard(
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = when (item.status) {
-                                VoiceCueGenStatus.GENERATING -> stringResource(R.string.voice_batch_generating_line_btn)
+                                VoiceCueGenStatus.GENERATING -> if (isDubbingMode) {
+                                    stringResource(R.string.voice_batch_line_generating_label)
+                                } else {
+                                    stringResource(R.string.voice_batch_generating_line_btn)
+                                }
                                 VoiceCueGenStatus.ERROR -> stringResource(R.string.voice_batch_retry_line_btn)
-                                else -> stringResource(R.string.voice_batch_gen_line_btn)
+                                else -> if (isDubbingMode) {
+                                    stringResource(R.string.voice_batch_gen_line_dubbing_btn)
+                                } else {
+                                    stringResource(R.string.voice_batch_gen_line_btn)
+                                }
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,

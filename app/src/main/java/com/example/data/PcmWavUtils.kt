@@ -627,14 +627,14 @@ object PcmWavUtils {
         sampleRate: Int,
         segmentBuffers: List<Pair<SyncedSegmentPlan, ShortArray>>,
     ): ShortArray {
-        val totalSamples = max(1, ((totalDurationMs / 1000.0) * sampleRate).roundToInt())
+        val totalSamples = max(1, AvSyncClock.msToSampleIndex(totalDurationMs, sampleRate))
         val output = IntArray(totalSamples)
         val fadeSamples = (sampleRate * 0.025).roundToInt().coerceAtLeast(1)
 
         segmentBuffers.forEach { (plan, rawSegment) ->
             if (rawSegment.isEmpty()) return@forEach
-            val startSample = ((plan.syncedStartMs / 1000.0) * sampleRate).roundToInt().coerceIn(0, totalSamples - 1)
-            val slotEndSample = ((plan.syncedEndMs / 1000.0) * sampleRate).roundToInt().coerceIn(startSample + 1, totalSamples)
+            val startSample = AvSyncClock.msToSampleIndex(plan.syncedStartMs, sampleRate).coerceIn(0, totalSamples - 1)
+            val slotEndSample = AvSyncClock.msToSampleIndex(plan.syncedEndMs, sampleRate).coerceIn(startSample + 1, totalSamples)
             val maxWriteSamples = min(rawSegment.size, slotEndSample - startSample)
 
             for (i in 0 until maxWriteSamples) {

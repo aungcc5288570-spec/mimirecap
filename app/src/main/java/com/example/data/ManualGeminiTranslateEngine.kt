@@ -299,6 +299,51 @@ object ManualGeminiTranslateEngine {
         } else {
             SpeakerContextAnalysis()
         }
+
+        if (toolUsed == DashboardTool.DUBBING && promptPreset != ManualAiPromptPreset.HOOK_TITLES) {
+            val firstId = if (totalChunks > 1) 1 else (sourceLines.firstOrNull()?.lineNumber ?: 1)
+            val lastId = if (totalChunks > 1) lineCount else (sourceLines.lastOrNull()?.lineNumber ?: lineCount)
+            val cleanGlossary = characterBibleNotes.trim()
+            return buildString {
+                append("Task: Dubbing into $langLabel, part ${chunkIndex + 1}/$totalChunks (IDs $firstId-$lastId), source language auto-detect.\n")
+                if (sourceTitle.isNotBlank()) {
+                    append("Title: \"$sourceTitle\"\n")
+                }
+                if (speakerAnalysis.hasSpeakerContext) {
+                    append("${speakerAnalysis.promptDirective}\n")
+                }
+                if (cleanGlossary.isNotEmpty()) {
+                    append("Character Glossary (keep names & pronouns consistent):\n$cleanGlossary\n")
+                }
+                append("Rules:\n")
+                append("1) Translate EVERY line naturally for spoken $langLabel dubbing, matching each Duration pacing tightly so the voice fits on time.\n")
+                append("2) Keep the EXACT count of $lineCount items (IDs $firstId to $lastId) — do NOT merge, skip, or reorder.\n")
+                append("3) Output ONLY a valid JSON array using this exact schema (no markdown explanation):\n")
+                append("[{\"id\":$firstId,\"text\":\"...\"},{\"id\":${(firstId + 1).coerceAtMost(lastId)},\"text\":\"...\"}]\n\n")
+                sourceLines.forEachIndexed { localIdx, line ->
+                    val displayId = if (totalChunks > 1) localIdx + 1 else line.lineNumber
+                    val durMs = if (line.startMs != null && line.endMs != null && line.endMs > line.startMs) {
+                        line.endMs - line.startMs
+                    } else {
+                        2_500L
+                    }
+                    val durSec = String.format(java.util.Locale.US, "%.1f", durMs / 1000.0)
+                    val speakerTag = line.speakerLabel?.takeIf { includeSpeakerContext && it.isNotBlank() }
+                        ?.let { sp ->
+                            val trimmed = line.text.trimStart()
+                            if (trimmed.startsWith("[$sp]", ignoreCase = true) ||
+                                trimmed.startsWith("$sp:", ignoreCase = true)
+                            ) {
+                                ""
+                            } else {
+                                "[$sp] "
+                            }
+                        }.orEmpty()
+                    append("ID: $displayId | Duration: ${durSec}s | Text: $speakerTag${line.text}\n")
+                }
+            }.trimEnd()
+        }
+
         val modeDesc = when (promptPreset) {
             ManualAiPromptPreset.RECAP ->
                 "natural storytelling spoken-style $langLabel movie/story recap (${narrativeTone.shortLabel} tone)"
@@ -433,7 +478,11 @@ object ManualGeminiTranslateEngine {
         }
 
         val unfenced = stripCodeFences(trimmed)
-        val jsonBlock = extractBalancedJsonObject(unfenced)
+        val firstObjIdx = unfenced.indexOf('{')
+        val firstArrIdx = unfenced.indexOf('[')
+        val preferTopLevelArray = firstArrIdx >= 0 && (firstObjIdx < 0 || firstArrIdx < firstObjIdx)
+        val jsonArrayBlock = if (preferTopLevelArray) extractBalancedJsonArray(unfenced) else null
+        val jsonBlock = if (jsonArrayBlock == null) extractBalancedJsonObject(unfenced) else null
 
         var extractedTitle: String? = null
         var extractedTitles: List<String> = emptyList()
@@ -442,7 +491,14 @@ object ManualGeminiTranslateEngine {
         var jsonLines: List<String> = emptyList()
         var isJsonDetected = false
 
-        if (jsonBlock != null) {
+        if (jsonArrayBlock != null) {
+            val arrayParsed = parseJsonArrayLinesSafely(jsonArrayBlock)
+            if (arrayParsed.isNotEmpty()) {
+                isJsonDetected = true
+                jsonLines = arrayParsed
+            }
+        }
+        if (jsonLines.isEmpty() && jsonBlock != null) {
             val jsonParsed = parseJsonFieldsSafely(jsonBlock)
             isJsonDetected = jsonParsed.validJson
             extractedTitle = jsonParsed.title
@@ -453,10 +509,10 @@ object ManualGeminiTranslateEngine {
         }
 
         // If JSON had metadata only (no "lines" array inside), parse remaining text outside the JSON block
-        val remainingTextOutsideJson = if (jsonBlock != null) {
-            unfenced.replace(jsonBlock, "").trim()
-        } else {
-            unfenced
+        val remainingTextOutsideJson = when {
+            jsonArrayBlock != null -> unfenced.replace(jsonArrayBlock, "").trim()
+            jsonBlock != null -> unfenced.replace(jsonBlock, "").trim()
+            else -> unfenced
         }
 
         val resolvedLines: List<String> = when {
@@ -909,8 +965,76 @@ object ManualGeminiTranslateEngine {
         }
     }
 
-    private fun extractBalancedJsonObject(src: String): String? {
-        val start = src.indexOf('{')
+    private fun parseJsonArrayLinesSafely(jsonArrayText: String): List<String> {
+        val viaOrgJson = runCatching {
+            val arr = JSONArray(jsonArrayText)
+            val keyed = mutableListOf<Triple<Int?, Int, String>>()
+            for (i in 0 until arr.length()) {
+                when (val item = arr.opt(i)) {
+                    is JSONObject -> {
+                        val idVal = if (item.has("id") && !item.isNull("id")) {
+                            item.optInt("id", -1).takeIf { it >= 0 }
+                        } else {
+                            null
+                        }
+                        val itemText = listOf("text", "translation", "translated", "burmese", "line", "content", "mm")
+                            .firstNotNullOfOrNull { k ->
+                                item.optString(k, "").trim().takeIf { it.isNotEmpty() }
+                            }
+                        if (!itemText.isNullOrEmpty()) {
+                            keyed += Triple(idVal, i, itemText)
+                        }
+                    }
+                    is String -> {
+                        val t = item.trim()
+                        if (t.isNotEmpty()) keyed += Triple(null, i, t)
+                    }
+                }
+            }
+            if (keyed.isEmpty()) return@runCatching emptyList()
+            val allHaveIds = keyed.all { it.first != null }
+            val ordered = if (allHaveIds) {
+                keyed.sortedWith(compareBy({ it.first ?: Int.MAX_VALUE }, { it.second }))
+            } else {
+                keyed
+            }
+            ordered.map { it.third }
+        }.getOrNull()
+        if (!viaOrgJson.isNullOrEmpty()) return viaOrgJson
+
+        // Fallback regex parser for JVM unit tests (where org.json can be stubbed) or minor trailing commas
+        val objectRegex = Regex("""\{([\s\S]*?)\}""")
+        val keyedFallback = mutableListOf<Triple<Int?, Int, String>>()
+        objectRegex.findAll(jsonArrayText).forEachIndexed { idx, match ->
+            val body = match.groupValues[1]
+            val idVal = Regex(""""id"\s*:\s*(\d+)""").find(body)
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val textVal = Regex(""""(?:text|translation|translated|burmese|line|content|mm)"\s*:\s*"((?:\\.|[^"\\])*)"""")
+                .find(body)?.groupValues?.getOrNull(1)?.let { unescapeJson(it).trim() }
+            if (!textVal.isNullOrEmpty()) {
+                keyedFallback += Triple(idVal, idx, textVal)
+            }
+        }
+        if (keyedFallback.isNotEmpty()) {
+            val allHaveIds = keyedFallback.all { it.first != null }
+            val ordered = if (allHaveIds) {
+                keyedFallback.sortedWith(compareBy({ it.first ?: Int.MAX_VALUE }, { it.second }))
+            } else {
+                keyedFallback
+            }
+            return ordered.map { it.third }
+        }
+        return emptyList()
+    }
+
+    private fun extractBalancedJsonArray(src: String): String? =
+        extractBalancedContainer(src, openChar = '[', closeChar = ']')
+
+    private fun extractBalancedJsonObject(src: String): String? =
+        extractBalancedContainer(src, openChar = '{', closeChar = '}')
+
+    private fun extractBalancedContainer(src: String, openChar: Char, closeChar: Char): String? {
+        val start = src.indexOf(openChar)
         if (start < 0) return null
         var depth = 0
         var inStr = false
@@ -928,8 +1052,8 @@ object ManualGeminiTranslateEngine {
             } else {
                 when (ch) {
                     '"' -> inStr = true
-                    '{' -> depth++
-                    '}' -> {
+                    openChar -> depth++
+                    closeChar -> {
                         depth--
                         if (depth == 0) return src.substring(start, i + 1)
                     }

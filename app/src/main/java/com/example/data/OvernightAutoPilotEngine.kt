@@ -8,6 +8,9 @@ import com.example.model.BatchQueueItem
 import com.example.model.BatchQueueItemStatus
 import com.example.model.BatchQueueSourceKind
 import com.example.model.CapCutCaptionPreset
+import com.example.model.DashboardTool
+import com.example.model.RecapResult
+import com.example.model.RecapTargetLanguage
 import com.example.model.SelectedVideoInfo
 import java.io.File
 import java.util.UUID
@@ -95,6 +98,36 @@ object OvernightAutoPilotEngine {
         }
     }.trim()
 
+    /**
+     * Converts a pre-attached `.srt` / Manual AI script directly into a [RecapResult]
+     * with ZERO Gemini API calls and ZERO quota consumption.
+     */
+    fun buildRecapFromAttachedSrt(
+        title: String,
+        durationMs: Long,
+        srtContent: String,
+        language: RecapTargetLanguage,
+        toolMode: DashboardTool,
+    ): RecapResult? {
+        val cues = runCatching {
+            ExternalSrtImporter.parseSubtitleFile(rawContent = srtContent, fileName = "$title.srt").cues
+        }.getOrDefault(emptyList()).filter { it.text.isNotBlank() }
+        if (cues.isEmpty()) return null
+        val paragraphs = cues.map { it.text.trim() }
+        val resolvedDurationMs = maxOf(durationMs, cues.lastOrNull()?.endMs ?: 0L, 1_000L)
+        val cleanTitle = title.ifBlank { "Offline Queue Recap" }
+        return RecapResult(
+            sourceTitle = cleanTitle,
+            durationMs = resolvedDurationMs,
+            paragraphs = paragraphs,
+            srtCues = cues,
+            srtContent = SrtFormatter.renderSrt(cues),
+            isDemoOutput = false,
+            toolUsed = toolMode,
+            targetLanguage = language,
+        )
+    }
+
     fun saveQueueState(
         rootDir: File,
         items: List<BatchQueueItem>,
@@ -130,6 +163,8 @@ object OvernightAutoPilotEngine {
     }
 
     private fun serializeConfig(config: BatchQueueConfig): Map<String, Any?> = linkedMapOf(
+        "zeroQuotaOfflineMode" to config.zeroQuotaOfflineMode,
+        "autoRetryTransientOnce" to config.autoRetryTransientOnce,
         "autoClimaxIntro" to config.autoClimaxIntro,
         "autoKenBurnsZoom" to config.autoKenBurnsZoom,
         "autoDetectHardsub" to config.autoDetectHardsub,
@@ -148,6 +183,8 @@ object OvernightAutoPilotEngine {
             CapCutCaptionPreset.valueOf(obj.stringOrDefault("karaokePreset", CapCutCaptionPreset.VIRAL_KARAOKE_PILL.name))
         }.getOrDefault(CapCutCaptionPreset.VIRAL_KARAOKE_PILL)
         return BatchQueueConfig(
+            zeroQuotaOfflineMode = obj.booleanOrDefault("zeroQuotaOfflineMode", true),
+            autoRetryTransientOnce = obj.booleanOrDefault("autoRetryTransientOnce", true),
             autoClimaxIntro = obj.booleanOrDefault("autoClimaxIntro", true),
             autoKenBurnsZoom = obj.booleanOrDefault("autoKenBurnsZoom", true),
             autoDetectHardsub = obj.booleanOrDefault("autoDetectHardsub", true),
@@ -192,6 +229,7 @@ object OvernightAutoPilotEngine {
             "thumbnailSavedToGallery" to item.thumbnailSavedToGallery,
             "socialKitCopyText" to (item.socialKitCopyText ?: ""),
             "splitPartCount" to item.splitPartCount,
+            "attachedSrtContent" to (item.attachedSrtContent ?: ""),
         )
     }
 
@@ -273,6 +311,7 @@ object OvernightAutoPilotEngine {
             thumbnailSavedToGallery = obj.booleanOrDefault("thumbnailSavedToGallery", false),
             socialKitCopyText = obj.stringOrDefault("socialKitCopyText").takeIf { it.isNotBlank() },
             splitPartCount = obj.intOrDefault("splitPartCount", 0),
+            attachedSrtContent = obj.stringOrDefault("attachedSrtContent").takeIf { it.isNotBlank() },
         )
     }
 

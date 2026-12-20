@@ -108,4 +108,19 @@ class VoiceBatchStudioModelsTest {
         assertEquals("09:50–10:00", formatVoiceCueRange(590_000L, 600_000L))
         assertEquals("1:20:00–1:30:00", formatVoiceCueRange(4_800_000L, 5_400_000L))
     }
+
+    @Test
+    fun progressPercent_andDubbingMode_workCorrectly() {
+        val items = makeItems(4).mapIndexed { idx, item ->
+            if (idx < 3) item.copy(status = VoiceCueGenStatus.READY, audioFilePath = "/tmp/$idx.wav")
+            else item
+        }
+        val defaultState = VoiceBatchStudioState(items = items)
+        assertFalse(defaultState.isDubbingMode)
+        assertEquals(75, defaultState.progressPercent)
+
+        val dubbingState = defaultState.copy(isDubbingMode = true)
+        assertTrue(dubbingState.isDubbingMode)
+        assertEquals(75, dubbingState.progressPercent)
+    }
 }
