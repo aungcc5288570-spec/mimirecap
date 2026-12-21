@@ -346,13 +346,52 @@ object AndroidAudioCodecHelper {
             baseMixed
         }
 
+        val renderedVideoDurationMs = runCatching {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(renderedVideoFile.absolutePath)
+                retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull() ?: timelineDurationMs
+
+        val syncedPcm = if (renderedVideoDurationMs > 0L) {
+            normalizePcmLengthToDurationMs(
+                pcm = mixedPcm,
+                sampleRate = targetRate,
+                targetDurationMs = renderedVideoDurationMs,
+            )
+        } else {
+            mixedPcm
+        }
+
         muxLosslessVideoWithMixedPcm(
             sourceVideoFile = renderedVideoFile,
-            mixedMonoPcm = mixedPcm,
+            mixedMonoPcm = syncedPcm,
             sampleRate = targetRate,
             outputFile = outputFile,
         )
         true
+    }
+
+    /**
+     * Trims excess tail samples or pads trailing silence so mixed PCM audio matches
+     * the target video duration exactly, preventing container/track duration drift.
+     */
+    fun normalizePcmLengthToDurationMs(
+        pcm: ShortArray,
+        sampleRate: Int,
+        targetDurationMs: Long,
+    ): ShortArray {
+        if (sampleRate <= 0 || targetDurationMs <= 0L) return pcm
+        val targetSamples = AvSyncClock.msToSampleIndex(targetDurationMs, sampleRate).coerceAtLeast(1)
+        if (pcm.size == targetSamples) return pcm
+        val normalized = ShortArray(targetSamples)
+        System.arraycopy(pcm, 0, normalized, 0, minOf(pcm.size, targetSamples))
+        return normalized
     }
 
     fun extractAndDecodeAudioToMono(

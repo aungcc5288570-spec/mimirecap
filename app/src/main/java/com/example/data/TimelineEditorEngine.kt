@@ -80,6 +80,71 @@ object TimelineEditorEngine {
         return SplitResult(updated, secondId, true)
     }
 
+    fun insertFreezeFrameAtPlayhead(
+        clips: List<TimelineClip>,
+        playheadMs: Long,
+        freezeDurationMs: Long = 2_000L,
+        freezeImageUri: android.net.Uri? = null,
+        nextClipIdGenerator: () -> String,
+    ): SplitResult {
+        if (clips.isEmpty()) return SplitResult(clips, null, false)
+        val safeFreezeMs = freezeDurationMs.coerceIn(500L, 10_000L)
+        val ranges = computeClipRanges(clips)
+        val totalEnd = ranges.last().timelineEndMs
+        val clampedPlayhead = playheadMs.coerceIn(0L, totalEnd)
+        val targetRange = ranges.firstOrNull { clampedPlayhead in it.timelineStartMs..it.timelineEndMs }
+            ?: ranges.last()
+
+        val clip = targetRange.clip
+        val timelineOffsetInClip = (clampedPlayhead - targetRange.timelineStartMs).coerceAtLeast(0L)
+        val sourceSplitMs = if (clip.isFreezeFrame) {
+            clip.sourceStartMs
+        } else {
+            (clip.sourceStartMs + (timelineOffsetInClip * clip.speed).roundToLong())
+                .coerceIn(clip.sourceStartMs, clip.sourceEndMs)
+        }
+
+        val freezeId = nextClipIdGenerator()
+        val freezeClip = TimelineClip(
+            id = freezeId,
+            label = "Freeze ${(safeFreezeMs / 1000f).let { if (it % 1f == 0f) "${it.toInt()}s" else "%.1fs".format(it) }}",
+            sourceUri = clip.sourceUri,
+            sourceStartMs = 0L,
+            sourceEndMs = safeFreezeMs,
+            speed = 1.0f,
+            isFreezeFrame = true,
+            freezeFrameImageUri = freezeImageUri ?: clip.freezeFrameImageUri,
+        )
+
+        val firstRawMs = sourceSplitMs - clip.sourceStartMs
+        val secondRawMs = clip.sourceEndMs - sourceSplitMs
+
+        val updated = buildList {
+            clips.forEach { current ->
+                if (current.id != clip.id) {
+                    add(current)
+                } else if (clip.isFreezeFrame || firstRawMs < MIN_CLIP_SOURCE_MS) {
+                    add(freezeClip)
+                    add(current)
+                } else if (secondRawMs < MIN_CLIP_SOURCE_MS) {
+                    add(current)
+                    add(freezeClip)
+                } else {
+                    add(current.copy(sourceEndMs = sourceSplitMs))
+                    add(freezeClip)
+                    add(
+                        current.copy(
+                            id = nextClipIdGenerator(),
+                            label = "${current.label} (2)",
+                            sourceStartMs = sourceSplitMs,
+                        )
+                    )
+                }
+            }
+        }
+        return SplitResult(updated, freezeId, true)
+    }
+
     fun deleteClip(
         clips: List<TimelineClip>,
         clipId: String?,

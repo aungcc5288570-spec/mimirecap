@@ -242,6 +242,12 @@ class AudioVideoSyncTest {
             override fun shutdown() {}
         }
 
+        val baseNeuralStore = com.example.data.SharedPreferencesNeuralVoiceStore(app)
+        val testNeuralStore = object : com.example.data.NeuralVoiceStore by baseNeuralStore {
+            override val state: StateFlow<com.example.model.NeuralVoiceConfig> = MutableStateFlow(
+                com.example.model.NeuralVoiceConfig(engine = com.example.model.NeuralVoiceEngineType.DEVICE_TTS)
+            )
+        }
         val viewModel = MiniRecapViewModel(
             application = app,
             repository = PlaceholderRecapAiRepository(),
@@ -250,16 +256,14 @@ class AudioVideoSyncTest {
             watchlistRepository = watchlistRepository,
             apiKeyStore = SharedPreferencesApiKeyStore(app, buildConfigKey = ""),
             videoAudioMuxer = com.example.data.VideoAudioMuxer(app, ioDispatcher = testDispatcher),
-            neuralVoiceStore = com.example.data.SharedPreferencesNeuralVoiceStore(app).apply {
-                selectEngine(com.example.model.NeuralVoiceEngineType.DEVICE_TTS)
-            },
+            neuralVoiceStore = testNeuralStore,
         )
 
         val job1 = backgroundScope.launch { viewModel.syncReport.collect {} }
         val job2 = backgroundScope.launch { viewModel.activeSyncedCue.collect {} }
 
-        viewModel.setInputMode(InputMode.URL)
-        viewModel.updateVideoUrl("https://example.com/sync-clip.mp4")
+        viewModel.setInputMode(InputMode.TEXT)
+        viewModel.updateTextInput("ဒါက စမ်းသပ်ရန် ဇာတ်လမ်းအကျဉ်းချုပ် စာသားဖြစ်ပါသည်။")
         viewModel.startRecap()
         advanceUntilIdle()
 
@@ -278,7 +282,7 @@ class AudioVideoSyncTest {
         advanceUntilIdle()
         assertEquals(1, viewModel.activeSyncedCue.value?.index)
 
-        // Prepare synced voice WAV track
+        // Prepare synced voice WAV track using fake local speaker
         viewModel.prepareSyncedVoicePreview()
         advanceUntilIdle()
         val wavPath = viewModel.syncedVoiceWavPath.value

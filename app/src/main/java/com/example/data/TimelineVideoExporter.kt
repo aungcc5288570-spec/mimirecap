@@ -67,6 +67,7 @@ class TimelineVideoExporter(
         state: TimelineEditorState,
         outputFilePrefix: String = "mini_recap_edited",
         checkpointFingerprint: String? = null,
+        strictDurationSync: Boolean = false,
         onSegmentCheckpointSaved: (segmentIndex: Int, totalSegments: Int, file: File) -> Unit = { _, _, _ -> },
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.Main) {
@@ -169,9 +170,11 @@ class TimelineVideoExporter(
             voiceOverFile != null ||
             state.climaxRiserIntroMs > 0L
 
+        val hasFreezeFrameClips = exportClips.any { it.isFreezeFrame }
+        val useChunkedRender = safetyProfile.useChunkedRendering && !strictDurationSync && !hasFreezeFrameClips
         val videoRenderBudget = if (needsAudioEnvelopePass) 0.78f else 1.0f
 
-        val renderedVideoTemp = if (safetyProfile.useChunkedRendering) {
+        val renderedVideoTemp = if (useChunkedRender) {
             val segments = ChunkedTimelineRenderEngine.splitTimelineIntoSegments(
                 state = normalizedState,
                 segmentDurationMs = safetyProfile.segmentDurationMs,
@@ -282,13 +285,15 @@ class TimelineVideoExporter(
                 watermarkLogoBitmap = watermarkLogoBitmap,
                 maxLongEdgePx = safetyProfile.maxOutputLongEdgePx,
                 upscaleLongEdgePx = upscaleTargetPx,
+                forceContinuousAudioTrack = strictDurationSync || hasFreezeFrameClips,
             )
             runTransformer(
                 composition = compo,
                 outputFile = target,
                 targetBitrateBps = encoderBitrateBps,
                 targetLongEdgePx = upscaleTargetPx,
-                highFramerate60Fps = shield.smooth60FpsEnabled,
+                highFramerate60Fps = if (strictDurationSync) false else shield.smooth60FpsEnabled,
+                keyFrameIntervalSec = if (strictDurationSync) 0.5f else 1.0f,
             ) { p ->
                 onProgress((p * videoRenderBudget).coerceIn(0f, videoRenderBudget))
             }
@@ -332,6 +337,7 @@ class TimelineVideoExporter(
         watermarkLogoBitmap: Bitmap?,
         maxLongEdgePx: Int,
         upscaleLongEdgePx: Int = 0,
+        forceContinuousAudioTrack: Boolean = false,
     ): Composition {
         val validClips = state.clips.filter { it.sourceUri != null }
         val effectiveCapPx = maxOf(maxLongEdgePx, upscaleLongEdgePx)
@@ -361,34 +367,48 @@ class TimelineVideoExporter(
         )
 
         val editedItems = validClips.map { clip ->
-            val mediaItem = MediaItem.Builder()
-                .setUri(clip.sourceUri!!)
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(clip.sourceStartMs.coerceAtLeast(0L))
-                        .setEndPositionMs(clip.sourceEndMs.coerceAtLeast(clip.sourceStartMs + 250L))
-                        .build()
-                )
-                .build()
+            val freezeUri = clip.freezeFrameImageUri
+            if (clip.isFreezeFrame && freezeUri != null) {
+                val durationMs = clip.effectiveDurationMs.coerceAtLeast(500L)
+                val imageItem = MediaItem.Builder()
+                    .setUri(freezeUri)
+                    .setImageDurationMs(durationMs)
+                    .build()
+                EditedMediaItem.Builder(imageItem)
+                    .setFrameRate(30)
+                    .setDurationUs(durationMs * 1_000L)
+                    .setEffects(Effects(emptyList(), listOf<Effect>(canvasFrameEffect)))
+                    .build()
+            } else {
+                val mediaItem = MediaItem.Builder()
+                    .setUri(clip.sourceUri!!)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.sourceStartMs.coerceAtLeast(0L))
+                            .setEndPositionMs(clip.sourceEndMs.coerceAtLeast(clip.sourceStartMs + 250L))
+                            .build()
+                    )
+                    .build()
 
-            val audioProcessors = mutableListOf<AudioProcessor>()
-            val clipVideoEffects = mutableListOf<Effect>(canvasFrameEffect)
+                val audioProcessors = mutableListOf<AudioProcessor>()
+                val clipVideoEffects = mutableListOf<Effect>(canvasFrameEffect)
 
-            if (abs(clip.speed - 1.0f) > 0.01f) {
-                val speed = clip.speed.coerceIn(0.5f, 2.0f)
-                val speedPair = Effects.createExperimentalSpeedChangingEffect(
-                    object : SpeedProvider {
-                        override fun getSpeed(presentationTimeUs: Long): Float = speed
-                        override fun getNextSpeedChangeTimeUs(presentationTimeUs: Long): Long = C.TIME_UNSET
-                    }
-                )
-                audioProcessors.add(speedPair.first)
-                clipVideoEffects.add(speedPair.second)
+                if (abs(clip.speed - 1.0f) > 0.01f) {
+                    val speed = clip.speed.coerceIn(0.5f, 2.0f)
+                    val speedPair = Effects.createExperimentalSpeedChangingEffect(
+                        object : SpeedProvider {
+                            override fun getSpeed(presentationTimeUs: Long): Float = speed
+                            override fun getNextSpeedChangeTimeUs(presentationTimeUs: Long): Long = C.TIME_UNSET
+                        }
+                    )
+                    audioProcessors.add(speedPair.first)
+                    clipVideoEffects.add(speedPair.second)
+                }
+
+                EditedMediaItem.Builder(mediaItem)
+                    .setEffects(Effects(audioProcessors, clipVideoEffects))
+                    .build()
             }
-
-            EditedMediaItem.Builder(mediaItem)
-                .setEffects(Effects(audioProcessors, clipVideoEffects))
-                .build()
         }
 
         val compositionVideoEffects = mutableListOf<Effect>()
@@ -467,7 +487,11 @@ class TimelineVideoExporter(
             compositionVideoEffects.add(OverlayEffect(overlays))
         }
 
-        val sequence = EditedMediaItemSequence.Builder(editedItems).build()
+        val sequenceBuilder = EditedMediaItemSequence.Builder(editedItems)
+        if (forceContinuousAudioTrack || validClips.any { it.isFreezeFrame }) {
+            sequenceBuilder.experimentalSetForceAudioTrack(true)
+        }
+        val sequence = sequenceBuilder.build()
         return Composition.Builder(listOf(sequence))
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
@@ -479,6 +503,7 @@ class TimelineVideoExporter(
         targetBitrateBps: Int = 0,
         targetLongEdgePx: Int = 0,
         highFramerate60Fps: Boolean = false,
+        keyFrameIntervalSec: Float = 1.0f,
         onProgress: (Float) -> Unit,
     ) = suspendCancellableCoroutine<Unit> { continuation ->
         var progressJob: Job? = null
@@ -492,7 +517,7 @@ class TimelineVideoExporter(
         val targetFps = if (highFramerate60Fps) 60 else 30
         val videoSettings = VideoEncoderSettings.Builder()
             .setBitrate(resolvedBitrateBps)
-            .setiFrameIntervalSeconds(1.0f)
+            .setiFrameIntervalSeconds(keyFrameIntervalSec.coerceIn(0.5f, 2.0f))
             .setEncoderPerformanceParameters(targetFps, 0)
             .build()
         val encoderFactory = DefaultEncoderFactory.Builder(context)

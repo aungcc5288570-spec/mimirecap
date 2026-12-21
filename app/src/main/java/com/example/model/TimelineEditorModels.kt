@@ -202,12 +202,18 @@ data class TimelineClip(
     val sourceStartMs: Long,
     val sourceEndMs: Long,
     val speed: Float = 1.0f,
+    val isFreezeFrame: Boolean = false,
+    val freezeFrameImageUri: Uri? = null,
 ) {
     val rawDurationMs: Long
         get() = (sourceEndMs - sourceStartMs).coerceAtLeast(250L)
 
     val effectiveDurationMs: Long
-        get() = (rawDurationMs / speed.coerceIn(0.25f, 4.0f)).roundToLong().coerceAtLeast(250L)
+        get() = if (isFreezeFrame) {
+            rawDurationMs
+        } else {
+            (rawDurationMs / speed.coerceIn(0.25f, 4.0f)).roundToLong().coerceAtLeast(250L)
+        }
 }
 
 data class TimelineClipRange(
@@ -353,6 +359,8 @@ data class TimelineEditorState(
     val retentionBannerDismissed: Boolean = false,
     val keepOriginalFilesConfirmed: Boolean = false,
     val exportResolutionPreset: ExportResolutionPreset = ExportResolutionPreset.FULL_HD_1080P,
+    val exportDurationAudit: com.example.data.ExportDurationAuditResult? = null,
+    val lastExportUsedStrictSync: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {

@@ -1,9 +1,13 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,12 +43,16 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.model.ClonedVoiceEntry
 import com.example.model.VoiceBatchStudioState
 import com.example.model.VoiceCueGenStatus
 import com.example.model.VoiceCueItemState
@@ -115,9 +128,16 @@ fun VoiceBatchStudioScreen(
     onDismissCueEdit: () -> Unit,
     onMergeFinalAudio: () -> Unit,
     onOpenEditor: () -> Unit = {},
+    onStartRecordCue: (Int) -> Unit = {},
+    onStopRecordCue: (Int) -> Unit = {},
+    onSelectClonedVoice: (ClonedVoiceEntry) -> Unit = {},
+    onRegenerateAiCuesForNewVoice: () -> Unit = {},
+    onSaveMergedAudio: () -> Unit = {},
+    onMergeFirstForShare: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
 
     val listState = rememberLazyListState()
     LaunchedEffect(state.safeCurrentPage) {
@@ -294,6 +314,150 @@ fun VoiceBatchStudioScreen(
                     .testTag("voice_batch_progress_bar"),
             )
 
+            // Quick Saved Cloned Voices Switcher Strip
+            if (state.availableClonedVoices.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = null,
+                            tint = Gold300,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.voice_batch_clone_strip_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Gold300,
+                        )
+                    }
+                    val cloneNameCounts = remember(state.availableClonedVoices) {
+                        state.availableClonedVoices.groupingBy { it.name.trim() }.eachCount()
+                    }
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_batch_clone_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = state.availableClonedVoices,
+                            key = { "${it.provider.name}_${it.voiceId}" },
+                        ) { entry ->
+                            val isSelected = entry.voiceId == state.activeVoiceId
+                            val hasDuplicateName = (cloneNameCounts[entry.name.trim()] ?: 0) > 1
+                            val providerTag = if (entry.provider == com.example.model.NeuralVoiceEngineType.EDGE_TTS) {
+                                "Free"
+                            } else {
+                                "11Labs"
+                            }
+                            val displayName = if (hasDuplicateName) {
+                                "${entry.name} · ${entry.voiceId.takeLast(4)}"
+                            } else {
+                                entry.name
+                            }
+                            Surface(
+                                color = if (isSelected) Gold400.copy(alpha = 0.22f) else PurpleCardSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.4.dp else 1.dp,
+                                    color = if (isSelected) Gold400 else PurpleBorder,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !state.isGeneratingAll) {
+                                        onSelectClonedVoice(entry)
+                                    }
+                                    .testTag("voice_batch_clone_chip_${entry.voiceId.takeLast(8)}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Gold300,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Gold300 else PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = providerTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) Gold300.copy(alpha = 0.85f) else Slate400,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = state.voiceChangedNeedsRegen && !state.isGeneratingAll) {
+                        Surface(
+                            color = Gold400.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("voice_batch_clone_changed_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.voice_batch_clone_changed_banner),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Gold300,
+                                )
+                                OutlinedButton(
+                                    onClick = onRegenerateAiCuesForNewVoice,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Gold400),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("voice_batch_regen_ai_clone_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = Gold300,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.voice_batch_regen_ai_for_clone_btn),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Gold300,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Primary Generate All / Stop Button
             if (state.isGeneratingAll) {
                 Button(
@@ -444,85 +608,175 @@ fun VoiceBatchStudioScreen(
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = if (!state.mergedWavPath.isNullOrBlank()) {
-                                Icons.Rounded.CheckCircle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (!state.mergedWavPath.isNullOrBlank()) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.LibraryMusic
+                                },
+                                contentDescription = null,
+                                tint = if (!state.mergedWavPath.isNullOrBlank()) EmeraldSuccessDark else Gold400,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (!state.mergedWavPath.isNullOrBlank()) {
+                                    stringResource(R.string.voice_batch_merged_ready_label)
+                                } else {
+                                    stringResource(
+                                        R.string.voice_batch_merge_hint,
+                                        state.completedCount,
+                                        state.totalCount,
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PureWhite,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state.allCompleted && !state.mergedWavPath.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = onGenerateAll,
+                                    enabled = !state.isMergingFinalWav,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, PurpleBorder),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("voice_batch_regen_all_secondary_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.voice_batch_regen_all_short),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Slate200,
+                                    )
+                                }
                             } else {
-                                Icons.Rounded.LibraryMusic
-                            },
-                            contentDescription = null,
-                            tint = if (!state.mergedWavPath.isNullOrBlank()) EmeraldSuccessDark else Gold400,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = if (!state.mergedWavPath.isNullOrBlank()) {
-                                stringResource(R.string.voice_batch_merged_ready_label)
-                            } else {
-                                stringResource(
-                                    R.string.voice_batch_merge_hint,
-                                    state.completedCount,
-                                    state.totalCount,
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PureWhite,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (state.allCompleted && !state.mergedWavPath.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = onMergeFinalAudio,
+                                    enabled = !state.isMergingFinalWav,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, Gold400),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Obsidian950.copy(alpha = 0.55f),
+                                        contentColor = Gold300,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("voice_batch_merge_audio_btn"),
+                                ) {
+                                    if (state.isMergingFinalWav) {
+                                        CircularProgressIndicator(
+                                            color = Gold400,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.voice_batch_merge_btn),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Gold300,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Direct Save & Share audio buttons (48.dp touch targets)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val saveLabel = stringResource(R.string.voice_batch_save_audio_btn)
+                            val shareLabel = stringResource(R.string.voice_batch_share_audio_btn)
                             OutlinedButton(
-                                onClick = onGenerateAll,
+                                onClick = onSaveMergedAudio,
                                 enabled = !state.isMergingFinalWav,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, PurpleBorder),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Obsidian950.copy(alpha = 0.45f),
+                                    contentColor = PureWhite,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier
+                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .testTag("voice_batch_regen_all_secondary_btn"),
+                                    .testTag("voice_batch_save_audio_btn"),
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = saveLabel,
+                                    tint = Gold300,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.voice_batch_regen_all_short),
+                                    text = saveLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Slate200,
+                                    color = PureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        } else {
                             OutlinedButton(
-                                onClick = onMergeFinalAudio,
+                                onClick = {
+                                    val sharePath = state.mergedMp3Path
+                                        ?.takeIf { File(it).let { f -> f.exists() && f.length() > 128L } }
+                                        ?: state.mergedWavPath
+                                            ?.takeIf { File(it).let { f -> f.exists() && f.length() > 44L } }
+                                    if (sharePath == null) {
+                                        onMergeFirstForShare()
+                                    } else {
+                                        shareMergedVoiceAudioFile(
+                                            context = context,
+                                            filePath = sharePath,
+                                            title = shareLabel,
+                                        )
+                                    }
+                                },
                                 enabled = !state.isMergingFinalWav,
                                 shape = CircleShape,
-                                border = BorderStroke(1.dp, Gold400),
+                                border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = Obsidian950.copy(alpha = 0.55f),
-                                    contentColor = Gold300,
+                                    containerColor = Obsidian950.copy(alpha = 0.45f),
+                                    contentColor = EmeraldSuccessDark,
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier
+                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .testTag("voice_batch_merge_audio_btn"),
+                                    .testTag("voice_batch_share_audio_btn"),
                             ) {
-                                if (state.isMergingFinalWav) {
-                                    CircularProgressIndicator(
-                                        color = Gold400,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else {
-                                    Text(
-                                        text = stringResource(R.string.voice_batch_merge_btn),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Gold300,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = shareLabel,
+                                    tint = EmeraldSuccessDark,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = shareLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldSuccessDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -679,14 +933,25 @@ fun VoiceBatchStudioScreen(
                     items = state.pageItems,
                     key = { it.index },
                 ) { item ->
+                    val isRecordingThisCue = state.recordingCueIndex == item.index
                     VoiceBatchCueCard(
                         item = item,
                         isDubbingMode = state.isDubbingMode,
                         isPlaying = state.playingCueIndex == item.index,
-                        isBusyGlobal = state.isGeneratingAll && state.activeGeneratingIndex != item.index,
+                        isRecording = isRecordingThisCue,
+                        recordingElapsedSec = if (isRecordingThisCue) state.recordingElapsedSec else 0,
+                        isBusyGlobal = (state.isGeneratingAll && state.activeGeneratingIndex != item.index) ||
+                            (state.recordingCueIndex != null && !isRecordingThisCue),
                         onEditClick = { onStartEditCue(item.index) },
                         onGenerateClick = { onGenerateSingleCue(item.index) },
                         onPlayOrStopClick = { onPlayOrStopCue(item.index) },
+                        onRecordToggleClick = {
+                            if (isRecordingThisCue) {
+                                onStopRecordCue(item.index)
+                            } else {
+                                onStartRecordCue(item.index)
+                            }
+                        },
                     )
                 }
                 item {
@@ -697,15 +962,19 @@ fun VoiceBatchStudioScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VoiceBatchCueCard(
     item: VoiceCueItemState,
     isDubbingMode: Boolean = false,
     isPlaying: Boolean,
+    isRecording: Boolean = false,
+    recordingElapsedSec: Int = 0,
     isBusyGlobal: Boolean,
     onEditClick: () -> Unit,
     onGenerateClick: () -> Unit,
     onPlayOrStopClick: () -> Unit,
+    onRecordToggleClick: () -> Unit = {},
 ) {
     val borderColor = when {
         isPlaying -> Gold400
@@ -799,6 +1068,22 @@ private fun VoiceBatchCueCard(
                                 color = EmeraldSuccessDark,
                             )
                         }
+                        if (item.isUserRecorded) {
+                            Surface(
+                                color = EmeraldTintDark,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, EmeraldSuccessDark),
+                                modifier = Modifier.testTag("voice_batch_mic_badge_${item.index}"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.voice_batch_recorded_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldSuccessDark,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -820,10 +1105,10 @@ private fun VoiceBatchCueCard(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (item.isReady) {
                     val useGoldListen = isPlaying || isDubbingMode
@@ -891,7 +1176,45 @@ private fun VoiceBatchCueCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = onRecordToggleClick,
+                    enabled = !isBusyGlobal && item.status != VoiceCueGenStatus.GENERATING,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isRecording) CrimsonErrorDark else Gold400.copy(alpha = 0.7f),
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isRecording) CrimsonTintDark else Obsidian950.copy(alpha = 0.45f),
+                        contentColor = if (isRecording) PureWhite else Gold300,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_batch_record_cue_${item.index}"),
+                ) {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isRecording) {
+                            stringResource(R.string.voice_batch_stop_record_btn, recordingElapsedSec)
+                        } else {
+                            stringResource(R.string.voice_batch_record_own_btn)
+                        },
+                        tint = if (isRecording) PureWhite else Gold300,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (isRecording) {
+                            stringResource(R.string.voice_batch_stop_record_btn, recordingElapsedSec)
+                        } else {
+                            stringResource(R.string.voice_batch_record_own_btn)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isRecording) PureWhite else Gold300,
+                    )
+                }
 
                 if (!item.isReady) {
                     OutlinedButton(
@@ -1073,3 +1396,27 @@ private fun VoiceBatchEditCueDialog(
         }
     }
 }
+
+private fun shareMergedVoiceAudioFile(
+    context: Context,
+    filePath: String,
+    title: String,
+) {
+    val file = File(filePath)
+    if (!file.exists() || file.length() <= 44L) return
+    val mimeType = if (file.name.endsWith(".mp3", ignoreCase = true)) "audio/mpeg" else "audio/wav"
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Mini Recap Voice" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, title.ifBlank { "Share Audio" }).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+}
+

@@ -974,6 +974,12 @@ internal fun FullScreenOverlaysHost(
                 exportProgress = timelineEditorState.exportProgress,
                 resolutionLabel = "${exportSize.width}×${exportSize.height}",
                 durationLabel = com.example.data.SrtFormatter.formatDurationReadable(timelineEditorState.totalDurationMs),
+                durationAudit = timelineEditorState.exportDurationAudit,
+                clipCount = timelineEditorState.clips.size,
+                freezeClipCount = timelineEditorState.clips.count { it.isFreezeFrame },
+                strictSyncRetryUsed = timelineEditorState.lastExportUsedStrictSync,
+                onRetryExport = viewModel::retryExportWithExactSync,
+                onCopyErrorDetails = viewModel::notifyExportDetailsCopied,
                 onCancelExport = viewModel::cancelActiveBackgroundExport,
                 onBackToEditor = viewModel::dismissExportCompleteScreen,
                 onKeepOriginalFiles = viewModel::confirmKeepOriginalFiles,
@@ -994,6 +1000,9 @@ internal fun FullScreenOverlaysHost(
                 onTogglePlay = viewModel::setTimelineEditorPlaying,
                 onSplitAtPlayhead = viewModel::splitTimelineClipAtPlayhead,
                 onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
+                onFreezeFrameAtPlayhead = { viewModel.freezeFrameAtPlayhead() },
+                onApplyAiHook = viewModel::applyAiHookInTimelineEditor,
+                onRemoveAiHook = viewModel::removeAiHookFromTimelineEditor,
                 onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
                 onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
                 onDragSubtitle = viewModel::dragSubtitlePosition,
@@ -1223,6 +1232,36 @@ internal fun FullScreenOverlaysHost(
     }
 
     if (voiceBatchStudioState.isOpen) {
+        val voiceBatchContext = LocalContext.current
+        var pendingRecordCueIndex by remember { mutableStateOf<Int?>(null) }
+        val cueMicPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+            onResult = { granted ->
+                val cueIdx = pendingRecordCueIndex
+                pendingRecordCueIndex = null
+                if (granted && cueIdx != null) {
+                    viewModel.startRecordVoiceBatchCue(cueIdx)
+                } else if (!granted) {
+                    viewModel.notifyVoiceBatchMicPermissionDenied()
+                }
+            },
+        )
+        val saveVoiceBatchWavLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("audio/wav"),
+            onResult = { uri ->
+                if (uri != null) {
+                    viewModel.saveMergedVoiceBatchToUri(uri, preferMp3 = false)
+                }
+            },
+        )
+        val saveVoiceBatchMp3Launcher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("audio/mpeg"),
+            onResult = { uri ->
+                if (uri != null) {
+                    viewModel.saveMergedVoiceBatchToUri(uri, preferMp3 = true)
+                }
+            },
+        )
         VoiceBatchStudioScreen(
             state = voiceBatchStudioState,
             onClose = viewModel::closeVoiceBatchStudio,
@@ -1237,6 +1276,39 @@ internal fun FullScreenOverlaysHost(
             onDismissCueEdit = viewModel::dismissVoiceBatchCueEdit,
             onMergeFinalAudio = viewModel::mergeVoiceBatchCuesToFinalWav,
             onOpenEditor = viewModel::mergeVoiceBatchAndOpenEditor,
+            onStartRecordCue = { idx ->
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    voiceBatchContext,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPermission) {
+                    viewModel.startRecordVoiceBatchCue(idx)
+                } else {
+                    pendingRecordCueIndex = idx
+                    cueMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            onStopRecordCue = viewModel::stopRecordVoiceBatchCue,
+            onSelectClonedVoice = viewModel::selectVoiceBatchClonedVoice,
+            onRegenerateAiCuesForNewVoice = viewModel::regenerateAiCuesForNewVoice,
+            onSaveMergedAudio = {
+                val mp3Ready = voiceBatchStudioState.mergedMp3Path
+                    ?.takeIf { java.io.File(it).let { f -> f.exists() && f.length() > 128L } }
+                val wavReady = voiceBatchStudioState.mergedWavPath
+                    ?.takeIf { java.io.File(it).let { f -> f.exists() && f.length() > 44L } }
+                when {
+                    mp3Ready != null -> saveVoiceBatchMp3Launcher.launch("mini_recap_voice.mp3")
+                    wavReady != null -> saveVoiceBatchWavLauncher.launch("mini_recap_voice.wav")
+                    else -> {
+                        viewModel.notifyVoiceBatchMergeFirstForShareOrSave()
+                        viewModel.mergeVoiceBatchCuesToFinalWav()
+                    }
+                }
+            },
+            onMergeFirstForShare = {
+                viewModel.notifyVoiceBatchMergeFirstForShareOrSave()
+                viewModel.mergeVoiceBatchCuesToFinalWav()
+            },
         )
     }
 }

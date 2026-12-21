@@ -394,7 +394,7 @@ fun NaraMiniModelCard(
                                 )
                                 IconButton(
                                     onClick = { onCancelDownload(dl.voiceId) },
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,

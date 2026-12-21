@@ -17,6 +17,7 @@ data class VoiceCueItemState(
     val mp3FilePath: String? = null,
     val errorMessage: String? = null,
     val durationMs: Long? = null,
+    val isUserRecorded: Boolean = false,
 ) {
     val timeRangeLabel: String
         get() = formatVoiceCueRange(cue.startMs, cue.endMs)
@@ -34,6 +35,8 @@ data class VoiceBatchStudioState(
     val pageSize: Int = DEFAULT_PAGE_SIZE,
     val isGeneratingAll: Boolean = false,
     val activeGeneratingIndex: Int? = null,
+    val recordingCueIndex: Int? = null,
+    val recordingElapsedSec: Int = 0,
     val playingCueIndex: Int? = null,
     val editingCueIndex: Int? = null,
     val editingDraftText: String = "",
@@ -43,6 +46,9 @@ data class VoiceBatchStudioState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val isDubbingMode: Boolean = false,
+    val activeVoiceId: String = "",
+    val availableClonedVoices: List<ClonedVoiceEntry> = emptyList(),
+    val voiceChangedNeedsRegen: Boolean = false,
 ) {
     val totalCount: Int
         get() = items.size
@@ -106,6 +112,7 @@ data class VoiceBatchStudioState(
                     mp3FilePath = null,
                     errorMessage = null,
                     durationMs = null,
+                    isUserRecorded = false,
                 )
             }
         }
@@ -125,6 +132,34 @@ data class VoiceBatchStudioState(
                 editingDraftText = "",
             )
         }
+    }
+
+    /**
+     * Resets only AI-generated cues so the user can regenerate them with a newly
+     * switched cloned voice without losing their own Mic recordings.
+     */
+    fun resetAiCuesForNewVoice(): VoiceBatchStudioState {
+        val updated = items.map { item ->
+            if (item.isUserRecorded) {
+                item
+            } else {
+                item.copy(
+                    status = VoiceCueGenStatus.IDLE,
+                    audioFilePath = null,
+                    mp3FilePath = null,
+                    errorMessage = null,
+                    durationMs = null,
+                )
+            }
+        }
+        return copy(
+            items = updated,
+            mergedWavPath = null,
+            mergedMp3Path = null,
+            voiceChangedNeedsRegen = false,
+            statusMessage = null,
+            errorMessage = null,
+        )
     }
 
     companion object {

@@ -469,6 +469,9 @@ class MiniRecapViewModel @JvmOverloads constructor(
     val isMicCloneRecording: StateFlow<Boolean> = micCloneRecorder.isRecording
     val micCloneElapsedSec: StateFlow<Int> = micCloneRecorder.elapsedSec
 
+    private val cueMicRecorder by lazy { MicVoiceSampleRecorder(application) }
+    private var cueMicElapsedJob: Job? = null
+
     private val _dollarSafeConfig = MutableStateFlow(
         DollarSafeConfig(
             bloodFilterEnabled = copyrightShieldStore.state.value.bloodFilterEnabled,
@@ -574,6 +577,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     private data class TimelineEditableSnapshot(
         val clips: List<TimelineClip>,
+        val subtitleCues: List<SrtCue>,
+        val climaxRiserIntroMs: Long,
         val selectedClipId: String?,
         val playheadMs: Long,
         val subtitleStyle: SubtitleStyleConfig,
@@ -592,6 +597,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
     private fun captureTimelineSnapshot(state: TimelineEditorState = _timelineEditorState.value): TimelineEditableSnapshot {
         return TimelineEditableSnapshot(
             clips = state.clips,
+            subtitleCues = state.subtitleCues,
+            climaxRiserIntroMs = state.climaxRiserIntroMs,
             selectedClipId = state.selectedClipId,
             playheadMs = state.playheadMs,
             subtitleStyle = state.subtitleStyle,
@@ -618,6 +625,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
         _timelineEditorState.update {
             it.copy(
                 clips = snap.clips,
+                subtitleCues = snap.subtitleCues,
+                climaxRiserIntroMs = snap.climaxRiserIntroMs,
                 selectedClipId = snap.selectedClipId,
                 playheadMs = snap.playheadMs.coerceIn(0L, snap.clips.sumOf { c -> c.effectiveDurationMs }.coerceAtLeast(1L)),
                 isPlaying = false,
@@ -629,6 +638,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 watermarkConfig = snap.watermarkConfig,
                 hardsubMask = snap.hardsubMask,
                 exportedFilePath = null,
+                exportDurationAudit = null,
                 showExportCompleteScreen = false,
                 exportError = null,
                 canUndo = timelineUndoStack.isNotEmpty(),
@@ -936,6 +946,19 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val app = getApplication<Application>()
                 val root = RecapCheckpointEngine.checkpointRootDir(app)
                 RecapCheckpointEngine.pruneExpiredCheckpoints(root)
+                val activeProtectedPaths = buildSet {
+                    _voiceBatchStudioState.value.items.forEach { item ->
+                        item.audioFilePath?.takeIf { it.isNotBlank() }?.let(::add)
+                        item.mp3FilePath?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                    _timelineEditorState.value.clips.forEach { clip ->
+                        clip.freezeFrameImageUri?.path?.takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                com.example.data.TempCacheCleaner.pruneTempMediaCaches(
+                    cacheDir = app.cacheDir,
+                    protectedPaths = activeProtectedPaths,
+                )
                 refreshZeroKeyCheckpointAndSafety()
 
                 val queueRoot = OvernightAutoPilotEngine.queueRootDir(app)
@@ -3487,10 +3510,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
         neuralVoiceStore.addClonedVoice(entry, setActive = true)
         syncProfileFromPresetOrName(entry.provider, entry.voiceId)
         invalidateVoiceOutputs()
+        val refreshedCfg = neuralVoiceStore.state.value
+        val refreshedLabel = refreshedCfg.activeVoiceLabel(_selectedVoice.value)
+        val refreshedVoiceId = refreshedCfg.effectiveVoiceId(_selectedVoice.value)
+        _voiceBatchStudioState.update { state ->
+            val didSwitchVoice = state.activeVoiceId.isNotBlank() && state.activeVoiceId != refreshedVoiceId
+            val hasGeneratedAiCues = state.items.any {
+                !it.isUserRecorded && it.status == VoiceCueGenStatus.READY
+            }
+            state.copy(
+                voiceLabel = refreshedLabel,
+                activeVoiceId = refreshedVoiceId,
+                availableClonedVoices = refreshedCfg.clonedVoices,
+                voiceChangedNeedsRegen = if (didSwitchVoice && hasGeneratedAiCues) true else state.voiceChangedNeedsRegen,
+            )
+        }
         if (speakSample) {
             previewVoiceSample(sampleTextOverride = app.getString(R.string.nv_preview_default_sample))
         }
-        _snackbarEvents.tryEmit("${entry.name} • ✓")
+        _snackbarEvents.tryEmit(app.getString(R.string.voice_batch_clone_switched_msg, entry.name))
     }
 
     private fun activateClonedVoiceAndPreview(clonedEntry: ClonedVoiceEntry) {
@@ -6065,6 +6103,180 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun freezeFrameAtPlayhead(freezeDurationMs: Long = 2_000L) {
+        val current = _timelineEditorState.value
+        val app = getApplication<Application>()
+        val ranges = TimelineEditorEngine.computeClipRanges(current.clips)
+        val targetRange = ranges.firstOrNull { current.playheadMs in it.timelineStartMs..it.timelineEndMs }
+            ?: ranges.lastOrNull()
+        val sourceUri = targetRange?.clip?.sourceUri
+        if (sourceUri == null) {
+            _snackbarEvents.tryEmit(app.getString(R.string.timeline_freeze_failed_msg))
+            return
+        }
+        val mappedSourceMs = TimelineEditorEngine.mapTimelineMsToSourceMs(
+            clips = current.clips,
+            playheadMs = current.playheadMs,
+        )?.sourcePositionMs ?: targetRange.clip.sourceStartMs
+
+        viewModelScope.launch(vmExceptionHandler) {
+            val frameUri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(app, sourceUri)
+                        val bitmap = retriever.getFrameAtTime(
+                            mappedSourceMs * 1_000L,
+                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        ) ?: retriever.frameAtTime
+                        if (bitmap != null) {
+                            val outDir = File(app.cacheDir, "freeze_frames").apply { mkdirs() }
+                            val outFile = File(outDir, "freeze_${System.currentTimeMillis()}.png")
+                            outFile.outputStream().use { stream ->
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, stream)
+                            }
+                            bitmap.recycle()
+                            android.net.Uri.fromFile(outFile)
+                        } else {
+                            null
+                        }
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }.getOrNull()
+            }
+
+            if (frameUri == null) {
+                _snackbarEvents.tryEmit(app.getString(R.string.timeline_freeze_failed_msg))
+                return@launch
+            }
+
+            val latest = _timelineEditorState.value
+            val inserted = TimelineEditorEngine.insertFreezeFrameAtPlayhead(
+                clips = latest.clips,
+                playheadMs = latest.playheadMs,
+                freezeDurationMs = freezeDurationMs,
+                freezeImageUri = frameUri,
+                nextClipIdGenerator = { "clip_${nextClipSequence++}" },
+            )
+            if (!inserted.didSplit) {
+                _snackbarEvents.tryEmit(app.getString(R.string.timeline_freeze_failed_msg))
+                return@launch
+            }
+            pushTimelineUndoSnapshot(latest)
+            _timelineEditorState.update {
+                it.copy(
+                    clips = inserted.clips,
+                    selectedClipId = inserted.selectedClipId,
+                    exportedFilePath = null,
+                    exportDurationAudit = null,
+                    showExportCompleteScreen = false,
+                    exportError = null,
+                    canUndo = timelineUndoStack.isNotEmpty(),
+                    canRedo = timelineRedoStack.isNotEmpty(),
+                )
+            }
+            _snackbarEvents.tryEmit(app.getString(R.string.timeline_freeze_inserted_msg))
+        }
+    }
+
+    fun applyAiHookInTimelineEditor() {
+        val current = _timelineEditorState.value
+        val app = getApplication<Application>()
+        val baseClips = current.clips.filterNot { it.id == ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID }
+        val baseTotalMs = baseClips.sumOf { it.effectiveDurationMs }.coerceAtLeast(current.totalDurationMs)
+        val cues = current.subtitleCues
+        val paragraphs = cues.map { it.text }.filter { it.isNotBlank() }
+        val plan = ViralClimaxIntroEngine.selectBestClimaxIntroMoment(
+            cues = cues,
+            paragraphs = paragraphs,
+            totalDurationMs = baseTotalMs,
+        )
+        if (plan == null) {
+            _snackbarEvents.tryEmit(app.getString(R.string.timeline_ai_hook_no_cues_msg))
+            return
+        }
+        val sourceUri = baseClips.firstOrNull { it.sourceUri != null }?.sourceUri
+        val prependedClips = ViralClimaxIntroEngine.buildClimaxIntroPrependedClips(
+            mainClips = baseClips,
+            sourceUri = sourceUri,
+            introPlan = plan,
+        )
+        val rebasedCues = if (cues.isNotEmpty()) {
+            ViralClimaxIntroEngine.buildRebasedCuesWithClimaxIntro(
+                mainCues = cues,
+                introPlan = plan,
+            )
+        } else {
+            cues
+        }
+        pushTimelineUndoSnapshot(current)
+        _timelineEditorState.update {
+            it.copy(
+                clips = prependedClips,
+                subtitleCues = rebasedCues,
+                climaxRiserIntroMs = plan.durationMs,
+                playheadMs = 0L,
+                selectedClipId = ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID,
+                isPlaying = false,
+                exportedFilePath = null,
+                exportDurationAudit = null,
+                showExportCompleteScreen = false,
+                exportError = null,
+                canUndo = timelineUndoStack.isNotEmpty(),
+                canRedo = timelineRedoStack.isNotEmpty(),
+            )
+        }
+        _snackbarEvents.tryEmit(
+            app.getString(R.string.timeline_ai_hook_prepended_msg, plan.score)
+        )
+    }
+
+    fun removeAiHookFromTimelineEditor() {
+        val current = _timelineEditorState.value
+        val app = getApplication<Application>()
+        val introClip = current.clips.firstOrNull { it.id == ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID }
+        if (introClip == null && current.climaxRiserIntroMs <= 0L) return
+
+        val shiftMs = current.climaxRiserIntroMs.takeIf { it > 0L } ?: introClip?.effectiveDurationMs ?: 0L
+        val remainingClips = current.clips.filterNot { it.id == ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID }
+        val hasInjectedHookCue = current.subtitleCues.firstOrNull()?.let { cue ->
+            cue.index == 1 && cue.startMs <= 500L && cue.text.startsWith("🔥 ")
+        } == true
+        val restoredCues = if (hasInjectedHookCue) {
+            current.subtitleCues.drop(1).mapIndexed { idx, cue ->
+                val unshiftedStart = (cue.startMs - shiftMs).coerceAtLeast(0L)
+                val unshiftedEnd = (cue.endMs - shiftMs).coerceAtLeast(unshiftedStart + 600L)
+                cue.copy(
+                    index = idx + 1,
+                    startMs = unshiftedStart,
+                    endMs = unshiftedEnd,
+                )
+            }
+        } else {
+            current.subtitleCues
+        }
+
+        pushTimelineUndoSnapshot(current)
+        _timelineEditorState.update {
+            it.copy(
+                clips = remainingClips,
+                subtitleCues = restoredCues,
+                climaxRiserIntroMs = 0L,
+                playheadMs = 0L,
+                selectedClipId = remainingClips.firstOrNull()?.id,
+                isPlaying = false,
+                exportedFilePath = null,
+                exportDurationAudit = null,
+                showExportCompleteScreen = false,
+                exportError = null,
+                canUndo = timelineUndoStack.isNotEmpty(),
+                canRedo = timelineRedoStack.isNotEmpty(),
+            )
+        }
+        _snackbarEvents.tryEmit(app.getString(R.string.timeline_ai_hook_removed_msg))
+    }
+
     fun deleteSelectedTimelineClip() {
         val current = _timelineEditorState.value
         if (current.clips.size <= 1) {
@@ -6683,7 +6895,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
-    fun exportTimelineVideo() {
+    fun retryExportWithExactSync() {
+        dismissExportCompleteScreen()
+        exportTimelineVideo(strictDurationSync = true)
+    }
+
+    fun notifyExportDetailsCopied() {
+        _snackbarEvents.tryEmit(
+            getApplication<Application>().getString(R.string.export_duration_copied_msg)
+        )
+    }
+
+    fun exportTimelineVideo(strictDurationSync: Boolean = false) {
         val current = _timelineEditorState.value
         val app = getApplication<Application>()
         if (current.clips.none { it.sourceUri != null }) {
@@ -6699,6 +6922,8 @@ class MiniRecapViewModel @JvmOverloads constructor(
             isExporting = true,
             exportProgress = 0.05f,
             exportError = null,
+            exportDurationAudit = null,
+            lastExportUsedStrictSync = strictDurationSync,
             showExportCompleteScreen = true,
             saveState = DeviceSaveState.Idle,
             disclaimerConfig = disclaimerStore.state.value,
@@ -6713,8 +6938,16 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
         ExportJobRegistry.startBackgroundExport(
             context = app,
-            title = "Mini Recap • Timeline Export",
-            initialDetail = "Rendering edited MP4…",
+            title = if (strictDurationSync) {
+                "Mini Recap • Sync-Safe Export"
+            } else {
+                "Mini Recap • Timeline Export"
+            },
+            initialDetail = if (strictDurationSync) {
+                "Re-exporting with exact A/V sync…"
+            } else {
+                "Rendering edited MP4…"
+            },
             totalParts = 1,
             onCancelled = {
                 _timelineEditorState.update {
@@ -6723,15 +6956,29 @@ class MiniRecapViewModel @JvmOverloads constructor(
             },
         ) { reporter ->
             try {
-                val file = timelineVideoExporter.exportTimelineVideo(snapshotState) { progress ->
+                val file = timelineVideoExporter.exportTimelineVideo(
+                    state = snapshotState,
+                    strictDurationSync = strictDurationSync,
+                ) { progress ->
                     _timelineEditorState.update { it.copy(exportProgress = progress) }
-                    reporter.report("Rendering edited MP4…", progress)
+                    reporter.report(
+                        if (strictDurationSync) "Re-exporting with exact A/V sync…" else "Rendering edited MP4…",
+                        progress,
+                    )
+                }
+                val durationAudit = withContext(Dispatchers.IO) {
+                    com.example.data.ExportDurationAuditEngine.inspectExportedFile(
+                        filePath = file.absolutePath,
+                        targetDurationMs = snapshotState.totalDurationMs,
+                    )
                 }
                 _timelineEditorState.update {
                     it.copy(
                         isExporting = false,
                         exportProgress = 1f,
                         exportedFilePath = file.absolutePath,
+                        exportDurationAudit = durationAudit,
+                        lastExportUsedStrictSync = strictDurationSync,
                         showExportCompleteScreen = true,
                         keepOriginalFilesConfirmed = false,
                         exportError = null,
@@ -9112,6 +9359,10 @@ class MiniRecapViewModel @JvmOverloads constructor(
         runCatching { voiceBatchGenJob?.cancel() }
         runCatching { dubbingJob?.cancel() }
         runCatching { micCloneRecorder.cancelRecording() }
+        runCatching {
+            cueMicElapsedJob?.cancel()
+            cueMicRecorder.cancelRecording()
+        }
         runCatching { stopGeneratedAudioPlayback() }
         runCatching { stopDubbedAudioPlayback() }
         runCatching { stopVoiceBatchCuePlayback() }
@@ -12750,11 +13001,137 @@ class MiniRecapViewModel @JvmOverloads constructor(
             mergedWavPath = if (canReuseExisting) existing.mergedWavPath else null,
             mergedMp3Path = if (canReuseExisting) existing.mergedMp3Path else null,
             isDubbingMode = effectiveDubbingMode,
+            activeVoiceId = baseConfig.effectiveVoiceId(_selectedVoice.value),
+            availableClonedVoices = baseConfig.clonedVoices,
         )
+    }
+
+    fun selectVoiceBatchClonedVoice(entry: ClonedVoiceEntry) {
+        selectClonedVoiceForRecap(entry = entry, speakSample = false)
+    }
+
+    fun regenerateAiCuesForNewVoice() {
+        _voiceBatchStudioState.update { it.resetAiCuesForNewVoice() }
+        generateAllVoiceBatchCues()
+    }
+
+    fun startRecordVoiceBatchCue(index: Int) {
+        val app = getApplication<Application>()
+        val target = _voiceBatchStudioState.value.items.firstOrNull { it.index == index } ?: return
+        if (_voiceBatchStudioState.value.isGeneratingAll) {
+            stopVoiceBatchGeneration()
+        }
+        stopVoiceBatchCuePlayback()
+        activeTtsSpeaker.stop()
+        cancelRecordVoiceBatchCue()
+        val res = cueMicRecorder.startRecording(
+            onAutoStopped = {
+                viewModelScope.launch(vmExceptionHandler) {
+                    stopRecordVoiceBatchCue(index)
+                }
+            },
+        )
+        res.onSuccess {
+            _voiceBatchStudioState.update {
+                it.copy(
+                    recordingCueIndex = target.index,
+                    recordingElapsedSec = 0,
+                    errorMessage = null,
+                )
+            }
+            cueMicElapsedJob?.cancel()
+            cueMicElapsedJob = viewModelScope.launch {
+                cueMicRecorder.elapsedSec.collect { sec ->
+                    _voiceBatchStudioState.update { state ->
+                        if (state.recordingCueIndex == index) {
+                            state.copy(recordingElapsedSec = sec)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }.onFailure { err ->
+            val msg = err.message ?: app.getString(R.string.voice_batch_record_perm_needed)
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun stopRecordVoiceBatchCue(index: Int) {
+        val app = getApplication<Application>()
+        cueMicElapsedJob?.cancel()
+        cueMicElapsedJob = null
+        val activeIdx = _voiceBatchStudioState.value.recordingCueIndex
+        if (activeIdx != null && activeIdx != index) {
+            cancelRecordVoiceBatchCue()
+            return
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            val sampleRes = withContext(Dispatchers.IO) { cueMicRecorder.stopAndBuildSample() }
+            sampleRes.onSuccess { sample ->
+                val saved = withContext(Dispatchers.IO) {
+                    val outDir = File(app.cacheDir, "voice_batch_cues").apply { mkdirs() }
+                    val destFile = File(outDir, "cue_mic_${index}_${System.currentTimeMillis()}.wav")
+                    sample.wavFile.copyTo(destFile, overwrite = true)
+                    runCatching { sample.wavFile.delete() }
+                    val parsedDur = runCatching {
+                        PcmWavUtils.parseWavPcm(destFile.readBytes()).durationMs
+                    }.getOrDefault(sample.durationMs)
+                    destFile.absolutePath to parsedDur
+                }
+                val (wavPath, durMs) = saved
+                _voiceBatchStudioState.update { state ->
+                    state.copy(
+                        recordingCueIndex = null,
+                        recordingElapsedSec = 0,
+                        mergedWavPath = null,
+                        mergedMp3Path = null,
+                        items = state.items.map { item ->
+                            if (item.index == index) {
+                                item.copy(
+                                    status = VoiceCueGenStatus.READY,
+                                    audioFilePath = wavPath,
+                                    mp3FilePath = null,
+                                    errorMessage = null,
+                                    durationMs = durMs,
+                                    isUserRecorded = true,
+                                )
+                            } else {
+                                item
+                            }
+                        },
+                    )
+                }
+                _snackbarEvents.tryEmit(
+                    app.getString(R.string.voice_batch_record_saved_msg, index + 1, durMs / 1000f)
+                )
+            }.onFailure { err ->
+                _voiceBatchStudioState.update { state ->
+                    state.copy(recordingCueIndex = null, recordingElapsedSec = 0)
+                }
+                val msg = err.message ?: app.getString(R.string.voice_batch_record_perm_needed)
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun cancelRecordVoiceBatchCue() {
+        cueMicElapsedJob?.cancel()
+        cueMicElapsedJob = null
+        cueMicRecorder.cancelRecording()
+        _voiceBatchStudioState.update {
+            it.copy(recordingCueIndex = null, recordingElapsedSec = 0)
+        }
+    }
+
+    fun notifyVoiceBatchMicPermissionDenied() {
+        val msg = getApplication<Application>().getString(R.string.voice_batch_record_perm_needed)
+        _snackbarEvents.tryEmit(msg)
     }
 
     fun closeVoiceBatchStudio() {
         stopVoiceBatchCuePlayback()
+        cancelRecordVoiceBatchCue()
         _voiceBatchStudioState.update { it.copy(isOpen = false, editingCueIndex = null, editingDraftText = "") }
     }
 
@@ -12996,6 +13373,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                 mp3FilePath = mp3Path,
                                 errorMessage = null,
                                 durationMs = durMs,
+                                isUserRecorded = false,
                             )
                         } else {
                             item
@@ -13127,7 +13505,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     val concat = PcmWavUtils.concatenateMonoWavFiles(
                         wavFiles = wavFiles,
                         pauseMs = 180,
-                        targetSampleRate = null,
+                        targetSampleRate = 24_000,
                         outWavFile = outWav,
                     )
                     require(concat.totalSamples > 0L && outWav.exists() && outWav.length() > 44L) {
@@ -13187,19 +13565,46 @@ class MiniRecapViewModel @JvmOverloads constructor(
         }
     }
 
+    fun saveMergedVoiceBatchToUri(targetUri: Uri, preferMp3: Boolean) {
+        val snapshot = _voiceBatchStudioState.value
+        val srcPath = if (preferMp3 && !snapshot.mergedMp3Path.isNullOrBlank()) {
+            snapshot.mergedMp3Path
+        } else {
+            snapshot.mergedWavPath ?: snapshot.mergedMp3Path
+        } ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch(vmExceptionHandler) {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(srcPath)
+                    require(src.exists() && src.length() > 44L)
+                    app.contentResolver.openOutputStream(targetUri)?.use { out ->
+                        src.inputStream().buffered(64 * 1024).use { input ->
+                            input.copyTo(out, 64 * 1024)
+                        }
+                        out.flush()
+                    } ?: error("OutputStream was null")
+                }.isSuccess
+            }
+            _snackbarEvents.tryEmit(
+                app.getString(
+                    if (saved) R.string.voice_batch_audio_saved_msg
+                    else if (preferMp3) R.string.msg_audio_mp3_save_failed
+                    else R.string.msg_audio_wav_save_failed,
+                )
+            )
+        }
+    }
+
+    fun notifyVoiceBatchMergeFirstForShareOrSave() {
+        val app = getApplication<Application>()
+        _snackbarEvents.tryEmit(app.getString(R.string.voice_batch_no_merged_audio_msg))
+    }
+
     fun mergeVoiceBatchAndOpenEditor() {
         val snapshot = _voiceBatchStudioState.value
         val readyItems = snapshot.items.filter { it.isReady }.sortedBy { it.index }
         if (snapshot.isMergingFinalWav) return
-
-        // If already merged and WAV still exists, open Editor directly
-        val existingWav = snapshot.mergedWavPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44L }
-        if (existingWav != null) {
-            _timelineEditorState.update { it.copy(voiceOverWavPath = existingWav.absolutePath) }
-            closeVoiceBatchStudio()
-            openTimelineEditor()
-            return
-        }
 
         if (readyItems.isEmpty()) {
             closeVoiceBatchStudio()
@@ -13213,61 +13618,53 @@ class MiniRecapViewModel @JvmOverloads constructor(
         viewModelScope.launch(vmExceptionHandler) {
             val outDir = File(app.cacheDir, "audio_output").apply { mkdirs() }
             val stamp = System.currentTimeMillis()
-            val outWav = File(outDir, "mini_recap_batch_voice_$stamp.wav")
-            val outMp3 = File(outDir, "mini_recap_batch_voice_$stamp.mp3")
+            val outWav = File(outDir, "editor_synced_voice_$stamp.wav")
+            val targetDurationMs = _timelineEditorState.value.totalDurationMs.coerceAtLeast(0L)
 
             val mergeRes = runCatching {
                 withContext(Dispatchers.IO) {
-                    val wavFiles = readyItems.mapNotNull { item ->
-                        item.audioFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44L }
+                    val cueAndWavEntries = readyItems.mapNotNull { item ->
+                        val f = item.audioFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44L }
+                        f?.let { item.cue to it }
                     }
-                    require(wavFiles.isNotEmpty()) { app.getString(R.string.tts_unavailable) }
-                    val concat = PcmWavUtils.concatenateMonoWavFiles(
-                        wavFiles = wavFiles,
-                        pauseMs = 180,
-                        targetSampleRate = null,
+                    require(cueAndWavEntries.isNotEmpty()) { app.getString(R.string.tts_unavailable) }
+                    val aligned = PcmWavUtils.buildSrtAlignedVoiceTrackFromWavFiles(
+                        entries = cueAndWavEntries,
+                        totalDurationMs = targetDurationMs,
+                        targetSampleRate = 24_000,
                         outWavFile = outWav,
                     )
-                    require(concat.totalSamples > 0L && outWav.exists() && outWav.length() > 44L) {
+                    require(aligned.totalSamples > 0L && outWav.exists() && outWav.length() > 44L) {
                         app.getString(R.string.tts_not_ready)
                     }
-                    val mp3Files = readyItems.mapNotNull { item ->
-                        item.mp3FilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 128L }
-                    }
-                    val mergedMp3Path = if (mp3Files.size == wavFiles.size) {
-                        runCatching {
-                            concatenateMp3FilesStreaming(mp3Files, outMp3)
-                            outMp3.takeIf { it.exists() && it.length() > 128L }?.absolutePath
-                        }.getOrNull()
-                    } else {
-                        null
-                    }
-                    val durationMs = (concat.totalSamples * 1000L) / concat.sampleRate.coerceAtLeast(1)
-                    Triple(outWav.absolutePath, mergedMp3Path, Pair(concat.sampleRate, durationMs))
+                    val durationMs = (aligned.totalSamples * 1000L) / aligned.sampleRate.coerceAtLeast(1)
+                    Triple(outWav.absolutePath, aligned.sampleRate, durationMs)
                 }
             }
 
-            mergeRes.onSuccess { (wavPath, mp3Path, srAndDur) ->
+            mergeRes.onSuccess { (wavPath, sampleRate, durationMs) ->
+                val keptMp3Path = snapshot.mergedMp3Path
+                    ?.takeIf { File(it).let { f -> f.exists() && f.length() > 128L } }
                 _audioOutputState.value = AudioOutputUiState.Ready(
                     wavFilePath = wavPath,
-                    mp3FilePath = mp3Path,
-                    durationMs = srAndDur.second,
+                    mp3FilePath = keptMp3Path,
+                    durationMs = durationMs,
                     voiceName = snapshot.voiceLabel.ifBlank { neuralVoiceStore.state.value.activeVoiceLabel(_selectedVoice.value) },
-                    sampleRate = srAndDur.first,
+                    sampleRate = sampleRate,
                     segmentCount = readyItems.size,
                 )
                 _timelineEditorState.update {
                     it.copy(
                         voiceOverWavPath = wavPath,
                         exportedFilePath = null,
+                        exportDurationAudit = null,
                         showExportCompleteScreen = false,
                     )
                 }
                 _voiceBatchStudioState.update {
                     it.copy(
                         isMergingFinalWav = false,
-                        mergedWavPath = wavPath,
-                        mergedMp3Path = mp3Path,
+                        mergedWavPath = snapshot.mergedWavPath ?: wavPath,
                         statusMessage = app.getString(R.string.voice_batch_merged_snackbar, readyItems.size),
                     )
                 }
@@ -13275,7 +13672,6 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 openTimelineEditor()
             }.onFailure { err ->
                 runCatching { outWav.delete() }
-                runCatching { outMp3.delete() }
                 _voiceBatchStudioState.update {
                     it.copy(
                         isMergingFinalWav = false,

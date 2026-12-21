@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -276,6 +278,9 @@ fun VideoTimelineEditorScreen(
     onRedo: () -> Unit = {},
     onDismissRetentionBanner: () -> Unit = {},
     onOpenExportComplete: () -> Unit = {},
+    onFreezeFrameAtPlayhead: () -> Unit = {},
+    onApplyAiHook: () -> Unit = {},
+    onRemoveAiHook: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
 
@@ -412,7 +417,9 @@ fun VideoTimelineEditorScreen(
                 val mapped = TimelineEditorEngine.mapTimelineMsToSourceMs(state.clips, cursor)
                 val activeClip = mapped?.clip
                 videoPlayer?.let { vp ->
-                    if (isPlayerPrepared && activeClip?.sourceUri != null) {
+                    if (activeClip?.isFreezeFrame == true) {
+                        runCatching { if (vp.isPlaying) vp.pause() }
+                    } else if (isPlayerPrepared && activeClip?.sourceUri != null) {
                         runCatching {
                             if (!vp.isPlaying) {
                                 vp.seekTo(mapped.sourcePositionMs.toInt())
@@ -990,6 +997,69 @@ fun VideoTimelineEditorScreen(
                         )
                     }
                     OutlinedButton(
+                        onClick = onFreezeFrameAtPlayhead,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
+                            .testTag("timeline_freeze_quick_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PauseCircle,
+                            contentDescription = stringResource(R.string.timeline_action_freeze),
+                            tint = PurpleAccent300,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.timeline_action_freeze),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PureWhite,
+                            maxLines = 1,
+                        )
+                    }
+                    val hasAiHook = remember(state.clips) {
+                        state.clips.any { it.id == com.example.data.ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID }
+                    }
+                    OutlinedButton(
+                        onClick = if (hasAiHook) onRemoveAiHook else onApplyAiHook,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasAiHook) CrimsonErrorDark.copy(alpha = 0.75f)
+                            else EmeraldSuccessDark.copy(alpha = 0.7f),
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (hasAiHook) CrimsonTintDark.copy(alpha = 0.5f)
+                            else EmeraldTintDark.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
+                            .testTag(if (hasAiHook) "timeline_remove_hook_quick_button" else "timeline_ai_hook_quick_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (hasAiHook) Icons.Rounded.Close else Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(
+                                if (hasAiHook) R.string.timeline_action_remove_hook
+                                else R.string.timeline_action_ai_hook
+                            ),
+                            tint = if (hasAiHook) CrimsonErrorDark else EmeraldSuccessDark,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (hasAiHook) R.string.timeline_action_remove_hook
+                                else R.string.timeline_action_ai_hook
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasAiHook) CrimsonErrorDark else EmeraldSuccessDark,
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
                         onClick = onDeleteSelectedClip,
                         enabled = state.clips.size > 1,
                         shape = RoundedCornerShape(10.dp),
@@ -1484,6 +1554,32 @@ private fun TimelinePreviewViewport(
                     },
                 contentAlignment = Alignment.Center,
             ) {
+                val activePlaybackClip = remember(state.clips, state.playheadMs) {
+                    TimelineEditorEngine.mapTimelineMsToSourceMs(state.clips, state.playheadMs)?.clip
+                }
+                val freezeUriForPreview = activePlaybackClip
+                    ?.takeIf { it.isFreezeFrame }
+                    ?.freezeFrameImageUri
+                var freezeBitmap by remember(freezeUriForPreview) { mutableStateOf<Bitmap?>(null) }
+                LaunchedEffect(freezeUriForPreview) {
+                    freezeBitmap = if (freezeUriForPreview != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val path = freezeUriForPreview.path
+                                if (freezeUriForPreview.scheme == "file" && !path.isNullOrBlank()) {
+                                    android.graphics.BitmapFactory.decodeFile(path)
+                                } else {
+                                    context.contentResolver.openInputStream(freezeUriForPreview)?.use {
+                                        android.graphics.BitmapFactory.decodeStream(it)
+                                    }
+                                }
+                            }.getOrNull()
+                        }
+                    } else {
+                        null
+                    }
+                }
+
                 if (previewPlaybackUri != null) {
                     val videoScope = androidx.compose.runtime.rememberCoroutineScope()
                     val videoDisposed = remember(previewPlaybackUri) { AtomicBoolean(false) }
@@ -1649,6 +1745,49 @@ private fun TimelinePreviewViewport(
                             style = MaterialTheme.typography.labelSmall,
                             color = Slate400,
                         )
+                    }
+                }
+
+                if (activePlaybackClip?.isFreezeFrame == true) {
+                    val bmp = freezeBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Freeze Frame",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Surface(
+                        color = Obsidian950.copy(alpha = 0.78f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, PurpleAccent300),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .testTag("timeline_freeze_preview_badge"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PauseCircle,
+                                contentDescription = null,
+                                tint = PurpleAccent300,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.timeline_freeze_preview_badge,
+                                    activePlaybackClip.effectiveDurationMs / 1000f,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                            )
+                        }
                     }
                 }
             }

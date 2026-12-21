@@ -31,9 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -53,17 +56,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.data.ExportDurationAuditResult
 import com.example.model.DeviceSaveState
 import com.example.ui.theme.EmeraldSuccessDark
+import com.example.ui.theme.EmeraldTintDark
 import com.example.ui.theme.Gold300
 import com.example.ui.theme.Gold400
 import com.example.ui.theme.Obsidian950
@@ -99,16 +106,24 @@ fun ExportCompleteScreen(
     exportProgress: Float = 1f,
     resolutionLabel: String = "",
     durationLabel: String = "",
+    durationAudit: ExportDurationAuditResult? = null,
+    clipCount: Int = 0,
+    freezeClipCount: Int = 0,
+    strictSyncRetryUsed: Boolean = false,
+    onRetryExport: (() -> Unit)? = null,
+    onCopyErrorDetails: (() -> Unit)? = null,
     onCancelExport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToEditor)
 
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var actionMessage by remember { mutableStateOf<String?>(null) }
     val isSavingDevice = saveState is DeviceSaveState.Saving
     val noPlayerMsg = stringResource(R.string.export_complete_no_player)
     val fileMissingMsg = stringResource(R.string.export_complete_file_missing)
+    val copiedMsg = stringResource(R.string.export_duration_copied_msg)
 
     Box(
         modifier = modifier
@@ -267,6 +282,143 @@ fun ExportCompleteScreen(
                     )
 
                     if (!isExporting) {
+                        if (durationAudit != null && durationAudit.hasMismatch) {
+                            Surface(
+                                color = Gold400.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Gold400.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_duration_mismatch_card"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = stringResource(R.string.export_duration_mismatch_title),
+                                            tint = Gold400,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.export_duration_mismatch_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Gold300,
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            R.string.export_duration_mismatch_detail,
+                                            ExportDurationAuditResult.formatPreciseDuration(durationAudit.targetDurationMs),
+                                            ExportDurationAuditResult.formatPreciseDuration(durationAudit.videoTrackDurationMs),
+                                            ExportDurationAuditResult.formatPreciseDuration(durationAudit.containerDurationMs),
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Gold300,
+                                    )
+                                    if (onRetryExport != null) {
+                                        OutlinedButton(
+                                            onClick = onRetryExport,
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, Gold400),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("export_duration_mismatch_retry_btn"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null,
+                                                tint = Gold300,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.export_duration_mismatch_retry_btn),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Gold300,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val report = durationAudit.buildDiagnosticReport(
+                                                sourceTitle = sourceTitle,
+                                                resolutionLabel = resolutionLabel,
+                                                clipCount = clipCount,
+                                                freezeClipCount = freezeClipCount,
+                                                strictSyncRetry = strictSyncRetryUsed,
+                                            )
+                                            clipboardManager.setText(AnnotatedString(report))
+                                            actionMessage = copiedMsg
+                                            onCopyErrorDetails?.invoke()
+                                        },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, PurpleBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("export_duration_copy_details_btn"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = stringResource(R.string.export_duration_copy_details_btn),
+                                            tint = Slate200,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.export_duration_copy_details_btn),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Slate200,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (durationAudit != null) {
+                            Surface(
+                                color = EmeraldTintDark.copy(alpha = 0.65f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_duration_synced_badge"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccessDark,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.export_duration_synced_badge),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EmeraldSuccessDark,
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                         onClick = onKeepOriginalFiles,
                         shape = CircleShape,

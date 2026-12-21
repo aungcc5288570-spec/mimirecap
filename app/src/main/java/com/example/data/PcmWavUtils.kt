@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.model.AudioVideoSyncConfig
+import com.example.model.SrtCue
 import com.example.model.SyncedSegmentPlan
 import com.example.model.VoiceCharacterStyle
 import java.io.File
@@ -262,6 +263,117 @@ object PcmWavUtils {
             raf.write(finalHeader)
         }
         return WavConcatResult(totalSamples = totalSamplesWritten, sampleRate = finalRate)
+    }
+
+    /**
+     * Streams per-cue WAV files into a single uniform-rate mono 16-bit PCM WAV aligned to
+     * each cue's `.srt` start timestamp with silence padding. Same-timestamp cues are placed
+     * sequentially with a short breathing gap so dialogue never talks over itself.
+     */
+    fun buildSrtAlignedVoiceTrackFromWavFiles(
+        entries: List<Pair<SrtCue, File>>,
+        totalDurationMs: Long = 0L,
+        targetSampleRate: Int = 24_000,
+        overlapGapMs: Int = 60,
+        outWavFile: File,
+    ): WavConcatResult {
+        require(entries.isNotEmpty()) { "entries cannot be empty" }
+        val safeRate = targetSampleRate.coerceAtLeast(8_000)
+        val sorted = entries.sortedWith(compareBy<Pair<SrtCue, File>>({ it.first.startMs.coerceAtLeast(0L) }, { it.first.index }))
+        val fadeSamples = (safeRate * 0.010).roundToInt().coerceAtLeast(1)
+        val overlapGapSamples = ((safeRate * overlapGapMs.toLong()) / 1000L).coerceAtLeast(0L)
+        val silenceChunk = ByteArray(16 * 1024) // 8192 mono 16-bit samples
+
+        outWavFile.parentFile?.mkdirs()
+        var cursorSamples = 0L
+        var dataBytesWritten = 0L
+
+        fun writeSilence(out: java.io.OutputStream, sampleCount: Long) {
+            var remainingBytes = sampleCount * 2L
+            while (remainingBytes > 0L) {
+                val toWrite = remainingBytes.coerceAtMost(silenceChunk.size.toLong()).toInt()
+                out.write(silenceChunk, 0, toWrite)
+                remainingBytes -= toWrite
+            }
+            cursorSamples += sampleCount
+            dataBytesWritten += sampleCount * 2L
+        }
+
+        java.io.BufferedOutputStream(FileOutputStream(outWavFile), 32 * 1024).use { out ->
+            out.write(ByteArray(44)) // placeholder RIFF header
+
+            for ((idx, pair) in sorted.withIndex()) {
+                val (cue, wavFile) = pair
+                if (!wavFile.exists() || wavFile.length() <= 44L) continue
+                val parsed = parseWavPcm(wavFile.readBytes())
+                val mono = if (parsed.sampleRate != safeRate) {
+                    resampleAndTimeScaleMono(
+                        samples = parsed.samplesMono,
+                        srcRate = parsed.sampleRate,
+                        dstRate = safeRate,
+                        speedFactor = 1.0f,
+                    )
+                } else {
+                    parsed.samplesMono
+                }
+                if (mono.isEmpty()) continue
+
+                val desiredStartSample = ((cue.startMs.coerceAtLeast(0L) * safeRate.toLong()) / 1000L)
+                if (desiredStartSample > cursorSamples) {
+                    writeSilence(out, desiredStartSample - cursorSamples)
+                } else if (idx > 0 && overlapGapSamples > 0L && cursorSamples > 0L) {
+                    writeSilence(out, overlapGapSamples)
+                }
+
+                val buf = ByteArray(mono.size * 2)
+                for (i in mono.indices) {
+                    var gain = 1.0
+                    if (i < fadeSamples) {
+                        gain = i.toDouble() / fadeSamples
+                    } else if (i >= mono.size - fadeSamples) {
+                        gain = (mono.size - 1 - i).coerceAtLeast(0).toDouble() / fadeSamples
+                    }
+                    val s = (mono[i] * gain).roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    buf[i * 2] = (s and 0xFF).toByte()
+                    buf[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+                }
+                out.write(buf)
+                cursorSamples += mono.size
+                dataBytesWritten += buf.size
+            }
+
+            val maxCueEndMs = sorted.maxOfOrNull { it.first.endMs.coerceAtLeast(0L) } ?: 0L
+            val finalTargetMs = maxOf(totalDurationMs.coerceAtLeast(0L), maxCueEndMs)
+            val finalTargetSamples = (finalTargetMs * safeRate.toLong()) / 1000L
+            if (finalTargetSamples > cursorSamples) {
+                writeSilence(out, finalTargetSamples - cursorSamples)
+            }
+            out.flush()
+        }
+
+        val safeDataSize = dataBytesWritten.coerceAtMost(Int.MAX_VALUE.toLong() - 36L).toInt()
+        val finalHeader = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(36 + safeDataSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1)
+            putShort(1)
+            putInt(safeRate)
+            putInt(safeRate * 2)
+            putShort(2)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(safeDataSize)
+        }.array()
+
+        java.io.RandomAccessFile(outWavFile, "rw").use { raf ->
+            raf.seek(0L)
+            raf.write(finalHeader)
+        }
+        return WavConcatResult(totalSamples = cursorSamples, sampleRate = safeRate)
     }
 
     private fun catmullRomSample(samples: ShortArray, pos: Double): Double {

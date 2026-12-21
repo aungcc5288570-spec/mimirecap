@@ -1414,6 +1414,41 @@
     <string name="subtitle_pos_bottom">အောက်ဘက်</string>
     <string name="subtitle_pos_center">အလယ်</string>
     <string name="subtitle_pos_top">အပေါ်ဘက်</string>
+
+    <!-- Voice Batch Studio: Per-cue Mic Recording & Cloned Voice Switcher -->
+    <string name="voice_batch_record_own_btn">ကိုယ်တိုင်သွင်းမယ်</string>
+    <string name="voice_batch_stop_record_btn">ရပ်မယ် (%1$ds)</string>
+    <string name="voice_batch_recorded_badge">Mic ✓</string>
+    <string name="voice_batch_record_perm_needed">ကိုယ်တိုင်အသံသွင်းရန် Microphone ခွင့်ပြုချက် လိုအပ်ပါသည်</string>
+    <string name="voice_batch_record_saved_msg">စာကြောင်း %1$d အတွက် ကိုယ်ပိုင်အသံ သိမ်းဆည်းပြီးပါပြီ (%2$.1fs)</string>
+    <string name="voice_batch_clone_strip_label">သိမ်းထားသော အသံတု (Voice Clone)</string>
+    <string name="voice_batch_clone_switched_msg">အသံတု \"%1$s\" ကို အသုံးပြုရန် ပြောင်းလိုက်ပါပြီ</string>
+
+    <!-- Timeline Editor: Freeze Frame & AI Hook -->
+    <string name="timeline_action_freeze">Freeze</string>
+    <string name="timeline_action_ai_hook">AI Hook</string>
+    <string name="timeline_freeze_inserted_msg">Freeze Frame (2.0s) ထည့်သွင်းပြီးပါပြီ</string>
+    <string name="timeline_freeze_failed_msg">Freeze Frame ထုတ်ယူ၍ မရပါ</string>
+    <string name="timeline_ai_hook_applied_msg">AI Hook တွေ့ပါပြီ (%1$s) · Score %2$d</string>
+    <string name="timeline_ai_hook_no_cues_msg">AI Hook ရှာရန် အနည်းဆုံး 8 စက္ကန့် Video သို့မဟုတ် စာသား လိုအပ်ပါသည်</string>
+
+    <!-- Export Complete: Duration Mismatch Check Card -->
+    <string name="export_duration_mismatch_title">ထွက်လာတဲ့ဖိုင် အချိန်မကိုက်ပါ</string>
+    <string name="export_duration_mismatch_detail">သတ်မှတ် %1$s · Video %2$s · ဖိုင် %3$s</string>
+    <string name="export_duration_mismatch_retry_btn">အချိန်ကိုက်အောင် ပြန် Export လုပ်မည်</string>
+    <string name="export_duration_synced_badge">✓ Video &amp; Audio အချိန်ကိုက်ညီပါသည် (Sync)</string>
+    <string name="export_duration_copy_details_btn">အမှားအသေးစိတ် ကူးမယ်</string>
+    <string name="export_duration_copied_msg">Export အမှားအသေးစိတ်ကို Clipboard ထဲ ကူးယူပြီးပါပြီ</string>
+    <string name="timeline_freeze_preview_badge">FREEZE · %1$.1fs</string>
+    <string name="timeline_ai_hook_prepended_msg">AI Hook (3s Intro) ကို 00:00 မှာ ထည့်သွင်းပြီးပါပြီ · Score %1$d</string>
+    <string name="voice_batch_clone_changed_banner">အသံတု ပြောင်းလဲထားပါသည်။ ထုတ်ပြီးသား AI စာကြောင်းများကို အသံအသစ်ဖြင့် ပြန်ထုတ်နိုင်ပါသည် (Mic ✓ အသံများ မပျက်ပါ)</string>
+    <string name="voice_batch_regen_ai_for_clone_btn">အသံတုအသစ်ဖြင့် ပြန်ထုတ်မည်</string>
+    <string name="timeline_action_remove_hook">Hook ဖျက်မယ်</string>
+    <string name="timeline_ai_hook_removed_msg">AI Hook (3s Intro) ကို ဖယ်ရှားပြီးပါပြီ</string>
+    <string name="voice_batch_save_audio_btn">အသံသိမ်းမယ်</string>
+    <string name="voice_batch_share_audio_btn">မျှဝေမယ်</string>
+    <string name="voice_batch_audio_saved_msg">အသံဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
+    <string name="voice_batch_no_merged_audio_msg">မျှဝေရန် အသံဖိုင်ကို အရင်ပေါင်းနေပါသည်</string>
 </resources>
 
 
