@@ -6959,12 +6959,41 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun applyCopyrightShieldPreset(preset: CopyrightShieldPreset) {
         copyrightShieldStore.applyPreset(preset)
         val updated = copyrightShieldStore.state.value
-        _timelineEditorState.update {
-            it.copy(
-                copyrightShield = updated,
-                exportedFilePath = null,
-                exportError = null,
+        if (preset == CopyrightShieldPreset.YOUTUBE_SAFE) {
+            smartFairUseStore.update { it.copy(platform = com.example.model.FairUsePlatformTarget.YOUTUBE) }
+            val currentSync = _syncConfig.value
+            val ytSafeSync = currentSync.copy(
+                duckOriginalAudio = true,
+                duckedOriginalGain = kotlin.math.min(currentSync.duckedOriginalGain, 0.14f).coerceIn(0.0f, 0.25f),
+                voiceOverGain = currentSync.voiceOverGain.coerceAtLeast(1.05f),
+                originalPitchShift = if (kotlin.math.abs(currentSync.originalPitchShift - 1.0f) >= 0.015f) {
+                    currentSync.originalPitchShift
+                } else {
+                    0.97f
+                },
+                antiFingerprintEqEnabled = true,
             )
+            _syncConfig.value = ytSafeSync
+            bgmStore.saveOriginalAudioShield(
+                pitchShift = ytSafeSync.originalPitchShift,
+                antiFingerprintEq = ytSafeSync.antiFingerprintEqEnabled,
+            )
+            _timelineEditorState.update {
+                it.copy(
+                    copyrightShield = updated,
+                    originalAudioEnvelope = ytSafeSync.toOriginalAudioEnvelopeConfig(),
+                    exportedFilePath = null,
+                    exportError = null,
+                )
+            }
+        } else {
+            _timelineEditorState.update {
+                it.copy(
+                    copyrightShield = updated,
+                    exportedFilePath = null,
+                    exportError = null,
+                )
+            }
         }
     }
 

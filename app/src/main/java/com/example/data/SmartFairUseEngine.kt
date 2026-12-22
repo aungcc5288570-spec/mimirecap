@@ -319,17 +319,22 @@ object SmartFairUseEngine {
             platform = config.platform,
         )
 
+        val isYouTube = config.platform == FairUsePlatformTarget.YOUTUBE
         val baseShield = if (currentShield.enabled) {
             currentShield
+        } else if (isYouTube) {
+            CopyrightShieldEngine.applyPreset(CopyrightShieldPreset.YOUTUBE_SAFE)
         } else {
             CopyrightShieldEngine.applyPreset(CopyrightShieldPreset.REELS_SAFE)
         }
+        val effectiveSliceCap = if (isYouTube) min(safeMaxSec, 5) else safeMaxSec
         val nextShield = CopyrightShieldEngine.sanitizeConfig(
             baseShield.copy(
                 enabled = true,
                 autoSliceEnabled = config.autoSliceShortClips,
-                sliceIntervalSec = min(baseShield.sliceIntervalSec, safeMaxSec).coerceIn(3, 12),
+                sliceIntervalSec = min(baseShield.sliceIntervalSec, effectiveSliceCap).coerceIn(3, 12),
                 bypassSpeedMultiplier = baseShield.bypassSpeedMultiplier.coerceAtLeast(1.04f),
+                bloodFilterEnabled = if (isYouTube) true else baseShield.bloodFilterEnabled,
             )
         )
 

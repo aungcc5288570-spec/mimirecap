@@ -29,6 +29,15 @@ class CopyrightShieldEngineTest {
         assertTrue(strong.autoSliceEnabled)
         assertTrue(strong.alternateSpeedJitter)
         assertTrue(CopyrightShieldEngine.estimateProtectionScore(strong) >= 85)
+
+        val yt = CopyrightShieldEngine.applyPreset(CopyrightShieldPreset.YOUTUBE_SAFE)
+        assertTrue(yt.enabled)
+        assertTrue(yt.autoSliceEnabled)
+        assertEquals(5, yt.sliceIntervalSec)
+        assertTrue(yt.bloodFilterEnabled)
+        assertTrue(yt.cinemaParallaxEnabled)
+        assertTrue(yt.alternateSpeedJitter)
+        assertTrue(CopyrightShieldEngine.estimateProtectionScore(yt) >= 85)
     }
 
     @Test

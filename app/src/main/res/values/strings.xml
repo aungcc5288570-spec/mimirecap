@@ -504,8 +504,10 @@
     <!-- Anti-Copyright Shield Engine -->
     <string name="timeline_tab_shield">Shield</string>
     <string name="shield_panel_title">Anti-Copyright Shield</string>
-    <string name="shield_panel_subtitle">Content ID / Copyright Claim မမိစေရန် ဗီဒီယို Visual &amp; Timing ပြောင်းလဲကာကွယ်ခြင်း</string>
-    <string name="shield_presets_label">Quick Bypass Presets</string>
+    <string name="shield_panel_subtitle">Transformative Recap ပြုပြင်မှု • Clip Pacing • Visual &amp; Audio Safety</string>
+    <string name="shield_presets_label">Quick Safety Presets</string>
+    <string name="shield_youtube_active_hint">YouTube Safe ဖွင့်ထားပါပြီ — 5s Clip Pacing • Parallax • Gore Filter • Original Audio Ducking &amp; Key/EQ Protection အသက်ဝင်ပါသည်</string>
+    <string name="shield_youtube_honest_note">သတိပြုရန်: YouTube မှာ 100% Claim/Block လွတ်မည်ဟု မည်သည့် App ကမှ အာမမခံနိုင်ပါ။ ကိုယ်ပိုင်စကားပြေသုံးသပ်ချက်၊ Clip အတို (≤5s)၊ မူရင်းအသံလျှော့ချခြင်း၊ Royalty-Free BGM နှင့် Fair Use Credit တွဲသုံးပါ။</string>
     <string name="shield_mirror_label">Mirror Flip (ဘယ်ညာလှန်)</string>
     <string name="shield_mirror_hint">Subtitle နှင့် Watermark မပြောင်းဘဲ ဗီဒီယိုကိုသာ လှန်ပေးမည်</string>
     <string name="shield_zoom_label">Micro Auto-Zoom</string>

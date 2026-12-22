@@ -60,6 +60,25 @@ object CopyrightShieldEngine {
                 enabled = false,
                 preset = CopyrightShieldPreset.OFF,
             )
+            CopyrightShieldPreset.YOUTUBE_SAFE -> CopyrightShieldConfig(
+                enabled = true,
+                preset = CopyrightShieldPreset.YOUTUBE_SAFE,
+                mirrorHorizontal = true,
+                microZoomScale = 1.07f,
+                subtleRotationDeg = 0.8f,
+                colorTone = ShieldColorTone.CINEMA_WARM,
+                brightnessShift = 0.02f,
+                contrastScale = 1.06f,
+                vignetteStrength = 0.14f,
+                autoSliceEnabled = true,
+                sliceIntervalSec = 5,
+                bypassSpeedMultiplier = 1.04f,
+                alternateSpeedJitter = true,
+                bloodFilterEnabled = true,
+                bloodFilterStrength = 0.72f,
+                cinemaParallaxEnabled = true,
+                cinemaParallaxStrength = 0.55f,
+            )
             CopyrightShieldPreset.REELS_SAFE -> CopyrightShieldConfig(
                 enabled = true,
                 preset = CopyrightShieldPreset.REELS_SAFE,

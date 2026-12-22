@@ -274,6 +274,40 @@ fun TimelineCopyrightShieldPanel(
             }
         }
 
+        if (config.enabled && config.preset == CopyrightShieldPreset.YOUTUBE_SAFE) {
+            Surface(
+                color = EmeraldTintDark,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shield_youtube_active_banner"),
+            ) {
+                Text(
+                    text = stringResource(R.string.shield_youtube_active_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldSuccessDark,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        Surface(
+            color = Obsidian950,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, PurpleBorder.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("shield_youtube_honest_note"),
+        ) {
+            Text(
+                text = stringResource(R.string.shield_youtube_honest_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate400,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+
         HorizontalDivider(color = PurpleBorder)
 
         // Horizontal Mirror Flip Card

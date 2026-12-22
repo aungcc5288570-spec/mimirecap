@@ -5,6 +5,7 @@ enum class CopyrightShieldPreset(
     val badge: String,
 ) {
     OFF("Off", "မူလ"),
+    YOUTUBE_SAFE("YouTube Safe", "5s+FairUse"),
     REELS_SAFE("Reels Safe", "Zoom+Warm"),
     LIGHT_SHIELD("Light Shield", "Mirror+5%"),
     STRONG_SHIELD("Strong Shield", "Max Bypass"),

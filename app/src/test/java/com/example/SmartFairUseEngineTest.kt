@@ -99,4 +99,31 @@ class SmartFairUseEngineTest {
         assertTrue(optimizedReport.descriptionCreditBlock.contains("Neon Pictures"))
         assertTrue(optimizedReport.disputeAppealStatement.contains("Shadow Detective"))
     }
+
+    @Test
+    fun `youtube auto-fix selects youtube safe preset with blood filter and 5s slicing`() {
+        val config = SmartFairUseConfig(
+            platform = FairUsePlatformTarget.YOUTUBE,
+            originalWorkTitle = "Night Runner",
+            originalCreatorOrStudio = "Alpha Studio",
+            autoSliceShortClips = true,
+            lowerRawMovieAudio = true,
+        )
+        val plan = SmartFairUseEngine.buildAutoFixPlan(
+            config = config,
+            currentShield = CopyrightShieldConfig(enabled = false),
+            currentSyncConfig = AudioVideoSyncConfig(duckOriginalAudio = false, originalAudioGain = 1.0f),
+            currentClips = listOf(TimelineClip("c1", "Full Scene", null, 0L, 16_000L)),
+            recapResult = sampleRecap,
+        )
+
+        assertEquals(com.example.model.CopyrightShieldPreset.YOUTUBE_SAFE, plan.shieldConfig.preset)
+        assertTrue(plan.shieldConfig.enabled)
+        assertTrue(plan.shieldConfig.bloodFilterEnabled)
+        assertTrue(plan.shieldConfig.cinemaParallaxEnabled)
+        assertEquals(5, plan.shieldConfig.sliceIntervalSec)
+        assertTrue(plan.syncConfig.duckOriginalAudio)
+        assertTrue(plan.syncConfig.antiFingerprintEqEnabled)
+        assertTrue(plan.slicedClips.size >= 3)
+    }
 }
