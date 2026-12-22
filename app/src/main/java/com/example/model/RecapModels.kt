@@ -144,6 +144,7 @@ data class SrtCue(
     val startMs: Long,
     val endMs: Long,
     val text: String,
+    val secondaryText: String? = null,
 )
 
 enum class RecapTargetLanguage(

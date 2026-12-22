@@ -256,6 +256,7 @@ object AndroidAudioCodecHelper {
         ),
         voiceOverWavFile: File? = null,
         climaxRiserIntroMs: Long = 0L,
+        voiceOverIncludesClimaxIntro: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         val needsBgm = bgmConfig.enabled
         val needsOrigEnvelope = originalAudioEnvelope.needsAudioProcessing()
@@ -268,7 +269,7 @@ object AndroidAudioCodecHelper {
 
         val voiceOverPcm = if (hasVoiceFile && voiceOverWavFile != null) {
             runCatching {
-                val parsed = PcmWavUtils.parseWavPcm(voiceOverWavFile.readBytes())
+                val parsed = PcmWavUtils.readWavPcmFromFile(voiceOverWavFile)
                 val rawMono = if (parsed.sampleRate != targetRate) {
                     PcmWavUtils.resampleAndTimeScaleMono(
                         samples = parsed.samplesMono,
@@ -279,8 +280,14 @@ object AndroidAudioCodecHelper {
                 } else {
                     parsed.samplesMono
                 }
-                if (climaxRiserIntroMs > 0L) {
-                    val introPadSamples = AvSyncClock.msToSampleIndex(climaxRiserIntroMs, targetRate)
+                val effectivePadMs = resolveEffectiveVoiceIntroPadMs(
+                    rawMonoPcm = rawMono,
+                    sampleRate = targetRate,
+                    climaxRiserIntroMs = climaxRiserIntroMs,
+                    voiceOverIncludesClimaxIntro = voiceOverIncludesClimaxIntro,
+                )
+                if (effectivePadMs > 0L) {
+                    val introPadSamples = AvSyncClock.msToSampleIndex(effectivePadMs, targetRate)
                     ShortArray(introPadSamples + rawMono.size).also { padded ->
                         System.arraycopy(rawMono, 0, padded, introPadSamples, rawMono.size)
                     }
@@ -714,5 +721,36 @@ object AndroidAudioCodecHelper {
             flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
         }
         return flags
+    }
+
+    /**
+     * Returns the leading intro silence pad (in ms) to apply to a voice-over track so
+     * AI Hook intros never double-shift audio that already starts after the intro offset.
+     */
+    internal fun resolveEffectiveVoiceIntroPadMs(
+        rawMonoPcm: ShortArray,
+        sampleRate: Int,
+        climaxRiserIntroMs: Long,
+        voiceOverIncludesClimaxIntro: Boolean,
+        silenceAmplitudeThreshold: Int = 120,
+    ): Long {
+        if (climaxRiserIntroMs <= 0L || voiceOverIncludesClimaxIntro || sampleRate <= 0) {
+            return 0L
+        }
+        val minLeadingSilenceMs = (climaxRiserIntroMs * 0.85).toLong().coerceAtLeast(1L)
+        val requiredSamples = AvSyncClock.msToSampleIndex(minLeadingSilenceMs, sampleRate)
+            .coerceAtLeast(1)
+        if (rawMonoPcm.size >= requiredSamples) {
+            var allQuiet = true
+            for (i in 0 until requiredSamples) {
+                val amp = rawMonoPcm[i].toInt()
+                if (amp > silenceAmplitudeThreshold || amp < -silenceAmplitudeThreshold) {
+                    allQuiet = false
+                    break
+                }
+            }
+            if (allQuiet) return 0L
+        }
+        return climaxRiserIntroMs
     }
 }

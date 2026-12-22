@@ -137,9 +137,9 @@ object VoiceRealityEngine {
         if (!config.voiceRealityEnabled) return cleanedBase
         val exprPct = (config.emotionExpressiveness.coerceIn(0f, 1f) * 100f).roundToInt()
         val breathNote = if (config.breathingRealism >= 0.25f) {
-            "Include subtle, natural human breath pauses between phrases."
+            "Articulate every word with crisp studio clarity and clean consonants. Include subtle, natural human breath pauses between phrases."
         } else {
-            "Keep phrasing crisp and natural."
+            "Articulate every word with crisp studio clarity, clean consonants, and natural pacing."
         }
         val directive = "${emotion.actingCueEn} Expressiveness: ${exprPct}%. $breathNote"
         return if (cleanedBase.isBlank()) {
@@ -165,14 +165,16 @@ object VoiceRealityEngine {
         val count = ((sampleRate * durationMs.coerceIn(60, 260)) / 1000).coerceAtLeast(64)
         val out = ShortArray(count)
 
-        // Peak amplitude tuned softly between ~-40 dBFS and ~-31 dBFS
-        val targetPeak = 180.0 + clStrength * 520.0
+        // Peak amplitude tuned softly between ~-42 dBFS and ~-34 dBFS so breaths feel organic without hiss
+        val targetPeak = 140.0 + clStrength * 360.0
         var prng = 0x5EED1234L xor seed.toLong()
         var b0 = 0.0
         var b1 = 0.0
         var b2 = 0.0
         var hpPrevX = 0.0
         var hpPrevY = 0.0
+        var lpState = 0.0
+        val lpAlpha = (2.0 * PI * 2_600.0) / (2.0 * PI * 2_600.0 + sampleRate)
 
         val raw = DoubleArray(count)
         var maxAbs = 1e-6
@@ -184,18 +186,21 @@ object VoiceRealityEngine {
             b0 = 0.997 * b0 + white * 0.029
             b1 = 0.985 * b1 + white * 0.032
             b2 = 0.950 * b2 + white * 0.048
-            val pink = (b0 + b1 + b2 + white * 0.08)
+            val pink = (b0 + b1 + b2 + white * 0.05)
 
             // Gentle high-pass (~220Hz) to remove sub-rumble thump
             val hp = 0.94 * (hpPrevY + pink - hpPrevX)
             hpPrevX = pink
             hpPrevY = hp
 
+            // Smooth low-pass (~2.6kHz) to eliminate sibilant air hiss
+            lpState += lpAlpha * (hp - lpState)
+
             val phase = i.toDouble() / (count - 1).coerceAtLeast(1)
             // Skewed asymmetric breath contour: quick soft onset, smooth fade before word start
             val hann = 0.5 * (1.0 - cos(2.0 * PI * phase))
             val airResonance = 1.0 + 0.12 * sin(2.0 * PI * 420.0 * (i.toDouble() / sampleRate))
-            val shaped = hp * hann * airResonance
+            val shaped = lpState * hann * airResonance
             raw[i] = shaped
             val a = abs(shaped)
             if (a > maxAbs) maxAbs = a
@@ -203,7 +208,7 @@ object VoiceRealityEngine {
 
         val scale = targetPeak / maxAbs
         for (i in 0 until count) {
-            out[i] = (raw[i] * scale).roundToInt().coerceIn(-1200, 1200).toShort()
+            out[i] = (raw[i] * scale).roundToInt().coerceIn(-900, 900).toShort()
         }
         return out
     }

@@ -1312,7 +1312,8 @@ data class NeuralVoiceConfig(
         const val DEFAULT_NARA_VOICE_FEMALE = "shoon"
         const val DEFAULT_GEMINI_VOICE = "Charon"
         const val DEFAULT_GEMINI_VOICE_FEMALE = "Kore"
-        const val DEFAULT_GEMINI_STYLE = ""
+        const val DEFAULT_GEMINI_STYLE =
+            "Read aloud with crystal-clear studio pronunciation, crisp consonants, natural tone, and warm close-mic movie recap clarity."
         const val DEFAULT_AZURE_REGION = "southeastasia"
         const val DEFAULT_AZURE_VOICE_MALE = "my-MM-ThihaNeural"
         const val DEFAULT_AZURE_VOICE_FEMALE = "my-MM-NilarNeural"
@@ -1320,7 +1321,7 @@ data class NeuralVoiceConfig(
         const val DEFAULT_FISH_VOICE_ID = "7f92f8afb8ec43bf81429cc1c9199cb1"
         const val DEFAULT_OPENAI_VOICE = "onyx"
         const val DEFAULT_OPENAI_STYLE =
-            "Speak like an engaging, cinematic movie recap storyteller with clear pacing and dramatic warmth."
+            "Speak like a warm, engaging close-mic studio movie recap narrator with crystal-clear articulation, crisp consonants, natural phrasing, and balanced pacing."
 
         val AZURE_REGIONS: List<String> = listOf(
             "southeastasia",

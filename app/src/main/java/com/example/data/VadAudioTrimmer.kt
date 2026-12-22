@@ -170,7 +170,7 @@ object VadAudioTrimmer {
     fun trimSilenceWavFileInPlace(wavFile: File): VadTrimStats? {
         if (!wavFile.exists() || wavFile.length() < 4_096L) return null
         return runCatching {
-            val pcm = PcmWavUtils.parseWavPcm(wavFile.readBytes())
+            val pcm = PcmWavUtils.readWavPcmFromFile(wavFile)
             val (trimmed, stats) = trimSilenceFromMonoPcm(
                 samples = pcm.samplesMono,
                 sampleRate = pcm.sampleRate,

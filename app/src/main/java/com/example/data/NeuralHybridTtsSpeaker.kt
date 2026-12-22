@@ -969,7 +969,7 @@ class NeuralHybridTtsSpeaker(
             return wavFile
         }
         runCatching {
-            val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
+            val parsed = PcmWavUtils.readWavPcmFromFile(wavFile)
             if (parsed.samplesMono.isNotEmpty()) {
                 val personaVoice = config.edgeVoiceName.trim().ifBlank { config.effectiveVoiceId(profile) }
                 val timbre = EdgeFreeTtsClient.resolveTimbreForVoice(personaVoice)

@@ -222,6 +222,18 @@ data class TimelineClipRange(
     val timelineEndMs: Long,
 )
 
+enum class SubtitleLanguageMode(val labelMm: String) {
+    MYANMAR_ONLY("မြန်မာ"),
+    ENGLISH_ONLY("ENG"),
+    BILINGUAL_MM_ENG("MM + ENG"),
+}
+
+enum class AutoColorPaletteMode(val labelMm: String) {
+    SINGLE_COLOR("တစ်ရောင်တည်း"),
+    AUTO_RAINBOW_WORDS("Auto စာလုံး"),
+    AUTO_RAINBOW_LINES("Auto စာကြောင်း"),
+}
+
 data class SubtitleStyleConfig(
     val enabled: Boolean = true,
     val font: BurmeseSubtitleFont = BurmeseSubtitleFont.NOTO_SANS_MYANMAR,
@@ -238,6 +250,16 @@ data class SubtitleStyleConfig(
     val phraseGrouping: CaptionPhraseGrouping = CaptionPhraseGrouping.FULL_CUE,
     val highlightScaleMultiplier: Float = 1.18f,
     val emphasizeUppercaseEnglish: Boolean = false,
+    val languageMode: SubtitleLanguageMode = SubtitleLanguageMode.MYANMAR_ONLY,
+    val autoColorMode: AutoColorPaletteMode = AutoColorPaletteMode.SINGLE_COLOR,
+    val secondaryTextColorArgb: Long = 0xFFFDE68AL,
+    val secondaryFontSizeScale: Float = 0.78f,
+    val letterSpacingSp: Float = 0f,
+    val lineGapDp: Float = 2f,
+    val shadowEnabled: Boolean = true,
+    val showBackgroundBox: Boolean = true,
+    val boldText: Boolean = true,
+    val secondaryLineOnTop: Boolean = false,
 )
 
 data class CropSpec(
@@ -349,6 +371,7 @@ data class TimelineEditorState(
     val disclaimerConfig: AutoDisclaimerConfig = AutoDisclaimerConfig(),
     val voiceOverWavPath: String? = null,
     val climaxRiserIntroMs: Long = 0L,
+    val voiceOverIncludesClimaxIntro: Boolean = false,
     val saveState: DeviceSaveState = DeviceSaveState.Idle,
     val fastProxyEnabled: Boolean = true,
     val proxyVideoUri: android.net.Uri? = null,
@@ -363,6 +386,7 @@ data class TimelineEditorState(
     val lastExportUsedStrictSync: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val isTranslatingSubtitles: Boolean = false,
 ) {
     val totalDurationMs: Long
         get() = clips.sumOf { it.effectiveDurationMs }

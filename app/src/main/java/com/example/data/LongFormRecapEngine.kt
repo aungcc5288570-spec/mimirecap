@@ -740,7 +740,17 @@ object LongFormRecapEngine {
         }
 
         repeat(90) {
-            if (pollIntervalMs > 0L) Thread.sleep(pollIntervalMs)
+            if (pollIntervalMs > 0L) {
+                var remainingMs = pollIntervalMs
+                while (remainingMs > 0L) {
+                    if (Thread.currentThread().isInterrupted) {
+                        throw InterruptedException("AssemblyAI polling cancelled")
+                    }
+                    val stepMs = minOf(remainingMs, 50L)
+                    Thread.sleep(stepMs)
+                    remainingMs -= stepMs
+                }
+            }
             val pollReq = Request.Builder()
                 .url("$baseUrl/transcript/$transcriptId")
                 .addHeader("Authorization", apiKey)

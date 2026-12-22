@@ -118,7 +118,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
                                     )
                                 }
                                 if (synthFile != null && synthFile.exists()) {
-                                    runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
+                                    runCatching { PcmWavUtils.readWavPcmFromFile(synthFile) }.getOrNull()?.let { pcm ->
                                         mapMutex.withLock {
                                             rawCuePcms[cue.index] = pcm
                                             measuredDurations[cue.index] = pcm.durationMs
@@ -164,7 +164,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
                         )
                     }
                     if (synthFile != null && synthFile.exists()) {
-                        runCatching { PcmWavUtils.parseWavPcm(synthFile.readBytes()) }.getOrNull()?.let { pcm ->
+                        runCatching { PcmWavUtils.readWavPcmFromFile(synthFile) }.getOrNull()?.let { pcm ->
                             rawCuePcms[cue.index] = pcm
                             measuredDurations[cue.index] = pcm.durationMs
                         }
@@ -316,7 +316,7 @@ class VideoAudioMuxer @JvmOverloads constructor(
     ): MuxOutputResult = withContext(ioDispatcher) {
         require(voiceWavFile.exists() && voiceWavFile.length() > 44L) { "Dubbed WAV track is missing" }
         onProgress("Preparing dubbed audio track…", 0.25f)
-        val parsed = PcmWavUtils.parseWavPcm(voiceWavFile.readBytes())
+        val parsed = PcmWavUtils.readWavPcmFromFile(voiceWavFile)
         val targetRate = if (videoDurationMs > 600_000L) 22_050 else PcmWavUtils.TARGET_SAMPLE_RATE
         val mono = if (parsed.sampleRate != targetRate) {
             PcmWavUtils.resampleAndTimeScaleMono(

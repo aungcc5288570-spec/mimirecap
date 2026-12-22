@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -875,6 +876,97 @@ fun VoiceBatchStudioScreen(
             }
         }
 
+        var searchQuery by remember { mutableStateOf("") }
+        val normalizedQuery = searchQuery.trim().lowercase()
+        val overlappingIndices = remember(state.items) {
+            val set = mutableSetOf<Int>()
+            for (i in 1 until state.items.size) {
+                val prev = state.items[i - 1]
+                val curr = state.items[i]
+                if (curr.cue.startMs < prev.cue.endMs) {
+                    set.add(curr.index)
+                }
+            }
+            set
+        }
+        val displayedItems = remember(state.items, state.pageItems, normalizedQuery) {
+            if (normalizedQuery.isEmpty()) {
+                state.pageItems
+            } else {
+                state.items.filter { item ->
+                    val cueNum = "${item.index + 1}"
+                    cueNum == normalizedQuery ||
+                        cueNum.contains(normalizedQuery) ||
+                        item.cue.text.lowercase().contains(normalizedQuery) ||
+                        item.timeRangeLabel.lowercase().contains(normalizedQuery)
+                }
+            }
+        }
+
+        // Compact Search / Jump Bar above the cue list
+        if (state.items.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.voice_batch_search_placeholder),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Slate400,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = Gold300,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("voice_batch_search_clear_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.voice_batch_search_clear_cd),
+                                    tint = Slate400,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = PurpleCardSurface,
+                        unfocusedContainerColor = PurpleCardSurface.copy(alpha = 0.85f),
+                        focusedBorderColor = Gold400,
+                        unfocusedBorderColor = PurpleBorder,
+                        focusedTextColor = PureWhite,
+                        unfocusedTextColor = PureWhite,
+                        cursorColor = Gold400,
+                    ),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("voice_batch_search_input"),
+                )
+            }
+        }
+
         // Scrollable Cue Cards List
         if (state.items.isEmpty()) {
             Box(
@@ -918,6 +1010,23 @@ fun VoiceBatchStudioScreen(
                     }
                 }
             }
+        } else if (displayedItems.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.voice_batch_search_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Slate400,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("voice_batch_search_empty_label"),
+                )
+            }
         } else {
             LazyColumn(
                 state = listState,
@@ -930,7 +1039,7 @@ fun VoiceBatchStudioScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(
-                    items = state.pageItems,
+                    items = displayedItems,
                     key = { it.index },
                 ) { item ->
                     val isRecordingThisCue = state.recordingCueIndex == item.index
@@ -939,6 +1048,7 @@ fun VoiceBatchStudioScreen(
                         isDubbingMode = state.isDubbingMode,
                         isPlaying = state.playingCueIndex == item.index,
                         isRecording = isRecordingThisCue,
+                        isOverlappingPrev = overlappingIndices.contains(item.index),
                         recordingElapsedSec = if (isRecordingThisCue) state.recordingElapsedSec else 0,
                         isBusyGlobal = (state.isGeneratingAll && state.activeGeneratingIndex != item.index) ||
                             (state.recordingCueIndex != null && !isRecordingThisCue),
@@ -969,6 +1079,7 @@ private fun VoiceBatchCueCard(
     isDubbingMode: Boolean = false,
     isPlaying: Boolean,
     isRecording: Boolean = false,
+    isOverlappingPrev: Boolean = false,
     recordingElapsedSec: Int = 0,
     isBusyGlobal: Boolean,
     onEditClick: () -> Unit,
@@ -1067,6 +1178,22 @@ private fun VoiceBatchCueCard(
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldSuccessDark,
                             )
+                        }
+                        if (isOverlappingPrev) {
+                            Surface(
+                                color = Gold400.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                                border = BorderStroke(0.8.dp, Gold400.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("voice_batch_overlap_badge_${item.index}"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.voice_batch_overlap_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Gold300,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                         if (item.isUserRecorded) {
                             Surface(

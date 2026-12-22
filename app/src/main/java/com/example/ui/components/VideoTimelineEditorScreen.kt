@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -77,10 +79,14 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -151,6 +157,7 @@ import com.example.data.NormalizedCanvasLayout
 import com.example.data.SrtFormatter
 import com.example.data.TimelineEditorEngine
 import com.example.data.UrlVideoDownloader
+import com.example.model.AutoColorPaletteMode
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.BurmeseSubtitleFont
@@ -168,6 +175,7 @@ import com.example.model.SocialSafeZonePreset
 import com.example.model.SplitExportDurationPreset
 import com.example.model.SrtCue
 import com.example.model.ExportResolutionPreset
+import com.example.model.SubtitleLanguageMode
 import com.example.model.SubtitleStyleConfig
 import com.example.model.TimelineClip
 import com.example.model.TimelineEditorState
@@ -281,6 +289,8 @@ fun VideoTimelineEditorScreen(
     onFreezeFrameAtPlayhead: () -> Unit = {},
     onApplyAiHook: () -> Unit = {},
     onRemoveAiHook: () -> Unit = {},
+    onTranslateSubtitlesToEnglish: () -> Unit = {},
+    onUpdateSubtitleCueText: (Int, String, String) -> Unit = { _, _, _ -> },
 ) {
     BackHandler(onBack = onClose)
 
@@ -1131,12 +1141,17 @@ fun VideoTimelineEditorScreen(
                         }
                         TimelineToolPanel.SUBTITLE_STYLE -> SubtitleStylePanel(
                             style = state.subtitleStyle,
+                            activeCue = activeCue ?: state.subtitleCues.firstOrNull(),
+                            hasSubtitleCues = state.subtitleCues.isNotEmpty(),
+                            isTranslatingSubtitles = state.isTranslatingSubtitles,
                             hardsubMask = state.hardsubMask,
                             disclaimerConfig = state.disclaimerConfig,
                             safeZonePreset = state.safeZonePreset,
                             onSelectSafeZonePreset = onSelectSafeZonePreset,
                             onSnapSubtitleToSafeZone = onSnapSubtitleToSafeZone,
                             onUpdateStyle = onUpdateSubtitleStyle,
+                            onTranslateSubtitlesToEnglish = onTranslateSubtitlesToEnglish,
+                            onUpdateSubtitleCueText = onUpdateSubtitleCueText,
                             onUpdateHardsubMask = onUpdateHardsubMask,
                             onToggleDisclaimer = onToggleDisclaimer,
                             onUpdateDisclaimerText = onUpdateDisclaimerText,
@@ -1564,16 +1579,11 @@ private fun TimelinePreviewViewport(
                 LaunchedEffect(freezeUriForPreview) {
                     freezeBitmap = if (freezeUriForPreview != null) {
                         withContext(Dispatchers.IO) {
-                            runCatching {
-                                val path = freezeUriForPreview.path
-                                if (freezeUriForPreview.scheme == "file" && !path.isNullOrBlank()) {
-                                    android.graphics.BitmapFactory.decodeFile(path)
-                                } else {
-                                    context.contentResolver.openInputStream(freezeUriForPreview)?.use {
-                                        android.graphics.BitmapFactory.decodeStream(it)
-                                    }
-                                }
-                            }.getOrNull()
+                            decodeDownsampledFreezeBitmap(
+                                context = context,
+                                uri = freezeUriForPreview,
+                                maxDimensionPx = 1080,
+                            )
                         }
                     } else {
                         null
@@ -2603,23 +2613,29 @@ private fun ClipToolsPanel(
 @Composable
 private fun SubtitleStylePanel(
     style: SubtitleStyleConfig,
+    activeCue: SrtCue? = null,
+    hasSubtitleCues: Boolean = false,
+    isTranslatingSubtitles: Boolean = false,
     hardsubMask: HardsubMaskConfig,
     disclaimerConfig: AutoDisclaimerConfig,
     safeZonePreset: SocialSafeZonePreset,
     onSelectSafeZonePreset: (SocialSafeZonePreset) -> Unit,
     onSnapSubtitleToSafeZone: () -> Unit,
     onUpdateStyle: ((SubtitleStyleConfig) -> SubtitleStyleConfig) -> Unit,
+    onTranslateSubtitlesToEnglish: () -> Unit = {},
+    onUpdateSubtitleCueText: (Int, String, String) -> Unit = { _, _, _ -> },
     onUpdateHardsubMask: ((HardsubMaskConfig) -> HardsubMaskConfig) -> Unit,
     onToggleDisclaimer: (Boolean) -> Unit,
     onUpdateDisclaimerText: (String) -> Unit,
     onResetDisclaimer: () -> Unit,
 ) {
     var showFontSizeSheet by remember { mutableStateOf(false) }
+    var showEditCueDialog by remember { mutableStateOf(false) }
     val selectedFontFamily = remember(style.font) {
         FontFamily(Font(style.font.fontResId))
     }
 
-    // 1. "စာတန်းထိုး ဖွင့်မည်" Master Toggle + Drag-to-Move Hint
+    // 1. "Recap Video ထဲ စာတန်းထိုး ဖွင့်/ပိတ်" Master Toggle + Drag-to-Move Hint
     Surface(
         color = Obsidian950,
         shape = RoundedCornerShape(14.dp),
@@ -2648,13 +2664,13 @@ private fun SubtitleStylePanel(
                     )
                     Column {
                         Text(
-                            text = stringResource(R.string.subtitle_enable_toggle),
+                            text = stringResource(R.string.subtitle_enable_recap_label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = PureWhite,
                         )
                         Text(
-                            text = stringResource(R.string.subtitle_drag_hint),
+                            text = stringResource(R.string.subtitle_enable_recap_hint),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (style.enabled) Gold300 else Slate400,
                         )
@@ -2672,6 +2688,515 @@ private fun SubtitleStylePanel(
                 )
             }
         }
+    }
+
+    // 1B. Bilingual MM + ENG Controls + AI EN Translation + Manual Cue Editor
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Translate,
+                    contentDescription = null,
+                    tint = Gold400,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.subtitle_lang_mode_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate200,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val modes = listOf(
+                    SubtitleLanguageMode.MYANMAR_ONLY to R.string.subtitle_lang_mm,
+                    SubtitleLanguageMode.ENGLISH_ONLY to R.string.subtitle_lang_en,
+                    SubtitleLanguageMode.BILINGUAL_MM_ENG to R.string.subtitle_lang_bilingual,
+                )
+                modes.forEach { (mode, labelRes) ->
+                    val selected = style.languageMode == mode
+                    Surface(
+                        color = if (selected) GoldTintDark else PurpleCardSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onUpdateStyle { it.copy(languageMode = mode, enabled = true) }
+                            }
+                            .testTag("timeline_subtitle_lang_${mode.name}"),
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else Slate200,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            if (style.languageMode == SubtitleLanguageMode.BILINGUAL_MM_ENG) {
+                Surface(
+                    color = PurpleTintDark,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, PurpleAccent300.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            onUpdateStyle { it.copy(secondaryLineOnTop = !it.secondaryLineOnTop) }
+                        }
+                        .testTag("timeline_subtitle_swap_order_btn"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = Gold300,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (style.secondaryLineOnTop) R.string.subtitle_swap_order_eng_top
+                                else R.string.subtitle_swap_order_mm_top
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onTranslateSubtitlesToEnglish,
+                    enabled = hasSubtitleCues && !isTranslatingSubtitles,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PurpleAccent400,
+                        contentColor = PureWhite,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("timeline_subtitle_translate_en_btn"),
+                ) {
+                    if (isTranslatingSubtitles) {
+                        CircularProgressIndicator(
+                            color = Gold400,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.subtitle_translate_en_btn),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { showEditCueDialog = true },
+                    enabled = activeCue != null,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Gold400.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("timeline_subtitle_edit_cue_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = Gold300,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.subtitle_edit_cue_btn),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+
+    // 1C. Auto 6-Color Palette (ဝါ • စိမ်း • နီ • ပြာ • အညို • ပန်းရောင်)
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = Gold400,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_auto_color_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate200,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    AnimatedCaptionEngine.AUTO_RAINBOW_PALETTE.forEach { argb ->
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(0.6.dp, PureWhite.copy(alpha = 0.6f), CircleShape),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val colorModes = listOf(
+                    AutoColorPaletteMode.SINGLE_COLOR to R.string.subtitle_color_mode_single,
+                    AutoColorPaletteMode.AUTO_RAINBOW_WORDS to R.string.subtitle_color_mode_words,
+                    AutoColorPaletteMode.AUTO_RAINBOW_LINES to R.string.subtitle_color_mode_lines,
+                )
+                colorModes.forEach { (mode, labelRes) ->
+                    val selected = style.autoColorMode == mode
+                    Surface(
+                        color = if (selected) GoldTintDark else PurpleCardSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, if (selected) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onUpdateStyle { it.copy(autoColorMode = mode, enabled = true) }
+                            }
+                            .testTag("timeline_subtitle_auto_color_${mode.name}"),
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Gold300 else Slate200,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 1D. Custom Variety Controls (Box / Shadow / Bold + Secondary Color/Size + Spacing/Gap)
+    Surface(
+        color = Obsidian950,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, PurpleBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.subtitle_custom_variety_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Gold300,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val toggles = listOf(
+                    Triple(
+                        R.string.subtitle_bg_box_toggle,
+                        style.showBackgroundBox,
+                        "timeline_subtitle_toggle_bg_box",
+                    ) to { onUpdateStyle { it.copy(showBackgroundBox = !it.showBackgroundBox) } },
+                    Triple(
+                        R.string.subtitle_shadow_toggle,
+                        style.shadowEnabled,
+                        "timeline_subtitle_toggle_shadow",
+                    ) to { onUpdateStyle { it.copy(shadowEnabled = !it.shadowEnabled) } },
+                    Triple(
+                        R.string.subtitle_bold_toggle,
+                        style.boldText,
+                        "timeline_subtitle_toggle_bold",
+                    ) to { onUpdateStyle { it.copy(boldText = !it.boldText) } },
+                )
+                toggles.forEach { (meta, onToggle) ->
+                    val (labelRes, isOn, tag) = meta
+                    Surface(
+                        color = if (isOn) GoldTintDark else PurpleCardSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (isOn) Gold400 else PurpleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggle)
+                            .testTag(tag),
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isOn) Gold300 else Slate400,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            if (style.languageMode != SubtitleLanguageMode.MYANMAR_ONLY) {
+                SubtitleColorPickerRow(
+                    title = stringResource(R.string.subtitle_secondary_color_label),
+                    selectedArgb = style.secondaryTextColorArgb,
+                    testTagPrefix = "timeline_secondary_color",
+                    onSelectColor = { argb -> onUpdateStyle { it.copy(secondaryTextColorArgb = argb) } },
+                )
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.subtitle_secondary_size_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate200,
+                        )
+                        Text(
+                            text = "${(style.secondaryFontSizeScale * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                    Slider(
+                        value = style.secondaryFontSizeScale.coerceIn(0.60f, 1.0f),
+                        onValueChange = { s -> onUpdateStyle { it.copy(secondaryFontSizeScale = s) } },
+                        valueRange = 0.60f..1.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Gold400,
+                            activeTrackColor = Gold400,
+                            inactiveTrackColor = Obsidian800,
+                        ),
+                        modifier = Modifier.testTag("timeline_secondary_size_slider"),
+                    )
+                }
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.subtitle_line_gap_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate200,
+                        )
+                        Text(
+                            text = "${String.format(Locale.US, "%.1f", style.lineGapDp)} dp",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Gold300,
+                        )
+                    }
+                    Slider(
+                        value = style.lineGapDp.coerceIn(0f, 8f),
+                        onValueChange = { gap -> onUpdateStyle { it.copy(lineGapDp = gap) } },
+                        valueRange = 0f..8f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Gold400,
+                            activeTrackColor = Gold400,
+                            inactiveTrackColor = Obsidian800,
+                        ),
+                        modifier = Modifier.testTag("timeline_line_gap_slider"),
+                    )
+                }
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.subtitle_letter_spacing_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate200,
+                    )
+                    Text(
+                        text = "${String.format(Locale.US, "%.1f", style.letterSpacingSp)} sp",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Gold300,
+                    )
+                }
+                Slider(
+                    value = style.letterSpacingSp.coerceIn(0f, 4f),
+                    onValueChange = { sp -> onUpdateStyle { it.copy(letterSpacingSp = sp) } },
+                    valueRange = 0f..4f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Gold400,
+                        activeTrackColor = Gold400,
+                        inactiveTrackColor = Obsidian800,
+                    ),
+                    modifier = Modifier.testTag("timeline_letter_spacing_slider"),
+                )
+            }
+        }
+    }
+
+    if (showEditCueDialog && activeCue != null) {
+        val pair = remember(activeCue) { AnimatedCaptionEngine.extractBilingualPair(activeCue) }
+        var mmDraft by remember(activeCue.index, pair.first) { mutableStateOf(pair.first) }
+        var enDraft by remember(activeCue.index, pair.second) { mutableStateOf(pair.second.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showEditCueDialog = false },
+            containerColor = PurpleCardSurface,
+            title = {
+                Text(
+                    text = stringResource(R.string.subtitle_edit_dialog_title, activeCue.index + 1),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PureWhite,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = mmDraft,
+                        onValueChange = { mmDraft = it },
+                        label = { Text(stringResource(R.string.subtitle_edit_mm_label)) },
+                        maxLines = 3,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                            focusedLabelColor = Gold300,
+                            unfocusedLabelColor = Slate400,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("subtitle_edit_mm_input"),
+                    )
+                    OutlinedTextField(
+                        value = enDraft,
+                        onValueChange = { enDraft = it },
+                        label = { Text(stringResource(R.string.subtitle_edit_en_label)) },
+                        maxLines = 3,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Gold400,
+                            unfocusedBorderColor = PurpleBorder,
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                            focusedLabelColor = Gold300,
+                            unfocusedLabelColor = Slate400,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("subtitle_edit_en_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSubtitleCueText(activeCue.index, mmDraft, enDraft)
+                        showEditCueDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold400, contentColor = Obsidian950),
+                    modifier = Modifier.testTag("subtitle_edit_save_btn"),
+                ) {
+                    Text(stringResource(R.string.inline_editor_time_dialog_apply), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEditCueDialog = false },
+                    modifier = Modifier.testTag("subtitle_edit_cancel_btn"),
+                ) {
+                    Text(stringResource(R.string.inline_editor_time_dialog_cancel), color = Slate200)
+                }
+            },
+        )
     }
 
     // 2. CapCut / Reels Word-by-Word Animated Subtitles (Templates, Live Stage, Grouping & Style)
@@ -4227,5 +4752,43 @@ private fun ExportResolutionModalDialog(
         confirmButton = {},
     )
 }
+
+private fun decodeDownsampledFreezeBitmap(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    maxDimensionPx: Int = 1080,
+): Bitmap? = runCatching {
+    val filePath = uri.path?.takeIf { uri.scheme == "file" && it.isNotBlank() }
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    if (filePath != null) {
+        android.graphics.BitmapFactory.decodeFile(filePath, bounds)
+    } else {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+        }
+    }
+    var sampleSize = 1
+    val rawMax = maxOf(bounds.outWidth, bounds.outHeight)
+    if (rawMax > maxDimensionPx && maxDimensionPx > 0) {
+        while (rawMax / (sampleSize * 2) >= maxDimensionPx) {
+            sampleSize *= 2
+        }
+        if (rawMax / sampleSize > maxDimensionPx) {
+            sampleSize *= 2
+        }
+    }
+    val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sampleSize.coerceAtLeast(1)
+        inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    if (filePath != null) {
+        android.graphics.BitmapFactory.decodeFile(filePath, decodeOpts)
+    } else {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+    }
+}.getOrNull()
+
 
 

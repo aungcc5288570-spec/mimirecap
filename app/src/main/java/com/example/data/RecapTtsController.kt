@@ -532,7 +532,7 @@ class RecapTtsController(context: Context) : TtsSpeaker {
                     utteranceId = "${utteranceId}_p$idx",
                     outFile = partFile,
                 ) ?: return@withLock null
-                val parsed = runCatching { PcmWavUtils.parseWavPcm(okFile.readBytes()) }.getOrNull()
+                val parsed = runCatching { PcmWavUtils.readWavPcmFromFile(okFile) }.getOrNull()
                     ?.takeIf { it.samplesMono.isNotEmpty() } ?: return@withLock null
                 val targetRate = lockedRate ?: parsed.sampleRate.also { lockedRate = it }
                 val normalized = if (parsed.sampleRate != targetRate) {

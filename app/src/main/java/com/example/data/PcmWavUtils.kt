@@ -109,6 +109,228 @@ object PcmWavUtils {
         return PcmAudioData(samplesMono = mono, sampleRate = sampleRate)
     }
 
+    /**
+     * Streams a 16-bit PCM WAV file directly from disk into a mono [ShortArray], skipping
+     * non-data chunks without reading them into RAM so long recaps cut peak heap usage roughly in half.
+     */
+    fun readWavPcmFromFile(file: File): PcmAudioData {
+        require(file.exists() && file.length() >= 44L) { "Invalid WAV file: ${file.name}" }
+        var sampleRate = TARGET_SAMPLE_RATE
+        var channels = 1
+        var bitsPerSample = 16
+        var mono: ShortArray? = null
+
+        java.io.BufferedInputStream(java.io.FileInputStream(file), 64 * 1024).use { input ->
+            fun readExact(target: ByteArray, offset: Int = 0, len: Int = target.size): Boolean {
+                var readTotal = 0
+                while (readTotal < len) {
+                    val n = input.read(target, offset + readTotal, len - readTotal)
+                    if (n < 0) return false
+                    readTotal += n
+                }
+                return true
+            }
+
+            fun skipFully(bytes: Long) {
+                var remaining = bytes
+                while (remaining > 0L) {
+                    val skipped = input.skip(remaining)
+                    if (skipped > 0L) {
+                        remaining -= skipped
+                    } else {
+                        if (input.read() < 0) break
+                        remaining -= 1L
+                    }
+                }
+            }
+
+            val riffHeader = ByteArray(12)
+            require(readExact(riffHeader)) { "Truncated WAV header" }
+            val headerBuf = ByteBuffer.wrap(riffHeader).order(ByteOrder.LITTLE_ENDIAN)
+            val riff = ByteArray(4).also { headerBuf.get(it) }
+            require(String(riff, Charsets.US_ASCII) == "RIFF") { "Missing RIFF header" }
+            headerBuf.int // file size
+            val wave = ByteArray(4).also { headerBuf.get(it) }
+            require(String(wave, Charsets.US_ASCII) == "WAVE") { "Missing WAVE signature" }
+
+            val chunkHeader = ByteArray(8)
+            val ioBuf = ByteArray(64 * 1024)
+            while (readExact(chunkHeader)) {
+                val cb = ByteBuffer.wrap(chunkHeader).order(ByteOrder.LITTLE_ENDIAN)
+                val chunkId = String(ByteArray(4).also { cb.get(it) }, Charsets.US_ASCII)
+                val chunkSize = cb.int.toLong() and 0xFFFFFFFFL
+
+                when (chunkId) {
+                    "fmt " -> {
+                        if (chunkSize >= 16L) {
+                            val fmtBytes = ByteArray(16)
+                            require(readExact(fmtBytes)) { "Truncated fmt chunk" }
+                            val fb = ByteBuffer.wrap(fmtBytes).order(ByteOrder.LITTLE_ENDIAN)
+                            val audioFormat = fb.short.toInt() and 0xFFFF
+                            require(audioFormat == 1) { "Only uncompressed PCM WAV is supported (format=$audioFormat)" }
+                            channels = (fb.short.toInt() and 0xFFFF).coerceAtLeast(1)
+                            sampleRate = fb.int.coerceAtLeast(8_000)
+                            fb.int // byteRate
+                            fb.short // blockAlign
+                            bitsPerSample = (fb.short.toInt() and 0xFFFF).coerceAtLeast(8)
+                            if (chunkSize > 16L) skipFully(chunkSize - 16L)
+                        } else {
+                            skipFully(chunkSize)
+                        }
+                    }
+                    "data" -> {
+                        require(bitsPerSample == 16) { "Only 16-bit PCM WAV is supported (bits=$bitsPerSample)" }
+                        val frameBytes = 2L * channels
+                        val totalFrames = (chunkSize / frameBytes).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        val out = ShortArray(totalFrames)
+                        var outIdx = 0
+                        var leftover = 0
+                        var remaining = chunkSize
+                        while (remaining > 0L && outIdx < totalFrames) {
+                            val maxRead = remaining.coerceAtMost((ioBuf.size - leftover).toLong()).toInt()
+                            val n = input.read(ioBuf, leftover, maxRead)
+                            if (n < 0) break
+                            remaining -= n.toLong()
+                            val available = leftover + n
+                            val framesHere = (available / (2 * channels))
+                            val bytesUsed = framesHere * 2 * channels
+                            var pos = 0
+                            if (channels == 1) {
+                                var f = 0
+                                while (f < framesHere && outIdx < totalFrames) {
+                                    val lo = ioBuf[pos].toInt() and 0xFF
+                                    val hi = ioBuf[pos + 1].toInt()
+                                    out[outIdx++] = ((hi shl 8) or lo).toShort()
+                                    pos += 2
+                                    f++
+                                }
+                            } else {
+                                var f = 0
+                                while (f < framesHere && outIdx < totalFrames) {
+                                    var sum = 0
+                                    for (c in 0 until channels) {
+                                        val lo = ioBuf[pos].toInt() and 0xFF
+                                        val hi = ioBuf[pos + 1].toInt()
+                                        sum += ((hi shl 8) or lo).toShort().toInt()
+                                        pos += 2
+                                    }
+                                    out[outIdx++] = (sum / channels)
+                                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                        .toShort()
+                                    f++
+                                }
+                            }
+                            leftover = available - bytesUsed
+                            if (leftover > 0) {
+                                System.arraycopy(ioBuf, bytesUsed, ioBuf, 0, leftover)
+                            }
+                        }
+                        if (remaining > 0L) skipFully(remaining)
+                        mono = if (outIdx == out.size) out else out.copyOf(outIdx)
+                    }
+                    else -> {
+                        skipFully(chunkSize)
+                    }
+                }
+                if ((chunkSize and 1L) == 1L) {
+                    input.read()
+                }
+            }
+        }
+
+        require(bitsPerSample == 16) { "Only 16-bit PCM WAV is supported (bits=$bitsPerSample)" }
+        return PcmAudioData(samplesMono = mono ?: ShortArray(0), sampleRate = sampleRate)
+    }
+
+    /**
+     * Reads WAV duration from the RIFF header & chunk sizes in O(1) memory without loading PCM samples.
+     */
+    fun readWavDurationMs(file: File): Long? {
+        if (!file.exists() || file.length() < 44L) return null
+        return runCatching {
+            var sampleRate = 0
+            var channels = 0
+            var bitsPerSample = 0
+            var dataBytes = -1L
+
+            java.io.BufferedInputStream(java.io.FileInputStream(file), 4 * 1024).use { input ->
+                fun readExact(target: ByteArray): Boolean {
+                    var readTotal = 0
+                    while (readTotal < target.size) {
+                        val n = input.read(target, readTotal, target.size - readTotal)
+                        if (n < 0) return false
+                        readTotal += n
+                    }
+                    return true
+                }
+
+                fun skipFully(bytes: Long) {
+                    var remaining = bytes
+                    while (remaining > 0L) {
+                        val skipped = input.skip(remaining)
+                        if (skipped > 0L) {
+                            remaining -= skipped
+                        } else {
+                            if (input.read() < 0) break
+                            remaining -= 1L
+                        }
+                    }
+                }
+
+                val riffHeader = ByteArray(12)
+                if (!readExact(riffHeader)) return@runCatching null
+                val hb = ByteBuffer.wrap(riffHeader).order(ByteOrder.LITTLE_ENDIAN)
+                val riff = ByteArray(4).also { hb.get(it) }
+                if (String(riff, Charsets.US_ASCII) != "RIFF") return@runCatching null
+                hb.int
+                val wave = ByteArray(4).also { hb.get(it) }
+                if (String(wave, Charsets.US_ASCII) != "WAVE") return@runCatching null
+
+                val chunkHeader = ByteArray(8)
+                while (readExact(chunkHeader)) {
+                    val cb = ByteBuffer.wrap(chunkHeader).order(ByteOrder.LITTLE_ENDIAN)
+                    val chunkId = String(ByteArray(4).also { cb.get(it) }, Charsets.US_ASCII)
+                    val chunkSize = cb.int.toLong() and 0xFFFFFFFFL
+                    when (chunkId) {
+                        "fmt " -> {
+                            if (chunkSize >= 16L) {
+                                val fmt = ByteArray(16)
+                                if (!readExact(fmt)) return@runCatching null
+                                val fb = ByteBuffer.wrap(fmt).order(ByteOrder.LITTLE_ENDIAN)
+                                val audioFormat = fb.short.toInt() and 0xFFFF
+                                if (audioFormat != 1) return@runCatching null
+                                channels = (fb.short.toInt() and 0xFFFF).coerceAtLeast(1)
+                                sampleRate = fb.int.coerceAtLeast(1)
+                                fb.int // byteRate
+                                fb.short // blockAlign
+                                bitsPerSample = (fb.short.toInt() and 0xFFFF).coerceAtLeast(8)
+                                if (chunkSize > 16L) skipFully(chunkSize - 16L)
+                            } else {
+                                skipFully(chunkSize)
+                            }
+                        }
+                        "data" -> {
+                            dataBytes = chunkSize
+                            break
+                        }
+                        else -> skipFully(chunkSize)
+                    }
+                    if ((chunkSize and 1L) == 1L) {
+                        input.read()
+                    }
+                }
+            }
+
+            if (sampleRate <= 0 || channels <= 0 || bitsPerSample <= 0 || dataBytes < 0L) {
+                null
+            } else {
+                val bytesPerFrame = channels.toLong() * (bitsPerSample / 8).coerceAtLeast(1).toLong()
+                val totalFrames = dataBytes / bytesPerFrame
+                (totalFrames * 1000L) / sampleRate.toLong()
+            }
+        }.getOrNull()
+    }
+
     fun writeWavFile(
         file: File,
         monoSamples: ShortArray,
@@ -202,7 +424,7 @@ object PcmWavUtils {
             out.write(placeholderHeader)
 
             for ((idx, wavFile) in wavFiles.withIndex()) {
-                val parsed = parseWavPcm(wavFile.readBytes())
+                val parsed = readWavPcmFromFile(wavFile)
                 val segRate = resolvedRate ?: parsed.sampleRate.also { resolvedRate = it }
                 val mono = if (parsed.sampleRate != segRate) {
                     resampleAndTimeScaleMono(
@@ -305,7 +527,7 @@ object PcmWavUtils {
             for ((idx, pair) in sorted.withIndex()) {
                 val (cue, wavFile) = pair
                 if (!wavFile.exists() || wavFile.length() <= 44L) continue
-                val parsed = parseWavPcm(wavFile.readBytes())
+                val parsed = readWavPcmFromFile(wavFile)
                 val mono = if (parsed.sampleRate != safeRate) {
                     resampleAndTimeScaleMono(
                         samples = parsed.samplesMono,
@@ -545,7 +767,7 @@ object PcmWavUtils {
         val highAlpha = (2.0 * PI * highCutoff) / (2.0 * PI * highCutoff + sr)
 
         val lowGain = java.lang.Math.pow(10.0, clampedWarmth / 20.0) - 1.0
-        val effectiveHighDb = if (isMaleTarget) (clampedClarity - 0.5f) else clampedClarity
+        val effectiveHighDb = if (isMaleTarget) (clampedClarity + 0.35f).coerceAtMost(6.0f) else clampedClarity
         val highGain = java.lang.Math.pow(10.0, effectiveHighDb / 20.0) - 1.0
 
         var rumbleState = 0.0
@@ -622,6 +844,54 @@ object PcmWavUtils {
                     a2 = a2 / a0,
                 )
             }
+
+            fun highPass(sampleRate: Double, freqHz: Double, q: Double = 0.7071): BiquadFilter {
+                val safeFreq = freqHz.coerceIn(30.0, sampleRate * 0.40)
+                val safeQ = q.coerceIn(0.4, 2.0)
+                val w0 = 2.0 * PI * safeFreq / sampleRate
+                val cosW0 = cos(w0)
+                val alpha = sin(w0) / (2.0 * safeQ)
+
+                val b0 = (1.0 + cosW0) * 0.5
+                val b1 = -(1.0 + cosW0)
+                val b2 = (1.0 + cosW0) * 0.5
+                val a0 = 1.0 + alpha
+                val a1 = -2.0 * cosW0
+                val a2 = 1.0 - alpha
+
+                return BiquadFilter(
+                    b0 = b0 / a0,
+                    b1 = b1 / a0,
+                    b2 = b2 / a0,
+                    a1 = a1 / a0,
+                    a2 = a2 / a0,
+                )
+            }
+
+            fun highShelf(sampleRate: Double, freqHz: Double, gainDb: Double): BiquadFilter {
+                val safeFreq = freqHz.coerceIn(1_200.0, sampleRate * 0.42)
+                val a = 10.0.pow(gainDb / 40.0)
+                val sqrtA = sqrt(a)
+                val w0 = 2.0 * PI * safeFreq / sampleRate
+                val cosW0 = cos(w0)
+                // Butterworth shelf slope S = 1.0 for smooth, musical air without ringing
+                val alpha = sin(w0) * 0.7071067811865476
+
+                val b0 = a * ((a + 1.0) + (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha)
+                val b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)
+                val b2 = a * ((a + 1.0) + (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha)
+                val a0 = (a + 1.0) - (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha
+                val a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW0)
+                val a2 = (a + 1.0) - (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha
+
+                return BiquadFilter(
+                    b0 = b0 / a0,
+                    b1 = b1 / a0,
+                    b2 = b2 / a0,
+                    a1 = a1 / a0,
+                    a2 = a2 / a0,
+                )
+            }
         }
     }
 
@@ -653,50 +923,54 @@ object PcmWavUtils {
         val bands: List<PeakingBand> = when (characterStyle) {
             VoiceCharacterStyle.NEUTRAL -> emptyList()
             VoiceCharacterStyle.STORY_WARM -> listOf(
-                PeakingBand(175.0, 0.85, 3.8f),
-                PeakingBand(1_350.0, 1.1, -2.2f),
-                PeakingBand(4_800.0, 0.9, -2.4f),
+                PeakingBand(175.0, 0.85, 3.4f),
+                PeakingBand(1_350.0, 1.1, -1.6f),
+                PeakingBand(3_250.0, 1.0, 1.6f),
+                PeakingBand(4_800.0, 0.9, -1.2f),
             )
             VoiceCharacterStyle.CINEMA_BASS -> listOf(
-                PeakingBand(130.0, 0.8, 5.2f),
-                PeakingBand(470.0, 1.2, -2.8f),
-                PeakingBand(2_200.0, 1.0, 2.0f),
-                PeakingBand(5_400.0, 0.9, -2.0f),
+                PeakingBand(130.0, 0.85, 4.4f),
+                PeakingBand(460.0, 1.2, -2.6f),
+                PeakingBand(2_650.0, 1.0, 2.5f),
+                PeakingBand(5_400.0, 0.9, -1.0f),
             )
             VoiceCharacterStyle.VILLAIN_DARK -> listOf(
-                PeakingBand(115.0, 0.85, 4.8f),
-                PeakingBand(920.0, 1.55, 3.8f),
-                PeakingBand(4_100.0, 0.95, -3.5f),
+                PeakingBand(115.0, 0.85, 4.2f),
+                PeakingBand(920.0, 1.5, 3.2f),
+                PeakingBand(3_100.0, 1.0, 1.4f),
+                PeakingBand(4_500.0, 0.95, -1.8f),
             )
             VoiceCharacterStyle.ELDER_WARM -> listOf(
-                PeakingBand(95.0, 0.8, -3.0f),
-                PeakingBand(380.0, 1.3, 4.4f),
-                PeakingBand(3_500.0, 0.9, -3.4f),
+                PeakingBand(95.0, 0.8, -2.8f),
+                PeakingBand(380.0, 1.25, 3.8f),
+                PeakingBand(2_650.0, 1.0, 1.4f),
+                PeakingBand(4_200.0, 0.9, -1.5f),
             )
             VoiceCharacterStyle.YOUTH_HERO -> listOf(
-                PeakingBand(145.0, 0.85, -2.8f),
-                PeakingBand(1_850.0, 1.1, 4.0f),
-                PeakingBand(4_600.0, 1.0, 3.2f),
+                PeakingBand(145.0, 0.85, -2.4f),
+                PeakingBand(1_900.0, 1.1, 3.6f),
+                PeakingBand(4_400.0, 1.0, 2.8f),
             )
             VoiceCharacterStyle.NEWS_CRISP -> listOf(
-                PeakingBand(135.0, 0.85, -3.5f),
-                PeakingBand(2_650.0, 1.25, 4.4f),
-                PeakingBand(5_200.0, 1.0, 2.8f),
+                PeakingBand(135.0, 0.85, -3.2f),
+                PeakingBand(2_750.0, 1.2, 4.2f),
+                PeakingBand(5_200.0, 1.0, 2.6f),
             )
             VoiceCharacterStyle.SWEET_BRIGHT -> listOf(
-                PeakingBand(180.0, 0.9, -1.8f),
-                PeakingBand(2_150.0, 1.2, 3.8f),
-                PeakingBand(5_500.0, 1.0, 4.0f),
+                PeakingBand(180.0, 0.9, -1.6f),
+                PeakingBand(2_250.0, 1.15, 3.4f),
+                PeakingBand(5_400.0, 1.0, 3.2f),
             )
             VoiceCharacterStyle.DRAMA_SOUL -> listOf(
-                PeakingBand(250.0, 0.95, 4.0f),
-                PeakingBand(2_050.0, 1.0, -3.0f),
-                PeakingBand(4_500.0, 0.9, -2.0f),
+                PeakingBand(245.0, 0.95, 3.4f),
+                PeakingBand(2_050.0, 1.0, -2.2f),
+                PeakingBand(3_400.0, 1.0, 1.3f),
+                PeakingBand(4_800.0, 0.9, -1.2f),
             )
             VoiceCharacterStyle.LIVELY_POP -> listOf(
-                PeakingBand(310.0, 1.1, -2.2f),
-                PeakingBand(2_900.0, 1.1, 4.4f),
-                PeakingBand(5_800.0, 1.0, 4.2f),
+                PeakingBand(300.0, 1.1, -2.0f),
+                PeakingBand(2_950.0, 1.05, 4.0f),
+                PeakingBand(5_800.0, 1.0, 3.4f),
             )
         }
 
@@ -714,7 +988,7 @@ object PcmWavUtils {
                 x = f.process(x)
             }
             if (addSoftGrit) {
-                x = tanh(x * 1.35) * 0.86
+                x = tanh(x * 1.22) * 0.90
             }
             val scaled = x * 32768.0
             buffer[i] = scaled
@@ -843,9 +1117,56 @@ object PcmWavUtils {
     }
 
     /**
-     * Mode 3: Split-band Soft De-Esser (`4.6 kHz+`).
+     * Studio Vocal Clarity EQ:
+     * 1) Clean 80 Hz high-pass rumble cut so phone speakers never sound boomy or muddy.
+     * 2) Gentle 285 Hz low-mid boxiness cut to unclutter nasal/low vowels.
+     * 3) Subtle 1.45 kHz warmth-bridge polish for natural human pleasantness.
+     * 4) Crisp 3.25 kHz presence/articulation boost so Burmese & English consonants pop cleanly.
+     * 5) Silky 8.8 kHz condenser-mic air shelf (only on wideband >= 22.05 kHz streams).
+     */
+    fun applyStudioVocalClarityEqMono(
+        samples: ShortArray,
+        sampleRate: Int,
+        strength: Float = 0.65f,
+    ): ShortArray {
+        val clamped = strength.coerceIn(0f, 1f)
+        if (samples.size < 64 || clamped <= 0.02f) {
+            return samples.copyOf()
+        }
+        val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
+        val filters = buildList {
+            add(BiquadFilter.highPass(sr, freqHz = 80.0, q = 0.7071))
+            add(BiquadFilter.peaking(sr, freqHz = 285.0, q = 1.05, gainDb = -1.8 * clamped))
+            add(BiquadFilter.peaking(sr, freqHz = 1_450.0, q = 1.20, gainDb = 0.65 * clamped))
+            add(BiquadFilter.peaking(sr, freqHz = min(3_250.0, sr * 0.34), q = 0.95, gainDb = 2.65 * clamped))
+            if (sr >= 22_050.0) {
+                add(BiquadFilter.highShelf(sr, freqHz = min(8_800.0, sr * 0.38), gainDb = 1.45 * clamped))
+            }
+        }
+        val buffer = DoubleArray(samples.size)
+        var peak = 1.0
+        for (i in samples.indices) {
+            var x = samples[i].toDouble() / 32768.0
+            for (f in filters) {
+                x = f.process(x)
+            }
+            val scaled = x * 32768.0
+            buffer[i] = scaled
+            val mag = abs(scaled)
+            if (mag > peak) peak = mag
+        }
+        val normScale = if (peak > 31_000.0) 31_000.0 / peak else 1.0
+        return ShortArray(buffer.size) { i ->
+            (buffer[i] * normScale).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+    }
+
+    /**
+     * Mode 3: Split-band Soft De-Esser (`5.15 kHz+`).
      * Smoothly attenuates harsh piercing sibilants ("စ / ဆ / ရှ / s / sh") dynamically while
-     * leaving fundamental vocal vowels and chest warmth completely intact.
+     * leaving fundamental vocal vowels, chest warmth, and 3.2 kHz articulation intact.
      */
     fun applySoftDeEsserMono(
         samples: ShortArray,
@@ -858,8 +1179,8 @@ object PcmWavUtils {
         }
 
         val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
-        // Complementary 2-stage crossover around 4.6 kHz (or safely below Nyquist on narrowband clips)
-        val crossoverHz = min(4_600.0, sr * 0.36)
+        // Complementary 2-stage crossover around 5.15 kHz preserves 3–4.5 kHz clarity while catching harsh sibilance
+        val crossoverHz = min(5_150.0, sr * 0.36)
         val cascadedCutoffHz = crossoverHz * 1.55377
         val lpfAlpha = (2.0 * PI * cascadedCutoffHz) / (2.0 * PI * cascadedCutoffHz + sr)
 
@@ -929,7 +1250,7 @@ object PcmWavUtils {
         if (samples.size < 64) return samples.copyOf()
 
         val sr = sampleRate.coerceIn(8_000, 96_000).toDouble()
-        val dcCutoffHz = 65.0
+        val dcCutoffHz = 78.0
         val dcAlpha = (2.0 * PI * dcCutoffHz) / (2.0 * PI * dcCutoffHz + sr)
 
         // Stage 1: Remove DC offset / sub-65Hz rumble & measure active speech RMS (ignoring silent pauses)
@@ -986,8 +1307,8 @@ object PcmWavUtils {
         val ratio = 2.6 + (2.8 * clampedStrength) // 2.6:1 .. 5.4:1
         val invSlope = 1.0 - (1.0 / ratio)
 
-        val rmsAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.007))
-        val rmsRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.090))
+        val rmsAttack = 1.0 - exp(-1.0 / max(1.0, sr * 0.008))
+        val rmsRelease = 1.0 - exp(-1.0 / max(1.0, sr * 0.105))
 
         val compressed = DoubleArray(samples.size)
         var slowEnvSq = (activeRms * activeRms).coerceAtLeast(0.01 * 0.01)
@@ -1054,12 +1375,12 @@ object PcmWavUtils {
         } else {
             sqrt(compOverallSqSum / compressed.size)
         }
-        val targetRms = 0.175 + (0.045 * clampedStrength) // ~0.204 at 0.65 strength
+        val targetRms = 0.180 + (0.042 * clampedStrength) // ~0.207 at 0.65 strength
         val makeupGain = if (compRms > 1e-5) (targetRms / compRms).coerceIn(0.65, 2.8) else 1.0
 
-        // Stage 4: Soft-knee ceiling limiter above 0.84 FS so peaks never hard-clip
-        val ceilingKnee = 0.84
-        val ceilingHeadroom = 0.10 // asymptotes cleanly at 0.94 FS (~30,800)
+        // Stage 4: Soft-knee ceiling limiter above 0.86 FS so peaks stay punchy and never hard-clip
+        val ceilingKnee = 0.86
+        val ceilingHeadroom = 0.08 // asymptotes cleanly at 0.94 FS (~30,800)
         return ShortArray(compressed.size) { i ->
             val v = compressed[i] * makeupGain
             val mag = abs(v)
@@ -1078,8 +1399,9 @@ object PcmWavUtils {
 
     /**
      * Applies enabled Studio Voice Mastering chain:
-     * Mode 3 (Soft De-Esser) first so harsh sibilants do not trigger gain pumping, followed by
-     * Mode 2 (Auto Loudness & Voice Compressor) for consistent broadcast vocal presence.
+     * 1) Studio Vocal Clarity EQ (80 Hz rumble cut, 285 Hz mud cut, 3.25 kHz presence, 8.8 kHz air)
+     * 2) Mode 3 (Soft De-Esser, 5.15 kHz+) so sharp sibilants stay silky and never pump the compressor
+     * 3) Mode 2 (Auto Loudness & Soft-Knee Voice Compressor + Limiter) for crisp broadcast balance.
      */
     fun masterVoicePcmMono(
         samples: ShortArray,
@@ -1088,11 +1410,20 @@ object PcmWavUtils {
         deEsserStrength: Float = 0.65f,
         enableCompressor: Boolean,
         compressorStrength: Float = 0.65f,
+        enableClarityEq: Boolean = true,
+        clarityStrength: Float = (if (enableCompressor) compressorStrength else 0.55f).coerceIn(0.35f, 1.0f),
     ): ShortArray {
         if (samples.isEmpty() || (!enableDeEsser && !enableCompressor)) {
             return samples
         }
         var current = samples
+        if (enableClarityEq) {
+            current = applyStudioVocalClarityEqMono(
+                samples = current,
+                sampleRate = sampleRate,
+                strength = clarityStrength,
+            )
+        }
         if (enableDeEsser) {
             current = applySoftDeEsserMono(
                 samples = current,

@@ -1449,6 +1449,50 @@
     <string name="voice_batch_share_audio_btn">မျှဝေမယ်</string>
     <string name="voice_batch_audio_saved_msg">အသံဖိုင်ကို သိမ်းဆည်းပြီးပါပြီ</string>
     <string name="voice_batch_no_merged_audio_msg">မျှဝေရန် အသံဖိုင်ကို အရင်ပေါင်းနေပါသည်</string>
+
+    <!-- Episode Splitter Accessibility Strings -->
+    <string name="splitter_decrease_min_cd">မိနစ် လျှော့မည်</string>
+    <string name="splitter_increase_min_cd">မိနစ် တိုးမည်</string>
+    <string name="splitter_decrease_parts_cd">အပိုင်းအရေအတွက် လျှော့မည်</string>
+    <string name="splitter_increase_parts_cd">အပိုင်းအရေအတွက် တိုးမည်</string>
+
+    <!-- Voice Batch Studio: Search & Overlap Indicator -->
+    <string name="voice_batch_search_placeholder">စာသား သို့မဟုတ် နံပါတ် ရှာမယ်…</string>
+    <string name="voice_batch_search_clear_cd">ရှာဖွေမှု ရှင်းမယ်</string>
+    <string name="voice_batch_overlap_badge">ဆက်ဖတ်</string>
+    <string name="voice_batch_search_empty">ရှာဖွေထားသော စာကြောင်း မတွေ့ပါ</string>
+
+    <!-- Bilingual MM+ENG, Auto 6-Color Palette & Custom Subtitle Controls -->
+    <string name="subtitle_enable_recap_label">Recap Video ထဲ စာတန်းထိုး ဖွင့်/ပိတ်</string>
+    <string name="subtitle_enable_recap_hint">Preview နှင့် Export MP4 နှစ်ခုလုံးတွင် စာတန်းထိုး ပြ/မပြ</string>
+    <string name="subtitle_lang_mode_label">ဘာသာစကား ပုံစံ (MM / ENG / နှစ်ခုလုံး)</string>
+    <string name="subtitle_lang_mm">မြန်မာ</string>
+    <string name="subtitle_lang_en">ENG</string>
+    <string name="subtitle_lang_bilingual">MM + ENG</string>
+    <string name="subtitle_swap_order_eng_top">ENG အပေါ် / MM အောက်</string>
+    <string name="subtitle_swap_order_mm_top">MM အပေါ် / ENG အောက်</string>
+    <string name="subtitle_translate_en_btn">ENG ဘာသာပြန်ထည့်မယ်</string>
+    <string name="subtitle_translating_msg">ENG စာတန်းထိုး ဘာသာပြန်နေသည်…</string>
+    <string name="subtitle_translated_success_msg">စာကြောင်း %1$d ခုကို MM + ENG စာတန်းထိုး ထည့်ပြီးပါပြီ</string>
+    <string name="subtitle_translate_failed_msg">ENG ဘာသာပြန်ရာတွင် အဆင်မပြေပါ။ ထပ်မံကြိုးစားပေးပါ</string>
+    <string name="subtitle_no_cues_to_edit_msg">ပြင်ဆင်ရန် စာတန်းထိုး (SRT) မရှိသေးပါ</string>
+    <string name="subtitle_edit_cue_btn">စာတန်းစာသား ပြင်မယ် (MM/ENG)</string>
+    <string name="subtitle_edit_dialog_title">စာတန်းထိုး စာသား ပြင်ဆင်ရန် (Cue #%1$d)</string>
+    <string name="subtitle_edit_mm_label">မြန်မာစာတန်း (MM)</string>
+    <string name="subtitle_edit_en_label">အင်္ဂလိပ်စာတန်း (ENG)</string>
+    <string name="subtitle_edit_saved_msg">စာတန်းထိုး စာသား ပြင်ဆင်ပြီးပါပြီ</string>
+    <string name="subtitle_auto_color_label">Auto အရောင်စနစ် (ဝါ•စိမ်း•နီ•ပြာ•အညို•ပန်းရောင်)</string>
+    <string name="subtitle_color_mode_single">တစ်ရောင်တည်း</string>
+    <string name="subtitle_color_mode_words">Auto စာလုံး</string>
+    <string name="subtitle_color_mode_lines">Auto စာကြောင်း</string>
+    <string name="subtitle_secondary_color_label">ဒုတိယစာတန်း အရောင် (ENG)</string>
+    <string name="subtitle_secondary_size_label">ဒုတိယစာတန်း အရွယ်အစား</string>
+    <string name="subtitle_bg_box_toggle">နောက်ခံဘောက်</string>
+    <string name="subtitle_shadow_toggle">အရိပ် (Shadow)</string>
+    <string name="subtitle_bold_toggle">စာလုံးထူ (Bold)</string>
+    <string name="subtitle_letter_spacing_label">စာလုံးကြား အကွာအဝေး</string>
+    <string name="subtitle_line_gap_label">MM / ENG ကြား အကွာအဝေး</string>
+    <string name="subtitle_custom_variety_label">စာတန်းတစ်မျိုးထဲ စိတ်ကြိုက် ပြင်ရန်</string>
 </resources>
 
 

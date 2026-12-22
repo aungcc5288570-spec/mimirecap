@@ -102,7 +102,7 @@ class EdgeFreeTtsClient(
             var retryWithUpdatedSkew = false
             for (attempt in 1..3) {
                 if (attempt > 1) {
-                    runCatching { Thread.sleep(200L * attempt) }
+                    cancellableSleepMs(200L * attempt)
                 }
                 val skewBefore = clockSkewSeconds
                 val (useV1Token, secVersion, ua) = when {
@@ -151,7 +151,7 @@ class EdgeFreeTtsClient(
             var googleAudio: ByteArray? = null
             for (attempt in 1..2) {
                 if (attempt > 1) {
-                    runCatching { Thread.sleep(200L) }
+                    cancellableSleepMs(200L)
                 }
                 googleAudio = runCatching {
                     synthesizeChunkViaGoogleFreeTts(
@@ -449,7 +449,7 @@ class EdgeFreeTtsClient(
             var wrote = false
             retryLoop@ for (round in 1..2) {
                 if (round > 1) {
-                    runCatching { Thread.sleep(180L) }
+                    cancellableSleepMs(180L)
                 }
                 for (url in candidateUrls) {
                     val req = Request.Builder()
@@ -1333,6 +1333,18 @@ class EdgeFreeTtsClient(
             val raw = "EDGE6|$voiceId|${formatEdgeRatePercent(speechRate)}|${formatEdgePitchPercent(pitch)}|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
+        }
+
+        private fun cancellableSleepMs(durationMs: Long) {
+            var remainingMs = durationMs
+            while (remainingMs > 0L) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("Edge TTS retry cancelled")
+                }
+                val stepMs = minOf(remainingMs, 40L)
+                Thread.sleep(stepMs)
+                remainingMs -= stepMs
+            }
         }
     }
 }

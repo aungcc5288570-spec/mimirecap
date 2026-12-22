@@ -316,6 +316,7 @@ class TimelineVideoExporter(
                     originalAudioEnvelope = state.originalAudioEnvelope,
                     voiceOverWavFile = voiceOverFile,
                     climaxRiserIntroMs = state.climaxRiserIntroMs,
+                    voiceOverIncludesClimaxIntro = state.voiceOverIncludesClimaxIntro,
                 )
                 if (!didMix) {
                     renderedVideoTemp.copyTo(outputFile, overwrite = true)
@@ -588,6 +589,12 @@ private class BurmeseSubtitleBitmapOverlay(
         Typeface.create(base, Typeface.BOLD)
     }.getOrNull() ?: Typeface.DEFAULT_BOLD
 
+    private val resolvedTypeface: Typeface = runCatching {
+        val base = ResourcesCompat.getFont(context, subtitleStyle.font.fontResId)
+            ?: Typeface.DEFAULT
+        if (subtitleStyle.boldText) Typeface.create(base, Typeface.BOLD) else base
+    }.getOrNull() ?: if (subtitleStyle.boldText) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+
     private val requiresFakeBold: Boolean = !typeface.isBold
 
     private val transparentBitmap: Bitmap by lazy {
@@ -615,19 +622,49 @@ private class BurmeseSubtitleBitmapOverlay(
             ?: return transparentBitmap
 
         val style = subtitleStyle.captionAnimation
+        val bilingual = AnimatedCaptionEngine.resolveCueLinesForDisplay(
+            cue = activeCue,
+            languageMode = subtitleStyle.languageMode,
+            secondaryLineOnTop = subtitleStyle.secondaryLineOnTop,
+        )
+        val primaryText = if (bilingual.topIsSecondary) {
+            bilingual.bottomLine ?: bilingual.topLine
+        } else {
+            bilingual.topLine
+        }
+        val secondaryText = if (bilingual.topIsSecondary) {
+            bilingual.topLine
+        } else {
+            bilingual.bottomLine
+        }
+
         if (style == CaptionAnimationStyle.STATIC) {
-            val staticKey = "${videoWidth}x${videoHeight}:STATIC:${activeCue.index}:${subtitleStyle.fontSizeSp}"
+            val staticKey = buildString {
+                append("${videoWidth}x${videoHeight}:STATIC:${activeCue.index}:${subtitleStyle.fontSizeSp}")
+                append(":${subtitleStyle.languageMode.name}:${subtitleStyle.autoColorMode.name}")
+                append(":${subtitleStyle.showBackgroundBox}:${subtitleStyle.boldText}:${subtitleStyle.shadowEnabled}")
+                append(":${subtitleStyle.secondaryLineOnTop}:${subtitleStyle.textColorArgb}:${subtitleStyle.secondaryTextColorArgb}")
+                append(":${(subtitleStyle.secondaryFontSizeScale * 100f).roundToInt()}")
+                append(":${(subtitleStyle.letterSpacingSp * 10f).roundToInt()}")
+                append(":${(subtitleStyle.lineGapDp * 10f).roundToInt()}")
+                append(":${primaryText.hashCode()}:${secondaryText.orEmpty().hashCode()}")
+            }
             if (cachedKey == staticKey && cachedBitmap != null) {
                 return cachedBitmap!!
             }
-            val rendered = renderStaticCueBitmap(activeCue.text)
+            val rendered = renderStaticCueBitmap(
+                cueIndex = activeCue.index,
+                primaryText = primaryText,
+                secondaryText = secondaryText,
+            )
             cachedKey = staticKey
             cachedBitmap = rendered
             return rendered
         }
 
+        val animCue = activeCue.copy(text = primaryText)
         val frame = AnimatedCaptionEngine.computeCueFrame(
-            cue = activeCue,
+            cue = animCue,
             timeMs = timeMs,
             style = subtitleStyle,
         )
@@ -637,12 +674,19 @@ private class BurmeseSubtitleBitmapOverlay(
             style = style,
             phraseGrouping = subtitleStyle.phraseGrouping,
             uppercaseEnglish = subtitleStyle.emphasizeUppercaseEnglish,
+            styleConfig = subtitleStyle,
+            secondaryText = secondaryText,
         )
         if (cachedKey == key && cachedBitmap != null) {
             return cachedBitmap!!
         }
 
-        val rendered = renderAnimatedCueBitmap(frame, style)
+        val rendered = renderAnimatedCueBitmap(
+            cueIndex = activeCue.index,
+            frame = frame,
+            animationStyle = style,
+            secondaryText = secondaryText,
+        )
         cachedKey = key
         cachedBitmap = rendered
         return rendered
@@ -656,7 +700,11 @@ private class BurmeseSubtitleBitmapOverlay(
             .build()
     }
 
-    private fun renderStaticCueBitmap(text: String): Bitmap {
+    private fun renderStaticCueBitmap(
+        cueIndex: Int,
+        primaryText: String,
+        secondaryText: String?,
+    ): Bitmap {
         val barWidthPx = (videoWidth * AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION)
             .roundToInt()
             .coerceAtLeast(96)
@@ -669,17 +717,25 @@ private class BurmeseSubtitleBitmapOverlay(
         val padH = (barWidthPx * 0.03f).coerceIn(20f, 44f) + strokePad
         val padV = (desiredTextSizePx * 0.34f).coerceIn(14f, 26f) + strokePad
         val maxInnerWidth = (barWidthPx - padH * 2f - borderWidthPx).coerceAtLeast(48f)
+        val letterSpacingEm = (subtitleStyle.letterSpacingSp / subtitleStyle.fontSizeSp.coerceAtLeast(10f)).coerceIn(0f, 0.35f)
+        val regularTypeface = resolvedTypeface
 
         val singleLineText = AnimatedCaptionEngine.formatWordForDisplay(
-            word = AnimatedCaptionEngine.normalizeSingleLineText(text),
+            word = AnimatedCaptionEngine.normalizeSingleLineText(primaryText),
             emphasizeUppercaseEnglish = subtitleStyle.emphasizeUppercaseEnglish,
         )
 
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = subtitleStyle.textColorArgb.toInt()
+            color = AnimatedCaptionEngine.resolveAutoColorArgb(
+                mode = subtitleStyle.autoColorMode,
+                cueIndex = cueIndex,
+                wordIndex = 0,
+                fallbackArgb = subtitleStyle.textColorArgb,
+            ).toInt()
             textSize = desiredTextSizePx
-            typeface = this@BurmeseSubtitleBitmapOverlay.typeface
-            isFakeBoldText = requiresFakeBold
+            typeface = regularTypeface
+            isFakeBoldText = subtitleStyle.boldText && requiresFakeBold
+            letterSpacing = letterSpacingEm
         }
 
         val desiredMeasuredW = textPaint.measureText(singleLineText)
@@ -695,17 +751,51 @@ private class BurmeseSubtitleBitmapOverlay(
             textPaint.textSize = fittedTextSizePx
             if (fittedTextSizePx <= minTextSizePx) break
         }
-        textPaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+        if (subtitleStyle.shadowEnabled) {
+            textPaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+        } else {
+            textPaint.clearShadowLayer()
+        }
 
         val fm = textPaint.fontMetrics
-        val textHeight = (fm.descent - fm.ascent).coerceAtLeast(fittedTextSizePx)
+        val primaryLineHeight = (fm.descent - fm.ascent).coerceAtLeast(fittedTextSizePx)
+
+        val cleanSec = secondaryText?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            AnimatedCaptionEngine.formatWordForDisplay(
+                word = AnimatedCaptionEngine.normalizeSingleLineText(it),
+                emphasizeUppercaseEnglish = subtitleStyle.emphasizeUppercaseEnglish,
+            )
+        }
+        val secPaint = if (cleanSec != null) {
+            val secDesired = (fittedTextSizePx * subtitleStyle.secondaryFontSizeScale.coerceIn(0.6f, 1.0f)).coerceAtLeast(minTextSizePx * 0.85f)
+            TextPaint(textPaint).apply {
+                textSize = secDesired
+                color = AnimatedCaptionEngine.resolveAutoColorArgb(
+                    mode = subtitleStyle.autoColorMode,
+                    cueIndex = cueIndex + 2,
+                    wordIndex = 0,
+                    fallbackArgb = subtitleStyle.secondaryTextColorArgb,
+                ).toInt()
+                val secW = measureText(cleanSec)
+                if (secW > maxInnerWidth && secW > 0f) {
+                    textSize = (secDesired * (maxInnerWidth / secW) * 0.96f).coerceAtLeast(minTextSizePx * 0.78f)
+                }
+            }
+        } else {
+            null
+        }
+        val secFm = secPaint?.fontMetrics
+        val secLineHeight = if (secFm != null) (secFm.descent - secFm.ascent).coerceAtLeast(12f) else 0f
+        val lineGapPx = if (cleanSec != null) (subtitleStyle.lineGapDp.coerceIn(0f, 10f) * scaleFactor) else 0f
+
         val bmpWidth = barWidthPx
-        val bmpHeight = (textHeight + padV * 2f).roundToInt().coerceAtLeast(28)
+        val totalTextH = primaryLineHeight + (if (cleanSec != null) lineGapPx + secLineHeight else 0f)
+        val bmpHeight = (totalTextH + padV * 2f).roundToInt().coerceAtLeast(28)
         val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
         val bgArgb = subtitleStyle.backgroundColorArgb.toInt()
-        if (Color.alpha(bgArgb) > 0) {
+        if (subtitleStyle.showBackgroundBox && Color.alpha(bgArgb) > 0) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = bgArgb
                 style = Paint.Style.FILL
@@ -720,22 +810,80 @@ private class BurmeseSubtitleBitmapOverlay(
             )
         }
 
-        val measuredW = textPaint.measureText(singleLineText)
-        val textX = ((bmpWidth - measuredW) / 2f).coerceAtLeast(padH)
-        val baselineY = (bmpHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
-
-        if (borderWidthPx > 0.4f) {
-            val strokePaint = TextPaint(textPaint).apply {
-                clearShadowLayer()
-                style = Paint.Style.STROKE
-                strokeWidth = borderWidthPx
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-                color = subtitleStyle.borderColorArgb.toInt()
-            }
-            canvas.drawText(singleLineText, textX, baselineY, strokePaint)
+        val topStartY = (bmpHeight - totalTextH) / 2f
+        val primaryTopY = if (cleanSec != null && subtitleStyle.secondaryLineOnTop) {
+            topStartY + secLineHeight + lineGapPx
+        } else {
+            topStartY
         }
-        canvas.drawText(singleLineText, textX, baselineY, textPaint)
+        val secTopY = if (cleanSec != null && subtitleStyle.secondaryLineOnTop) {
+            topStartY
+        } else {
+            topStartY + primaryLineHeight + lineGapPx
+        }
+
+        val primaryBaselineY = primaryTopY - fm.ascent
+
+        if (subtitleStyle.autoColorMode == com.example.model.AutoColorPaletteMode.AUTO_RAINBOW_WORDS) {
+            val words = AnimatedCaptionEngine.tokenizeForAnimation(singleLineText)
+            val spaceW = textPaint.textSize * 0.25f
+            val wordWidths = words.map { textPaint.measureText(it) }
+            val totalW = wordWidths.sum() + (words.size - 1).coerceAtLeast(0) * spaceW
+            var x = ((bmpWidth - totalW) / 2f).coerceAtLeast(padH)
+            words.forEachIndexed { idx, w ->
+                if (borderWidthPx > 0.4f) {
+                    val strokePaint = TextPaint(textPaint).apply {
+                        clearShadowLayer()
+                        style = Paint.Style.STROKE
+                        strokeWidth = borderWidthPx
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                        color = subtitleStyle.borderColorArgb.toInt()
+                    }
+                    canvas.drawText(w, x, primaryBaselineY, strokePaint)
+                }
+                textPaint.color = AnimatedCaptionEngine.resolveAutoColorArgb(
+                    mode = subtitleStyle.autoColorMode,
+                    cueIndex = cueIndex,
+                    wordIndex = idx,
+                    fallbackArgb = subtitleStyle.textColorArgb,
+                ).toInt()
+                canvas.drawText(w, x, primaryBaselineY, textPaint)
+                x += wordWidths[idx] + spaceW
+            }
+        } else {
+            val measuredW = textPaint.measureText(singleLineText)
+            val textX = ((bmpWidth - measuredW) / 2f).coerceAtLeast(padH)
+            if (borderWidthPx > 0.4f) {
+                val strokePaint = TextPaint(textPaint).apply {
+                    clearShadowLayer()
+                    style = Paint.Style.STROKE
+                    strokeWidth = borderWidthPx
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                    color = subtitleStyle.borderColorArgb.toInt()
+                }
+                canvas.drawText(singleLineText, textX, primaryBaselineY, strokePaint)
+            }
+            canvas.drawText(singleLineText, textX, primaryBaselineY, textPaint)
+        }
+
+        if (cleanSec != null && secPaint != null && secFm != null) {
+            val secBaselineY = secTopY - secFm.ascent
+            val secX = ((bmpWidth - secPaint.measureText(cleanSec)) / 2f).coerceAtLeast(padH)
+            if (borderWidthPx > 0.4f) {
+                val secStroke = TextPaint(secPaint).apply {
+                    clearShadowLayer()
+                    style = Paint.Style.STROKE
+                    strokeWidth = (borderWidthPx * 0.85f).coerceAtLeast(0.5f)
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                    color = subtitleStyle.borderColorArgb.toInt()
+                }
+                canvas.drawText(cleanSec, secX, secBaselineY, secStroke)
+            }
+            canvas.drawText(cleanSec, secX, secBaselineY, secPaint)
+        }
 
         return bitmap
     }
@@ -747,8 +895,10 @@ private class BurmeseSubtitleBitmapOverlay(
     )
 
     private fun renderAnimatedCueBitmap(
+        cueIndex: Int,
         frame: AnimatedCueFrame,
         animationStyle: CaptionAnimationStyle,
+        secondaryText: String?,
     ): Bitmap {
         val barWidthPx = (videoWidth * AnimatedCaptionEngine.SUBTITLE_BAR_WIDTH_FRACTION)
             .roundToInt()
@@ -762,11 +912,12 @@ private class BurmeseSubtitleBitmapOverlay(
         val padH = (barWidthPx * 0.03f).coerceIn(20f, 44f) + strokePad
         val padV = (desiredTextSizePx * 0.36f).coerceIn(16f, 28f) + strokePad
         val maxInnerWidth = (barWidthPx - padH * 2f - borderWidthPx).coerceAtLeast(48f)
-
+        val letterSpacingEm = (subtitleStyle.letterSpacingSp / subtitleStyle.fontSizeSp.coerceAtLeast(10f)).coerceIn(0f, 0.35f)
         val basePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = desiredTextSizePx
-            typeface = this@BurmeseSubtitleBitmapOverlay.typeface
-            isFakeBoldText = requiresFakeBold || animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH
+            typeface = resolvedTypeface
+            isFakeBoldText = subtitleStyle.boldText && (requiresFakeBold || animationStyle == CaptionAnimationStyle.HORMOZI_PUNCH)
+            letterSpacing = letterSpacingEm
         }
 
         val rawWords = if (animationStyle == CaptionAnimationStyle.WORD_REVEAL) {
@@ -838,13 +989,47 @@ private class BurmeseSubtitleBitmapOverlay(
 
         val fm = basePaint.fontMetrics
         val lineHeight = (fm.descent - fm.ascent) + 16f
+        val cleanSec = secondaryText?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            AnimatedCaptionEngine.formatWordForDisplay(
+                word = AnimatedCaptionEngine.normalizeSingleLineText(it),
+                emphasizeUppercaseEnglish = subtitleStyle.emphasizeUppercaseEnglish,
+            )
+        }
+        val secPaint = if (cleanSec != null) {
+            val secDesired = (fittedSizePx * subtitleStyle.secondaryFontSizeScale.coerceIn(0.6f, 1.0f)).coerceAtLeast(minTextSizePx * 0.85f)
+            TextPaint(basePaint).apply {
+                textSize = secDesired
+                color = AnimatedCaptionEngine.resolveAutoColorArgb(
+                    mode = subtitleStyle.autoColorMode,
+                    cueIndex = cueIndex + 2,
+                    wordIndex = 0,
+                    fallbackArgb = subtitleStyle.secondaryTextColorArgb,
+                ).toInt()
+                val secW = measureText(cleanSec)
+                if (secW > maxInnerWidth && secW > 0f) {
+                    textSize = (secDesired * (maxInnerWidth / secW) * 0.96f).coerceAtLeast(minTextSizePx * 0.78f)
+                }
+                if (subtitleStyle.shadowEnabled) {
+                    setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+                } else {
+                    clearShadowLayer()
+                }
+            }
+        } else {
+            null
+        }
+        val secFm = secPaint?.fontMetrics
+        val secLineHeight = if (secFm != null) (secFm.descent - secFm.ascent) + 8f else 0f
+        val lineGapPx = if (cleanSec != null) (subtitleStyle.lineGapDp.coerceIn(0f, 10f) * scaleFactor) else 0f
+
+        val totalBlockHeight = lineHeight + (if (cleanSec != null) secLineHeight + lineGapPx else 0f)
         val bmpWidth = barWidthPx
-        val bmpHeight = (lineHeight + padV * 2f).roundToInt().coerceAtLeast(28)
+        val bmpHeight = (totalBlockHeight + padV * 2f).roundToInt().coerceAtLeast(28)
         val bitmap = Bitmap.createBitmap(bmpWidth, bmpHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
         val bgArgb = subtitleStyle.backgroundColorArgb.toInt()
-        if (Color.alpha(bgArgb) > 0) {
+        if (subtitleStyle.showBackgroundBox && Color.alpha(bgArgb) > 0) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = bgArgb
                 style = Paint.Style.FILL
@@ -859,22 +1044,38 @@ private class BurmeseSubtitleBitmapOverlay(
             )
         }
 
-        val baseColor = subtitleStyle.textColorArgb.toInt()
-        val highlightColor = subtitleStyle.highlightColorArgb.toInt()
-        val boxPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = highlightColor
-            style = Paint.Style.FILL
-        }
-
         val totalLineW = lineTokens.sumOf { it.width.toDouble() }.toFloat() +
             (lineTokens.size - 1).coerceAtLeast(0) * tokenSpacing
         var cursorX = ((bmpWidth - totalLineW) / 2f).coerceAtLeast(padH)
-        val lineTop = (bmpHeight - lineHeight) / 2f
-        val baselineY = (bmpHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
+        val blockTopY = (bmpHeight - totalBlockHeight) / 2f
+        val lineTop = if (cleanSec != null && subtitleStyle.secondaryLineOnTop) {
+            blockTopY + secLineHeight + lineGapPx
+        } else {
+            blockTopY
+        }
+        val baselineY = lineTop + (lineHeight / 2f) - ((fm.ascent + fm.descent) / 2f)
+        val animCenterY = lineTop + (lineHeight / 2f)
 
         lineTokens.forEach { token ->
             val isActive = token.globalIndex == frame.visibleActiveWordIndex
             val isSpoken = token.globalIndex < frame.visibleActiveWordIndex
+            val tokenBaseArgb = AnimatedCaptionEngine.resolveAutoColorArgb(
+                mode = subtitleStyle.autoColorMode,
+                cueIndex = cueIndex,
+                wordIndex = token.globalIndex,
+                fallbackArgb = subtitleStyle.textColorArgb,
+            )
+            val tokenHighlightArgb = if (subtitleStyle.autoColorMode == com.example.model.AutoColorPaletteMode.SINGLE_COLOR) {
+                subtitleStyle.highlightColorArgb
+            } else {
+                tokenBaseArgb
+            }
+            val tokenBaseColor = tokenBaseArgb.toInt()
+            val tokenHighlightColor = tokenHighlightArgb.toInt()
+            val boxPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = tokenHighlightColor
+                style = Paint.Style.FILL
+            }
 
             when (animationStyle) {
                 CaptionAnimationStyle.WORD_BOX -> {
@@ -887,13 +1088,15 @@ private class BurmeseSubtitleBitmapOverlay(
                         )
                         canvas.drawRoundRect(pillRect, 14f, 14f, boxPillPaint)
                         basePaint.clearShadowLayer()
-                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
-                            subtitleStyle.highlightColorArgb
-                        ).toInt()
+                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(tokenHighlightArgb).toInt()
                     } else {
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
-                        basePaint.color = baseColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
+                        basePaint.color = tokenBaseColor
                     }
                     canvas.drawText(token.word, cursorX, baselineY, basePaint)
                 }
@@ -901,20 +1104,32 @@ private class BurmeseSubtitleBitmapOverlay(
                 CaptionAnimationStyle.KARAOKE_GLOW -> {
                     strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
                     if (isActive) {
-                        basePaint.color = highlightColor
-                        basePaint.setShadowLayer(14f, 0f, 0f, highlightColor)
+                        basePaint.color = tokenHighlightColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(14f, 0f, 0f, tokenHighlightColor)
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                     } else if (isSpoken) {
-                        basePaint.color = highlightColor
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        basePaint.color = tokenHighlightColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                     } else {
                         val muted = Color.argb(
-                            (Color.alpha(baseColor) * 0.78f).roundToInt(),
-                            Color.red(baseColor),
-                            Color.green(baseColor),
-                            Color.blue(baseColor),
+                            (Color.alpha(tokenBaseColor) * 0.78f).roundToInt(),
+                            Color.red(tokenBaseColor),
+                            Color.green(tokenBaseColor),
+                            Color.blue(tokenBaseColor),
                         )
                         basePaint.color = muted
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                     }
                     canvas.drawText(token.word, cursorX, baselineY, basePaint)
                 }
@@ -922,18 +1137,25 @@ private class BurmeseSubtitleBitmapOverlay(
                 CaptionAnimationStyle.POP_BOUNCE -> {
                     if (isActive) {
                         val cx = cursorX + token.width / 2f
-                        val cy = bmpHeight / 2f
                         canvas.save()
-                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, animCenterY)
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                        basePaint.color = highlightColor
-                        basePaint.setShadowLayer(8f, 0f, 3f, 0xDD000000.toInt())
+                        basePaint.color = tokenHighlightColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(8f, 0f, 3f, 0xDD000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                         canvas.restore()
                     } else {
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                        basePaint.color = baseColor
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        basePaint.color = tokenBaseColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                     }
                 }
@@ -942,27 +1164,34 @@ private class BurmeseSubtitleBitmapOverlay(
                 CaptionAnimationStyle.WORD_REVEAL -> {
                     if (isActive) {
                         val cx = cursorX + token.width / 2f
-                        val cy = bmpHeight / 2f
                         val slidePx = frame.slideOffsetFraction * (lineHeight * 0.16f)
                         canvas.save()
                         canvas.translate(0f, slidePx)
-                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, animCenterY)
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
-                        basePaint.color = highlightColor
-                        basePaint.setShadowLayer(10f, 0f, 4f, 0xDD000000.toInt())
+                        basePaint.color = tokenHighlightColor
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(10f, 0f, 4f, 0xDD000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                         canvas.restore()
                     } else {
                         val dimFactor = if (isSpoken || animationStyle == CaptionAnimationStyle.WORD_REVEAL) 1.0f else 0.78f
                         val tokenColor = Color.argb(
-                            (Color.alpha(baseColor) * dimFactor).roundToInt(),
-                            Color.red(baseColor),
-                            Color.green(baseColor),
-                            Color.blue(baseColor),
+                            (Color.alpha(tokenBaseColor) * dimFactor).roundToInt(),
+                            Color.red(tokenBaseColor),
+                            Color.green(tokenBaseColor),
+                            Color.blue(tokenBaseColor),
                         )
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
                         basePaint.color = tokenColor
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                     }
                 }
@@ -970,11 +1199,10 @@ private class BurmeseSubtitleBitmapOverlay(
                 CaptionAnimationStyle.KARAOKE_POP_PILL -> {
                     if (isActive) {
                         val cx = cursorX + token.width / 2f
-                        val cy = bmpHeight / 2f
                         val slidePx = frame.slideOffsetFraction * (lineHeight * 0.14f)
                         canvas.save()
                         canvas.translate(0f, slidePx)
-                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, cy)
+                        canvas.scale(frame.bounceScale, frame.bounceScale, cx, animCenterY)
                         val pillRect = RectF(
                             cursorX - 11f,
                             lineTop + 2f,
@@ -983,22 +1211,24 @@ private class BurmeseSubtitleBitmapOverlay(
                         )
                         canvas.drawRoundRect(pillRect, 15f, 15f, boxPillPaint)
                         basePaint.clearShadowLayer()
-                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(
-                            subtitleStyle.highlightColorArgb
-                        ).toInt()
+                        basePaint.color = AnimatedCaptionEngine.contrastInkOnColor(tokenHighlightArgb).toInt()
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                         canvas.restore()
                     } else {
                         val dimFactor = if (isSpoken) 1.0f else 0.72f
                         val tokenColor = Color.argb(
-                            (Color.alpha(baseColor) * dimFactor).roundToInt(),
-                            Color.red(baseColor),
-                            Color.green(baseColor),
-                            Color.blue(baseColor),
+                            (Color.alpha(tokenBaseColor) * dimFactor).roundToInt(),
+                            Color.red(tokenBaseColor),
+                            Color.green(tokenBaseColor),
+                            Color.blue(tokenBaseColor),
                         )
                         strokePaint?.let { canvas.drawText(token.word, cursorX, baselineY, it) }
                         basePaint.color = tokenColor
-                        basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        if (subtitleStyle.shadowEnabled) {
+                            basePaint.setShadowLayer(4f, 0f, 2f, 0xAA000000.toInt())
+                        } else {
+                            basePaint.clearShadowLayer()
+                        }
                         canvas.drawText(token.word, cursorX, baselineY, basePaint)
                     }
                 }
@@ -1006,6 +1236,28 @@ private class BurmeseSubtitleBitmapOverlay(
                 CaptionAnimationStyle.STATIC -> Unit
             }
             cursorX += token.width + tokenSpacing
+        }
+
+        if (cleanSec != null && secPaint != null && secFm != null) {
+            val secTopY = if (subtitleStyle.secondaryLineOnTop) {
+                blockTopY
+            } else {
+                blockTopY + lineHeight + lineGapPx
+            }
+            val secBaselineY = secTopY + (secLineHeight / 2f) - ((secFm.ascent + secFm.descent) / 2f)
+            val secX = ((bmpWidth - secPaint.measureText(cleanSec)) / 2f).coerceAtLeast(padH)
+            if (borderWidthPx > 0.4f) {
+                val secStroke = TextPaint(secPaint).apply {
+                    clearShadowLayer()
+                    style = Paint.Style.STROKE
+                    strokeWidth = (borderWidthPx * 0.85f).coerceAtLeast(0.5f)
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                    color = subtitleStyle.borderColorArgb.toInt()
+                }
+                canvas.drawText(cleanSec, secX, secBaselineY, secStroke)
+            }
+            canvas.drawText(cleanSec, secX, secBaselineY, secPaint)
         }
 
         return bitmap

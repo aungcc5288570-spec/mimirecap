@@ -346,7 +346,7 @@ fun NaraMiniModelCard(
                             if (isReady) {
                                 IconButton(
                                     onClick = { onDeleteVoice(voiceId) },
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,

@@ -143,4 +143,67 @@ class VoiceMasteringDspTest {
         assertNotEquals(cfgDefault.masteringCacheKeySuffix, cfgNoDeEss.masteringCacheKeySuffix)
         assertNotEquals(cfgDefault.masteringCacheKeySuffix, cfgBoostComp.masteringCacheKeySuffix)
     }
+
+    @Test
+    fun studioVocalClarityEq_reducesRumbleAndBoostsArticulationWithoutClipping() {
+        val sr = 24_000
+        val rumble = sineWave(sr, durationMs = 250, freqHz = 50.0, amplitude = 0.30)
+        val presence = sineWave(sr, durationMs = 250, freqHz = 3_250.0, amplitude = 0.30)
+
+        val eqRumble = PcmWavUtils.applyStudioVocalClarityEqMono(rumble, sr, strength = 0.85f)
+        val eqPresence = PcmWavUtils.applyStudioVocalClarityEqMono(presence, sr, strength = 0.85f)
+
+        val rawRumbleRms = computeRms(rumble, 600, rumble.size)
+        val outRumbleRms = computeRms(eqRumble, 600, eqRumble.size)
+        val rawPresenceRms = computeRms(presence, 600, presence.size)
+        val outPresenceRms = computeRms(eqPresence, 600, eqPresence.size)
+
+        assertTrue(
+            "Sub-80Hz rumble should be cleaned (raw=$rawRumbleRms, out=$outRumbleRms)",
+            outRumbleRms < rawRumbleRms * 0.72,
+        )
+        assertTrue(
+            "3.25kHz articulation band should be lifted (raw=$rawPresenceRms, out=$outPresenceRms)",
+            outPresenceRms > rawPresenceRms * 1.15,
+        )
+        val peak = eqPresence.maxOf { abs(it.toInt()) }
+        assertTrue("Clarity EQ must stay cleanly below clipping (peak=$peak)", peak <= 31_050)
+    }
+
+    @Test
+    fun geminiDefaultAndExpressiveStyle_includeStudioClarityGuidance() {
+        val defaultGeminiStyle = NeuralVoiceConfig.DEFAULT_GEMINI_STYLE
+        assertTrue(defaultGeminiStyle.contains("crystal-clear", ignoreCase = true))
+        assertTrue(defaultGeminiStyle.contains("consonants", ignoreCase = true))
+
+        val cfg = NeuralVoiceConfig(voiceRealityEnabled = true, breathingRealism = 0.6f)
+        val expressive = com.example.data.VoiceRealityEngine.buildExpressiveActingStyle(
+            baseStyle = defaultGeminiStyle,
+            emotion = com.example.model.SceneEmotion.NARRATION,
+            config = cfg,
+        )
+        assertTrue(expressive.contains("crisp studio clarity", ignoreCase = true))
+        assertTrue(expressive.contains("clean consonants", ignoreCase = true))
+
+        val sr = 24_000
+        val highTone = sineWave(sr, durationMs = 200, freqHz = 3_600.0, amplitude = 0.20)
+        val maleShaped = PcmWavUtils.shapeVoiceTimbreMono(
+            samples = highTone,
+            sampleRate = sr,
+            warmthDb = 3.5f,
+            clarityDb = 1.5f,
+            isMaleTarget = true,
+        )
+        val femaleShaped = PcmWavUtils.shapeVoiceTimbreMono(
+            samples = highTone,
+            sampleRate = sr,
+            warmthDb = 3.5f,
+            clarityDb = 1.5f,
+            isMaleTarget = false,
+        )
+        assertTrue(
+            "Male timbre should preserve at least as much articulation clarity as female",
+            computeRms(maleShaped, 480, maleShaped.size) >= computeRms(femaleShaped, 480, femaleShaped.size),
+        )
+    }
 }

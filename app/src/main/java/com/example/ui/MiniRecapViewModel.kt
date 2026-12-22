@@ -579,6 +579,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         val clips: List<TimelineClip>,
         val subtitleCues: List<SrtCue>,
         val climaxRiserIntroMs: Long,
+        val voiceOverIncludesClimaxIntro: Boolean,
         val selectedClipId: String?,
         val playheadMs: Long,
         val subtitleStyle: SubtitleStyleConfig,
@@ -599,6 +600,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             clips = state.clips,
             subtitleCues = state.subtitleCues,
             climaxRiserIntroMs = state.climaxRiserIntroMs,
+            voiceOverIncludesClimaxIntro = state.voiceOverIncludesClimaxIntro,
             selectedClipId = state.selectedClipId,
             playheadMs = state.playheadMs,
             subtitleStyle = state.subtitleStyle,
@@ -627,6 +629,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 clips = snap.clips,
                 subtitleCues = snap.subtitleCues,
                 climaxRiserIntroMs = snap.climaxRiserIntroMs,
+                voiceOverIncludesClimaxIntro = snap.voiceOverIncludesClimaxIntro,
                 selectedClipId = snap.selectedClipId,
                 playheadMs = snap.playheadMs.coerceIn(0L, snap.clips.sumOf { c -> c.effectiveDurationMs }.coerceAtLeast(1L)),
                 isPlaying = false,
@@ -947,13 +950,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val root = RecapCheckpointEngine.checkpointRootDir(app)
                 RecapCheckpointEngine.pruneExpiredCheckpoints(root)
                 val activeProtectedPaths = buildSet {
-                    _voiceBatchStudioState.value.items.forEach { item ->
+                    val vbs = _voiceBatchStudioState.value
+                    vbs.items.forEach { item ->
                         item.audioFilePath?.takeIf { it.isNotBlank() }?.let(::add)
                         item.mp3FilePath?.takeIf { it.isNotBlank() }?.let(::add)
                     }
-                    _timelineEditorState.value.clips.forEach { clip ->
+                    vbs.mergedWavPath?.takeIf { it.isNotBlank() }?.let(::add)
+                    vbs.mergedMp3Path?.takeIf { it.isNotBlank() }?.let(::add)
+
+                    val te = _timelineEditorState.value
+                    te.clips.forEach { clip ->
                         clip.freezeFrameImageUri?.path?.takeIf { it.isNotBlank() }?.let(::add)
                     }
+                    te.voiceOverWavPath?.takeIf { it.isNotBlank() }?.let(::add)
+                    te.exportedFilePath?.takeIf { it.isNotBlank() }?.let(::add)
+                    te.proxyVideoUri?.path?.takeIf { it.isNotBlank() }?.let(::add)
+
+                    val ao = _audioOutputState.value as? AudioOutputUiState.Ready
+                    ao?.wavFilePath?.takeIf { it.isNotBlank() }?.let(::add)
+                    ao?.mp3FilePath?.takeIf { it.isNotBlank() }?.let(::add)
                 }
                 com.example.data.TempCacheCleaner.pruneTempMediaCaches(
                     cacheDir = app.cacheDir,
@@ -6216,6 +6231,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 clips = prependedClips,
                 subtitleCues = rebasedCues,
                 climaxRiserIntroMs = plan.durationMs,
+                voiceOverIncludesClimaxIntro = false,
                 playheadMs = 0L,
                 selectedClipId = ViralClimaxIntroEngine.CLIMAX_INTRO_CLIP_ID,
                 isPlaying = false,
@@ -6263,6 +6279,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 clips = remainingClips,
                 subtitleCues = restoredCues,
                 climaxRiserIntroMs = 0L,
+                voiceOverIncludesClimaxIntro = false,
                 playheadMs = 0L,
                 selectedClipId = remainingClips.firstOrNull()?.id,
                 isPlaying = false,
@@ -6345,6 +6362,101 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 dxFraction = dxFraction,
                 dyFraction = dyFraction,
             )
+        }
+    }
+
+    fun updateTimelineCueText(
+        cueIndex: Int,
+        mmText: String,
+        enText: String,
+    ) {
+        val app = getApplication<Application>()
+        val cleanMm = mmText.trim()
+        val cleanEn = enText.trim()
+        pushTimelineUndoSnapshot()
+        _timelineEditorState.update { state ->
+            val updatedCues = state.subtitleCues.map { cue ->
+                if (cue.index == cueIndex) {
+                    cue.copy(
+                        text = cleanMm.ifEmpty { cue.text },
+                        secondaryText = cleanEn.ifEmpty { null },
+                    )
+                } else {
+                    cue
+                }
+            }
+            state.copy(
+                subtitleCues = updatedCues,
+                exportedFilePath = null,
+                exportError = null,
+                canUndo = timelineUndoStack.isNotEmpty(),
+                canRedo = timelineRedoStack.isNotEmpty(),
+            )
+        }
+        _snackbarEvents.tryEmit(app.getString(R.string.subtitle_edit_saved_msg))
+    }
+
+    fun translateTimelineCuesToEnglish() {
+        val app = getApplication<Application>()
+        val currentState = _timelineEditorState.value
+        if (currentState.isTranslatingSubtitles) return
+        val cues = currentState.subtitleCues
+        if (cues.isEmpty()) {
+            _snackbarEvents.tryEmit(app.getString(R.string.subtitle_no_cues_to_edit_msg))
+            return
+        }
+        _timelineEditorState.update { it.copy(isTranslatingSubtitles = true) }
+        _snackbarEvents.tryEmit(app.getString(R.string.subtitle_translating_msg))
+        viewModelScope.launch(vmExceptionHandler) {
+            val result = runCatching {
+                val sourceLines = cues.map { cue ->
+                    com.example.data.AnimatedCaptionEngine.extractBilingualPair(cue).first
+                        .ifBlank { cue.text.trim() }
+                }
+                val translated = MultiLangDubbingEngine.translateLinesForDubbing(
+                    lines = sourceLines,
+                    targetLanguage = DubbingLanguage.ENGLISH,
+                    useCulturalSlang = false,
+                    translator = { prompt ->
+                        executeTextWithGeminiPool(
+                            userPrompt = prompt,
+                            style = GeminiTextGenerationStyle.RECAP_SCRIPT,
+                            contextText = null,
+                            rawMode = true,
+                        ).first
+                    },
+                )
+                translated
+            }
+            result.onSuccess { translatedLines ->
+                pushTimelineUndoSnapshot()
+                _timelineEditorState.update { state ->
+                    val updatedCues = state.subtitleCues.mapIndexed { idx, cue ->
+                        val en = translatedLines.getOrNull(idx)?.trim().orEmpty()
+                        if (en.isNotEmpty()) {
+                            cue.copy(secondaryText = en)
+                        } else {
+                            cue
+                        }
+                    }
+                    state.copy(
+                        subtitleCues = updatedCues,
+                        subtitleStyle = state.subtitleStyle.copy(
+                            enabled = true,
+                            languageMode = com.example.model.SubtitleLanguageMode.BILINGUAL_MM_ENG,
+                        ),
+                        isTranslatingSubtitles = false,
+                        exportedFilePath = null,
+                        exportError = null,
+                        canUndo = timelineUndoStack.isNotEmpty(),
+                        canRedo = timelineRedoStack.isNotEmpty(),
+                    )
+                }
+                _snackbarEvents.tryEmit(app.getString(R.string.subtitle_translated_success_msg, translatedLines.size))
+            }.onFailure {
+                _timelineEditorState.update { it.copy(isTranslatingSubtitles = false) }
+                _snackbarEvents.tryEmit(app.getString(R.string.subtitle_translate_failed_msg))
+            }
         }
     }
 
@@ -10224,7 +10336,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         val wavPath = activeCheckpointRecord.voiceWavPath?.takeIf { it.isNotBlank() }
                         val wavFile = wavPath?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 44L }
                         if (wavFile != null) {
-                            runCatching { wavFile to PcmWavUtils.parseWavPcm(wavFile.readBytes()) }.getOrNull()
+                            runCatching { wavFile to PcmWavUtils.readWavPcmFromFile(wavFile) }.getOrNull()
                         } else {
                             null
                         }
@@ -11148,7 +11260,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                         val wavPath = activeCheckpoint.voiceWavPath?.takeIf { it.isNotBlank() }
                         val wavFile = wavPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44L }
                         if (wavFile != null) {
-                            runCatching { wavFile to PcmWavUtils.parseWavPcm(wavFile.readBytes()) }.getOrNull()
+                            runCatching { wavFile to PcmWavUtils.readWavPcmFromFile(wavFile) }.getOrNull()
                         } else {
                             null
                         }
@@ -13003,6 +13115,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             isDubbingMode = effectiveDubbingMode,
             activeVoiceId = baseConfig.effectiveVoiceId(_selectedVoice.value),
             availableClonedVoices = baseConfig.clonedVoices,
+            voiceChangedNeedsRegen = if (canReuseExisting) existing.voiceChangedNeedsRegen else false,
         )
     }
 
@@ -13074,9 +13187,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     val destFile = File(outDir, "cue_mic_${index}_${System.currentTimeMillis()}.wav")
                     sample.wavFile.copyTo(destFile, overwrite = true)
                     runCatching { sample.wavFile.delete() }
-                    val parsedDur = runCatching {
-                        PcmWavUtils.parseWavPcm(destFile.readBytes()).durationMs
-                    }.getOrDefault(sample.durationMs)
+                    val parsedDur = PcmWavUtils.readWavDurationMs(destFile) ?: sample.durationMs
                     destFile.absolutePath to parsedDur
                 }
                 val (wavPath, durMs) = saved
@@ -13347,9 +13458,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     false
                 }
 
-                val durationMs = runCatching {
-                    PcmWavUtils.parseWavPcm(wavFile.readBytes()).durationMs
-                }.getOrNull()
+                val durationMs = PcmWavUtils.readWavDurationMs(wavFile)
 
                 Triple(
                     wavFile.absolutePath,
@@ -13653,9 +13762,18 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     sampleRate = sampleRate,
                     segmentCount = readyItems.size,
                 )
+                val editorIntroMs = _timelineEditorState.value.climaxRiserIntroMs
+                val earliestCueStartMs = readyItems.minOfOrNull { it.cue.startMs } ?: 0L
+                val voiceAlreadyAlignedToIntro = editorIntroMs > 0L && (
+                    earliestCueStartMs >= (editorIntroMs - 250L) ||
+                        _timelineEditorState.value.subtitleCues.firstOrNull()?.let { cue ->
+                            cue.index == 1 && cue.startMs <= 500L && cue.text.startsWith("🔥 ")
+                        } == true
+                    )
                 _timelineEditorState.update {
                     it.copy(
                         voiceOverWavPath = wavPath,
+                        voiceOverIncludesClimaxIntro = voiceAlreadyAlignedToIntro,
                         exportedFilePath = null,
                         exportDurationAudit = null,
                         showExportCompleteScreen = false,

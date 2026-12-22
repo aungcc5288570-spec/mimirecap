@@ -144,7 +144,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             extraVariant = extraVariant,
         )
 
-        val cachedWav = cacheDir?.let { File(it, "nv6_$cacheKey.wav") }
+        val cachedWav = cacheDir?.let { File(it, "nv7_$cacheKey.wav") }
         if (outWavFile != null && cachedWav != null && cachedWav.exists() && cachedWav.length() > 44L) {
             if (hasAudiblePcmSignal(cachedWav)) {
                 outWavFile.parentFile?.mkdirs()
@@ -184,13 +184,19 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 }
                 val expressiveRate = (speechRate * chunkTuning.rateMultiplier).coerceIn(0.65f, 1.50f)
                 val expressivePitch = (pitch * chunkTuning.pitchMultiplier).coerceIn(0.70f, 1.40f)
+                val effectiveGeminiBaseStyle = config.geminiActingStyle.ifBlank {
+                    NeuralVoiceConfig.DEFAULT_GEMINI_STYLE
+                }
                 val expressiveGeminiStyle = VoiceRealityEngine.buildExpressiveActingStyle(
-                    baseStyle = config.geminiActingStyle,
+                    baseStyle = effectiveGeminiBaseStyle,
                     emotion = chunkEmotion,
                     config = config,
                 )
+                val effectiveOpenAiBaseStyle = config.openAiActingStyle.ifBlank {
+                    NeuralVoiceConfig.DEFAULT_OPENAI_STYLE
+                }
                 val expressiveOpenAiStyle = VoiceRealityEngine.buildExpressiveActingStyle(
-                    baseStyle = config.openAiActingStyle,
+                    baseStyle = effectiveOpenAiBaseStyle,
                     emotion = chunkEmotion,
                     config = config,
                 )
@@ -560,7 +566,12 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             } else {
                 stitchedMono
             }
-            val needsDspMastering = anyGoogleFallback || timbre.hasCustomEq || hasPersonaOrClone || config.voiceRealityEnabled
+            val needsDspMastering = config.autoLoudnessCompressorEnabled ||
+                config.softDeEsserEnabled ||
+                anyGoogleFallback ||
+                timbre.hasCustomEq ||
+                hasPersonaOrClone ||
+                config.voiceRealityEnabled
             val masteredMono = if (needsDspMastering && (config.autoLoudnessCompressorEnabled || config.softDeEsserEnabled)) {
                 PcmWavUtils.masterVoicePcmMono(
                     samples = realityMono,

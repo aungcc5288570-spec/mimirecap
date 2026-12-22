@@ -260,4 +260,237 @@ class ProFeaturesIntegrationTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun readWavPcmFromFile_matchesParseWavPcmForMonoAndStereo() {
+        val dir = java.nio.file.Files.createTempDirectory("stream_wav_test").toFile()
+        try {
+            val monoSamples = ShortArray(4_000) { i -> ((i % 200) * 100 - 10_000).toShort() }
+            val monoFile = java.io.File(dir, "mono.wav")
+            com.example.data.PcmWavUtils.writeWavFile(monoFile, monoSamples, sampleRate = 24_000)
+
+            val expected = com.example.data.PcmWavUtils.parseWavPcm(monoFile.readBytes())
+            val actual = com.example.data.PcmWavUtils.readWavPcmFromFile(monoFile)
+            assertEquals(expected.sampleRate, actual.sampleRate)
+            assertEquals(expected.samplesMono.size, actual.samplesMono.size)
+            assertEquals(expected.samplesMono[0], actual.samplesMono[0])
+            assertEquals(expected.samplesMono[1_999], actual.samplesMono[1_999])
+            assertEquals(expected.samplesMono[3_999], actual.samplesMono[3_999])
+
+            // Also verify stereo 16-bit downmix
+            val frames = 100
+            val dataBytes = frames * 4
+            val stereoFile = java.io.File(dir, "stereo.wav")
+            val bb = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+            bb.putInt(36 + dataBytes)
+            bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+            bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+            bb.putInt(16)
+            bb.putShort(1) // PCM
+            bb.putShort(2) // stereo
+            bb.putInt(16_000)
+            bb.putInt(16_000 * 4)
+            bb.putShort(4)
+            bb.putShort(16)
+            bb.put("data".toByteArray(Charsets.US_ASCII))
+            bb.putInt(dataBytes)
+            repeat(frames) {
+                bb.putShort(10_000) // L
+                bb.putShort(2_000)  // R -> avg = 6_000
+            }
+            stereoFile.writeBytes(bb.array())
+
+            val stereoParsed = com.example.data.PcmWavUtils.readWavPcmFromFile(stereoFile)
+            assertEquals(16_000, stereoParsed.sampleRate)
+            assertEquals(frames, stereoParsed.samplesMono.size)
+            assertEquals(6_000.toShort(), stereoParsed.samplesMono[50])
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveEffectiveVoiceIntroPadMs_preventsDoubleShift() {
+        val sr = 16_000
+        // Speech starting immediately -> must pad 3000ms when not pre-shifted
+        val immediateSpeech = ShortArray(sr * 2) { 5_000 }
+        assertEquals(
+            3_000L,
+            com.example.data.AndroidAudioCodecHelper.resolveEffectiveVoiceIntroPadMs(
+                rawMonoPcm = immediateSpeech,
+                sampleRate = sr,
+                climaxRiserIntroMs = 3_000L,
+                voiceOverIncludesClimaxIntro = false,
+            ),
+        )
+        // Explicit flag -> must NOT pad again
+        assertEquals(
+            0L,
+            com.example.data.AndroidAudioCodecHelper.resolveEffectiveVoiceIntroPadMs(
+                rawMonoPcm = immediateSpeech,
+                sampleRate = sr,
+                climaxRiserIntroMs = 3_000L,
+                voiceOverIncludesClimaxIntro = true,
+            ),
+        )
+        // Leading 3s silence already present -> must NOT pad again
+        val preSilenced = ShortArray(sr * 4) { i -> if (i < sr * 3) 0 else 5_000 }
+        assertEquals(
+            0L,
+            com.example.data.AndroidAudioCodecHelper.resolveEffectiveVoiceIntroPadMs(
+                rawMonoPcm = preSilenced,
+                sampleRate = sr,
+                climaxRiserIntroMs = 3_000L,
+                voiceOverIncludesClimaxIntro = false,
+            ),
+        )
+    }
+
+    @Test
+    fun tempCacheCleaner_prunesExportAndAudioCacheFoldersByPolicy() {
+        val root = java.nio.file.Files.createTempDirectory("cache_policy_test").toFile()
+        try {
+            val nowMs = 10_000_000_000L
+            val exportsDir = java.io.File(root, "timeline_exports").apply { mkdirs() }
+            val audioDir = java.io.File(root, "audio_output").apply { mkdirs() }
+            val oldExport = java.io.File(exportsDir, "old.mp4").apply {
+                writeBytes(ByteArray(2_048))
+                setLastModified(nowMs - 72L * 60L * 60L * 1_000L)
+            }
+            val freshExport = java.io.File(exportsDir, "fresh.mp4").apply {
+                writeBytes(ByteArray(2_048))
+                setLastModified(nowMs - 60_000L)
+            }
+            val oldAudio = java.io.File(audioDir, "old.wav").apply {
+                writeBytes(ByteArray(1_024))
+                setLastModified(nowMs - 72L * 60L * 60L * 1_000L)
+            }
+            val deleted = com.example.data.TempCacheCleaner.pruneTempMediaCaches(
+                cacheDir = root,
+                nowMs = nowMs,
+            )
+            assertEquals(2, deleted)
+            assertFalse(oldExport.exists())
+            assertTrue(freshExport.exists())
+            assertFalse(oldAudio.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pcmWavUtils_readWavDurationMs_matchesMonoAndStereoHeader() {
+        val dir = java.nio.file.Files.createTempDirectory("wav_dur_test").toFile()
+        try {
+            val sr = 24_000
+            val monoSamples = ShortArray(sr * 2) { 1000 }
+            val monoFile = java.io.File(dir, "mono.wav")
+            com.example.data.PcmWavUtils.writeWavFile(monoFile, monoSamples, sr)
+            assertEquals(2_000L, com.example.data.PcmWavUtils.readWavDurationMs(monoFile))
+
+            // Craft stereo 16-bit PCM WAV (1.5s @ 16kHz -> 24_000 frames * 4 bytes)
+            val stereoFrames = 24_000
+            val dataLen = stereoFrames * 4
+            val bb = java.nio.ByteBuffer.allocate(44 + dataLen).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+            bb.putInt(36 + dataLen)
+            bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+            bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+            bb.putInt(16)
+            bb.putShort(1) // PCM
+            bb.putShort(2) // stereo
+            bb.putInt(16_000)
+            bb.putInt(16_000 * 4)
+            bb.putShort(4)
+            bb.putShort(16)
+            bb.put("data".toByteArray(Charsets.US_ASCII))
+            bb.putInt(dataLen)
+            val stereoFile = java.io.File(dir, "stereo.wav").apply { writeBytes(bb.array()) }
+            assertEquals(1_500L, com.example.data.PcmWavUtils.readWavDurationMs(stereoFile))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun animatedCaptionEngine_autoRainbowPalette_cyclesExactSixColors() {
+        val palette = com.example.data.AnimatedCaptionEngine.AUTO_RAINBOW_PALETTE
+        assertEquals(6, palette.size)
+        assertEquals(0xFFFFEA00L, palette[0]) // Yellow
+        assertEquals(0xFF34D399L, palette[1]) // Green
+        assertEquals(0xFFFF4D6DL, palette[2]) // Red
+        assertEquals(0xFF38BDF8L, palette[3]) // Blue
+        assertEquals(0xFFC88A55L, palette[4]) // Brown
+        assertEquals(0xFFF472B6L, palette[5]) // Pink
+
+        val lineColors = (0 until 6).map { cueIdx ->
+            com.example.data.AnimatedCaptionEngine.resolveAutoColorArgb(
+                mode = com.example.model.AutoColorPaletteMode.AUTO_RAINBOW_LINES,
+                cueIndex = cueIdx,
+                wordIndex = 0,
+                fallbackArgb = 0xFFFFFFFFL,
+            )
+        }
+        assertEquals(palette, lineColors)
+
+        val single = com.example.data.AnimatedCaptionEngine.resolveAutoColorArgb(
+            mode = com.example.model.AutoColorPaletteMode.SINGLE_COLOR,
+            cueIndex = 3,
+            wordIndex = 2,
+            fallbackArgb = 0xFF123456L,
+        )
+        assertEquals(0xFF123456L, single)
+    }
+
+    @Test
+    fun animatedCaptionEngine_resolveCueLines_handlesBilingualModesAndDelimiters() {
+        val explicitCue = com.example.model.SrtCue(
+            index = 0,
+            startMs = 0L,
+            endMs = 3_000L,
+            text = "မင်္ဂလာပါ",
+            secondaryText = "Hello world",
+        )
+        val mmOnly = com.example.data.AnimatedCaptionEngine.resolveCueLinesForDisplay(
+            cue = explicitCue,
+            languageMode = com.example.model.SubtitleLanguageMode.MYANMAR_ONLY,
+        )
+        assertEquals("မင်္ဂလာပါ", mmOnly.topLine)
+        org.junit.Assert.assertNull(mmOnly.bottomLine)
+
+        val enOnly = com.example.data.AnimatedCaptionEngine.resolveCueLinesForDisplay(
+            cue = explicitCue,
+            languageMode = com.example.model.SubtitleLanguageMode.ENGLISH_ONLY,
+        )
+        assertEquals("Hello world", enOnly.topLine)
+        org.junit.Assert.assertNull(enOnly.bottomLine)
+
+        val bilingual = com.example.data.AnimatedCaptionEngine.resolveCueLinesForDisplay(
+            cue = explicitCue,
+            languageMode = com.example.model.SubtitleLanguageMode.BILINGUAL_MM_ENG,
+            secondaryLineOnTop = false,
+        )
+        assertEquals("မင်္ဂလာပါ", bilingual.topLine)
+        assertEquals("Hello world", bilingual.bottomLine)
+
+        val flipped = com.example.data.AnimatedCaptionEngine.resolveCueLinesForDisplay(
+            cue = explicitCue,
+            languageMode = com.example.model.SubtitleLanguageMode.BILINGUAL_MM_ENG,
+            secondaryLineOnTop = true,
+        )
+        assertEquals("Hello world", flipped.topLine)
+        assertEquals("မင်္ဂလာပါ", flipped.bottomLine)
+        assertTrue(flipped.topIsSecondary)
+
+        val pipeCue = com.example.model.SrtCue(
+            index = 1,
+            startMs = 0L,
+            endMs = 2_000L,
+            text = "သတိထားပါ | Be careful",
+        )
+        val splitPipe = com.example.data.AnimatedCaptionEngine.extractBilingualPair(pipeCue)
+        assertEquals("သတိထားပါ", splitPipe.first)
+        assertEquals("Be careful", splitPipe.second)
+    }
 }

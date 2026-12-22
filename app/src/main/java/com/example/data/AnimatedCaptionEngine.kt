@@ -1,10 +1,12 @@
 package com.example.data
 
+import com.example.model.AutoColorPaletteMode
 import com.example.model.BurmeseSubtitleFont
 import com.example.model.CapCutCaptionPreset
 import com.example.model.CaptionAnimationStyle
 import com.example.model.CaptionPhraseGrouping
 import com.example.model.SrtCue
+import com.example.model.SubtitleLanguageMode
 import com.example.model.SubtitleStyleConfig
 import com.example.model.WatermarkPosition
 import java.util.Locale
@@ -41,6 +43,101 @@ object AnimatedCaptionEngine {
     const val SUBTITLE_BAR_WIDTH_FRACTION: Float = 0.94f
     const val DEFAULT_SUBTITLE_VERTICAL_FRACTION: Float = 0.75f
     const val DEFAULT_SUBTITLE_BG_ARGB: Long = 0xB8000000L
+
+    /**
+     * 6-color auto rainbow palette requested by user:
+     * Yellow (ဝါ), Green (စိမ်း), Red (နီ), Blue (ပြာ), Brown (အညို), Pink (ပန်းရောင်).
+     */
+    val AUTO_RAINBOW_PALETTE: List<Long> = listOf(
+        0xFFFFEA00L, // Yellow (ဝါ)
+        0xFF34D399L, // Green (စိမ်း)
+        0xFFFF4D6DL, // Red (နီ)
+        0xFF38BDF8L, // Blue (ပြာ)
+        0xFFC88A55L, // Brown (အညို)
+        0xFFF472B6L, // Pink (ပန်းရောင်)
+    )
+
+    data class BilingualCueLines(
+        val topLine: String,
+        val bottomLine: String? = null,
+        val topIsSecondary: Boolean = false,
+    )
+
+    fun resolveAutoColorArgb(
+        mode: AutoColorPaletteMode,
+        cueIndex: Int,
+        wordIndex: Int,
+        fallbackArgb: Long,
+    ): Long {
+        if (AUTO_RAINBOW_PALETTE.isEmpty()) return fallbackArgb
+        return when (mode) {
+            AutoColorPaletteMode.SINGLE_COLOR -> fallbackArgb
+            AutoColorPaletteMode.AUTO_RAINBOW_WORDS -> {
+                val idx = ((cueIndex * 3 + wordIndex).mod(AUTO_RAINBOW_PALETTE.size) + AUTO_RAINBOW_PALETTE.size) % AUTO_RAINBOW_PALETTE.size
+                AUTO_RAINBOW_PALETTE[idx]
+            }
+            AutoColorPaletteMode.AUTO_RAINBOW_LINES -> {
+                val idx = (cueIndex.mod(AUTO_RAINBOW_PALETTE.size) + AUTO_RAINBOW_PALETTE.size) % AUTO_RAINBOW_PALETTE.size
+                AUTO_RAINBOW_PALETTE[idx]
+            }
+        }
+    }
+
+    /**
+     * Splits raw cue text into primary (MM) and optional secondary (ENG) lines.
+     * Supports explicit [SrtCue.secondaryText], newline-separated bilingual cues, and `|` delimiters.
+     */
+    fun extractBilingualPair(cue: SrtCue): Pair<String, String?> {
+        val explicitSecondary = cue.secondaryText?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitSecondary != null) {
+            return normalizeSingleLineText(cue.text) to normalizeSingleLineText(explicitSecondary)
+        }
+        val raw = cue.text.replace("\r\n", "\n").replace('\r', '\n').trim()
+        val lines = raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size >= 2) {
+            val primary = lines.first()
+            val secondary = lines.drop(1).joinToString(" ")
+            return primary to secondary
+        }
+        if (raw.contains(" | ")) {
+            val parts = raw.split(" | ", limit = 2).map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.size == 2) {
+                return parts[0] to parts[1]
+            }
+        }
+        return normalizeSingleLineText(raw) to null
+    }
+
+    fun resolveCueLinesForDisplay(
+        cue: SrtCue,
+        languageMode: SubtitleLanguageMode,
+        secondaryLineOnTop: Boolean = false,
+    ): BilingualCueLines {
+        val (mmRaw, enRaw) = extractBilingualPair(cue)
+        val mm = mmRaw.ifBlank { cue.text.trim() }
+        val en = enRaw?.takeIf { it.isNotBlank() }
+        return when (languageMode) {
+            SubtitleLanguageMode.MYANMAR_ONLY -> BilingualCueLines(
+                topLine = mm,
+                bottomLine = null,
+                topIsSecondary = false,
+            )
+            SubtitleLanguageMode.ENGLISH_ONLY -> BilingualCueLines(
+                topLine = en ?: mm,
+                bottomLine = null,
+                topIsSecondary = en != null,
+            )
+            SubtitleLanguageMode.BILINGUAL_MM_ENG -> {
+                if (en == null) {
+                    BilingualCueLines(topLine = mm, bottomLine = null, topIsSecondary = false)
+                } else if (secondaryLineOnTop) {
+                    BilingualCueLines(topLine = en, bottomLine = mm, topIsSecondary = true)
+                } else {
+                    BilingualCueLines(topLine = mm, bottomLine = en, topIsSecondary = false)
+                }
+            }
+        }
+    }
 
     fun normalizeSingleLineText(raw: String): String {
         return raw
@@ -280,6 +377,8 @@ object AnimatedCaptionEngine {
         style: CaptionAnimationStyle,
         phraseGrouping: CaptionPhraseGrouping = CaptionPhraseGrouping.FULL_CUE,
         uppercaseEnglish: Boolean = false,
+        styleConfig: SubtitleStyleConfig? = null,
+        secondaryText: String? = null,
     ): String {
         val scaleStep = when (style) {
             CaptionAnimationStyle.POP_BOUNCE,
@@ -289,7 +388,35 @@ object AnimatedCaptionEngine {
             else -> 0
         }
         val slideStep = (frame.slideOffsetFraction * 8f).roundToInt()
-        return "$cueIndex:${style.name}:${phraseGrouping.name}:$uppercaseEnglish:${frame.chunkIndex}:${frame.visibleActiveWordIndex}:$scaleStep:$slideStep"
+        val extra = if (styleConfig != null) {
+            buildString {
+                append(':')
+                append(styleConfig.languageMode.name)
+                append(':')
+                append(styleConfig.autoColorMode.name)
+                append(':')
+                append(styleConfig.showBackgroundBox)
+                append(':')
+                append(styleConfig.boldText)
+                append(':')
+                append(styleConfig.shadowEnabled)
+                append(':')
+                append(styleConfig.secondaryLineOnTop)
+                append(':')
+                append(styleConfig.secondaryTextColorArgb)
+                append(':')
+                append((styleConfig.secondaryFontSizeScale * 100f).roundToInt())
+                append(':')
+                append((styleConfig.letterSpacingSp * 10f).roundToInt())
+                append(':')
+                append((styleConfig.lineGapDp * 10f).roundToInt())
+                append(':')
+                append(secondaryText.orEmpty().hashCode())
+            }
+        } else {
+            ""
+        }
+        return "$cueIndex:${style.name}:${phraseGrouping.name}:$uppercaseEnglish:${frame.chunkIndex}:${frame.visibleActiveWordIndex}:$scaleStep:$slideStep$extra"
     }
 
     fun applyCapCutPreset(

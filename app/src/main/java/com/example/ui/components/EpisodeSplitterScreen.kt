@@ -334,7 +334,7 @@ fun EpisodeSplitterScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // How-to-Use Guide Button ("ဘယ်လိုသုံးရမလဲ")
@@ -1608,7 +1608,7 @@ private fun SplitterChunkSelectorCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Remove,
-                                    contentDescription = "Decrease minutes",
+                                    contentDescription = stringResource(R.string.splitter_decrease_min_cd),
                                     tint = PureWhite,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1635,7 +1635,7 @@ private fun SplitterChunkSelectorCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Increase minutes",
+                                    contentDescription = stringResource(R.string.splitter_increase_min_cd),
                                     tint = PureWhite,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1702,7 +1702,7 @@ private fun SplitterChunkSelectorCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Remove,
-                                    contentDescription = "Decrease parts",
+                                    contentDescription = stringResource(R.string.splitter_decrease_parts_cd),
                                     tint = PureWhite,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1729,7 +1729,7 @@ private fun SplitterChunkSelectorCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Increase parts",
+                                    contentDescription = stringResource(R.string.splitter_increase_parts_cd),
                                     tint = PureWhite,
                                     modifier = Modifier.size(18.dp),
                                 )

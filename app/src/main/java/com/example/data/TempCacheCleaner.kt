@@ -8,31 +8,50 @@ import java.io.File
  */
 object TempCacheCleaner {
 
-    const val DEFAULT_MAX_AGE_MS = 24L * 60L * 60L * 1_000L // 24 hours
-    const val DEFAULT_MAX_DIR_BYTES = 64L * 1024L * 1024L   // 64 MB per cache folder
+    data class CacheFolderPolicy(
+        val dirName: String,
+        val maxAgeMs: Long,
+        val maxDirBytes: Long,
+    )
 
-    private val TARGET_CACHE_SUBDIRS = listOf(
-        "freeze_frames",
-        "voice_batch_cues",
-        "mic_clone_samples",
+    const val DEFAULT_MAX_AGE_MS = 24L * 60L * 60L * 1_000L // 24 hours
+    const val DEFAULT_MAX_DIR_BYTES = 64L * 1024L * 1024L   // 64 MB per small cache folder
+    const val MEDIA_MAX_AGE_MS = 48L * 60L * 60L * 1_000L   // 48 hours for audio/export outputs
+    const val AUDIO_MAX_DIR_BYTES = 128L * 1024L * 1024L    // 128 MB
+    const val VIDEO_MAX_DIR_BYTES = 512L * 1024L * 1024L    // 512 MB
+
+    val DEFAULT_CACHE_POLICIES: List<CacheFolderPolicy> = listOf(
+        CacheFolderPolicy("freeze_frames", DEFAULT_MAX_AGE_MS, DEFAULT_MAX_DIR_BYTES),
+        CacheFolderPolicy("voice_batch_cues", DEFAULT_MAX_AGE_MS, DEFAULT_MAX_DIR_BYTES),
+        CacheFolderPolicy("mic_clone_samples", DEFAULT_MAX_AGE_MS, DEFAULT_MAX_DIR_BYTES),
+        CacheFolderPolicy("clone_tmp", DEFAULT_MAX_AGE_MS, DEFAULT_MAX_DIR_BYTES),
+        CacheFolderPolicy("audio_output", MEDIA_MAX_AGE_MS, AUDIO_MAX_DIR_BYTES),
+        CacheFolderPolicy("neural_voice_cache", MEDIA_MAX_AGE_MS, AUDIO_MAX_DIR_BYTES),
+        CacheFolderPolicy("multi_dubs", MEDIA_MAX_AGE_MS, AUDIO_MAX_DIR_BYTES),
+        CacheFolderPolicy("timeline_exports", MEDIA_MAX_AGE_MS, VIDEO_MAX_DIR_BYTES),
+        CacheFolderPolicy("synced_exports", MEDIA_MAX_AGE_MS, VIDEO_MAX_DIR_BYTES),
+        CacheFolderPolicy("video_proxies", MEDIA_MAX_AGE_MS, VIDEO_MAX_DIR_BYTES),
+        CacheFolderPolicy("url_downloads", MEDIA_MAX_AGE_MS, VIDEO_MAX_DIR_BYTES),
+        CacheFolderPolicy("comic_pdf_videos", MEDIA_MAX_AGE_MS, VIDEO_MAX_DIR_BYTES),
     )
 
     fun pruneTempMediaCaches(
         cacheDir: File,
         nowMs: Long = System.currentTimeMillis(),
-        maxAgeMs: Long = DEFAULT_MAX_AGE_MS,
-        maxDirBytes: Long = DEFAULT_MAX_DIR_BYTES,
+        maxAgeMs: Long? = null,
+        maxDirBytes: Long? = null,
         protectedPaths: Set<String> = emptySet(),
+        policies: List<CacheFolderPolicy> = DEFAULT_CACHE_POLICIES,
     ): Int {
         var deletedCount = 0
-        for (dirName in TARGET_CACHE_SUBDIRS) {
-            val dir = File(cacheDir, dirName)
+        for (policy in policies) {
+            val dir = File(cacheDir, policy.dirName)
             if (!dir.exists() || !dir.isDirectory) continue
             deletedCount += pruneSingleDirectory(
                 dir = dir,
                 nowMs = nowMs,
-                maxAgeMs = maxAgeMs,
-                maxDirBytes = maxDirBytes,
+                maxAgeMs = maxAgeMs ?: policy.maxAgeMs,
+                maxDirBytes = maxDirBytes ?: policy.maxDirBytes,
                 protectedPaths = protectedPaths,
             )
         }

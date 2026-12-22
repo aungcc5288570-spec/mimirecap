@@ -248,7 +248,7 @@ object DollarSafeCensorEngine {
         val normRanges = findNormalizedMatchRanges(text)
         if (normRanges.isEmpty() || !wavFile.exists() || wavFile.length() <= 44L) return false
         return runCatching {
-            val parsed = PcmWavUtils.parseWavPcm(wavFile.readBytes())
+            val parsed = PcmWavUtils.readWavPcmFromFile(wavFile)
             val durMs = parsed.durationMs.coerceAtLeast(350L)
             val msRanges = normRanges.map { (startFrac, endFrac) ->
                 val sMs = (startFrac * durMs).toLong().coerceIn(0L, (durMs - 280L).coerceAtLeast(0L))

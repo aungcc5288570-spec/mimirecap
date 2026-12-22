@@ -1003,6 +1003,8 @@ internal fun FullScreenOverlaysHost(
                 onFreezeFrameAtPlayhead = { viewModel.freezeFrameAtPlayhead() },
                 onApplyAiHook = viewModel::applyAiHookInTimelineEditor,
                 onRemoveAiHook = viewModel::removeAiHookFromTimelineEditor,
+                onTranslateSubtitlesToEnglish = viewModel::translateTimelineCuesToEnglish,
+                onUpdateSubtitleCueText = viewModel::updateTimelineCueText,
                 onSelectedClipSpeedChange = viewModel::setSelectedClipSpeed,
                 onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
                 onDragSubtitle = viewModel::dragSubtitlePosition,
