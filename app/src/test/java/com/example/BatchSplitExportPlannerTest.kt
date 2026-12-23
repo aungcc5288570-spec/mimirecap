@@ -155,4 +155,38 @@ class BatchSplitExportPlannerTest {
         assertEquals(60_000L, planned[0].durationMs)
         assertEquals(20_000L, planned[1].durationMs)
     }
+
+    @Test
+    fun planSeparateSplitterParts_preservesAudioShieldAndResolutionPreset() {
+        val parts = VideoPartSplitterEngine.buildPartsByDurationMs(120_000L, 60_000L)
+        val env = com.example.model.OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = false,
+            backgroundBoostEnabled = false,
+            originalPitchShift = 0.96f,
+            antiFingerprintEqEnabled = true,
+        )
+
+        val planned = BatchSplitExportPlanner.planSeparateSplitterParts(
+            sourceTitle = "Recap Film",
+            sourceUri = null,
+            selectedParts = parts,
+            disclaimerConfig = AutoDisclaimerConfig(),
+            watermarkConfig = WatermarkConfig(),
+            hardsubMask = HardsubMaskConfig(),
+            bgmConfig = BgmMixerConfig(),
+            copyrightShield = CopyrightShieldConfig(),
+            includePartBadge = true,
+            originalAudioEnvelope = env,
+            exportResolutionPreset = com.example.model.ExportResolutionPreset.QHD_1440P,
+        )
+
+        assertEquals(2, planned.size)
+        planned.forEach { part ->
+            assertEquals(0.96f, part.editorState.originalAudioEnvelope.originalPitchShift, 0.001f)
+            assertEquals(true, part.editorState.originalAudioEnvelope.antiFingerprintEqEnabled)
+            assertFalse(part.editorState.originalAudioEnvelope.duckOriginalAudio)
+            assertFalse(part.editorState.originalAudioEnvelope.backgroundBoostEnabled)
+            assertEquals(com.example.model.ExportResolutionPreset.QHD_1440P, part.editorState.exportResolutionPreset)
+        }
+    }
 }

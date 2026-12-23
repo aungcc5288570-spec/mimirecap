@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.model.BurmeseVoiceProfile
 import com.example.model.ClonedVoiceEntry
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePresets
@@ -204,12 +205,17 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                 var subBytes: ByteArray? = null
                 var subErr: Throwable? = null
                 for (attempt in 1..2) {
+                    val attemptGeminiModelId = if (attempt == 1) {
+                        modelId
+                    } else {
+                        resolveAlternateGeminiTtsModel(modelId)
+                    }
                     val attemptRes = runCatching {
                         when (config.engine) {
                             NeuralVoiceEngineType.GEMINI_TTS -> synthesizeGeminiWavBytes(
                                 text = subText,
                                 apiKey = config.geminiApiKey.trim(),
-                                modelId = modelId,
+                                modelId = attemptGeminiModelId,
                                 voiceName = activeVoiceId,
                                 actingStyle = expressiveGeminiStyle,
                                 isFemale = synthTargetFemale,
@@ -475,9 +481,10 @@ class NeuralVoiceEngine @JvmOverloads constructor(
                     val rawChunkMono = pair.second
 
                     if (edgeResult.usedGoogleFallback) anyGoogleFallback = true
-                    if (combinedMp3Out != null && !edgeResult.usedGoogleFallback) {
-                        val mp3Bytes = edgeResult.mp3File.readBytes()
-                        if (mp3Bytes.isNotEmpty()) combinedMp3Out.write(mp3Bytes)
+                    if (combinedMp3Out != null && !edgeResult.usedGoogleFallback && edgeResult.mp3File.exists() && edgeResult.mp3File.length() > 0L) {
+                        edgeResult.mp3File.inputStream().buffered(16 * 1024).use { input ->
+                            input.copyTo(combinedMp3Out, bufferSize = 16 * 1024)
+                        }
                     }
 
                     val needsMaleFallbackPitchShift = edgeResult.usedGoogleFallback && !targetIsFemale
@@ -1716,6 +1723,14 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             dest[offset + 1] = ((value ushr 8) and 0xFF).toByte()
         }
 
+        internal fun resolveAlternateGeminiTtsModel(currentModelId: String): String {
+            return if (currentModelId == GeminiTtsModelOption.FLASH_2_5_TTS.modelId) {
+                GeminiTtsModelOption.PRO_2_5_TTS.modelId
+            } else {
+                GeminiTtsModelOption.FLASH_2_5_TTS.modelId
+            }
+        }
+
         fun computeCacheKey(
             engine: NeuralVoiceEngineType,
             voiceId: String,
@@ -1725,7 +1740,7 @@ class NeuralVoiceEngine @JvmOverloads constructor(
             text: String,
             extraVariant: String = "",
         ): String {
-            val raw = "NV6|${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
+            val raw = "NV7|${engine.name}|$voiceId|$modelId|${formatSsmlRatePercent(speechRate)}|${formatSsmlPitchPercent(pitch)}|$extraVariant|$text"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             return digest.take(12).joinToString("") { "%02x".format(it) }
         }

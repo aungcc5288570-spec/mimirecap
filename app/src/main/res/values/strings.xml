@@ -516,10 +516,11 @@
     <string name="shield_brightness_label">Brightness Shift</string>
     <string name="shield_contrast_label">Contrast Boost</string>
     <string name="shield_vignette_label">Cinema Vignette Frame</string>
-    <string name="shield_speed_label">Bypass Speed Ramp</string>
-    <string name="shield_jitter_label" formatted="false">Alternate Slice Speed Jitter (+3% / -2%)</string>
+    <string name="shield_speed_label">Pacing &amp; Speed အရှိန်ချိန်ညှိမှု</string>
+    <string name="shield_base_speed_label">အခြေခံအမြန်နှုန်း (Base Speed)</string>
+    <string name="shield_jitter_label" formatted="false">အပိုင်းအလိုက် အမြန်နှုန်းပြောင်းလဲမှု (+3% / -2%)</string>
     <string name="shield_auto_slice_label">Auto-Slice Clips (%1$ds)</string>
-    <string name="shield_slice_interval_label">Slice Interval</string>
+    <string name="shield_slice_interval_label">ဖြတ်မည့်အချိန်ခြား</string>
     <string name="shield_slice_now_btn">Timeline Clips များကို %1$ds စီ ဖြတ်စီမည်</string>
     <string name="shield_reset_btn">Reset Shield</string>
     <string name="msg_shield_sliced">Shield Mode: Clips များကို %1$d ပိုင်းအဖြစ် ဖြတ်စီပြီးပါပြီ</string>

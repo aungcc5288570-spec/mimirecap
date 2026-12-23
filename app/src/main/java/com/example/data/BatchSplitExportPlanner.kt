@@ -4,6 +4,7 @@ import android.net.Uri
 import com.example.model.AutoDisclaimerConfig
 import com.example.model.BgmMixerConfig
 import com.example.model.CopyrightShieldConfig
+import com.example.model.ExportResolutionPreset
 import com.example.model.HardsubMaskConfig
 import com.example.model.OriginalAudioEnvelopeConfig
 import com.example.model.PartBadgeOverlayConfig
@@ -162,6 +163,11 @@ object BatchSplitExportPlanner {
         bgmConfig: BgmMixerConfig,
         copyrightShield: CopyrightShieldConfig,
         includePartBadge: Boolean,
+        originalAudioEnvelope: OriginalAudioEnvelopeConfig = OriginalAudioEnvelopeConfig(
+            duckOriginalAudio = false,
+            backgroundBoostEnabled = false,
+        ),
+        exportResolutionPreset: ExportResolutionPreset = ExportResolutionPreset.FULL_HD_1080P,
     ): List<PlannedSplitExportPart> {
         val ordered = selectedParts.sortedBy { it.partNumber }
         if (ordered.isEmpty()) return emptyList()
@@ -193,11 +199,9 @@ object BatchSplitExportPlanner {
                 watermarkConfig = watermarkConfig,
                 hardsubMask = hardsubMask,
                 bgmConfig = bgmConfig,
-                originalAudioEnvelope = OriginalAudioEnvelopeConfig(
-                    duckOriginalAudio = false,
-                    backgroundBoostEnabled = false,
-                ),
+                originalAudioEnvelope = originalAudioEnvelope,
                 copyrightShield = copyrightShield,
+                exportResolutionPreset = exportResolutionPreset,
             )
             PlannedSplitExportPart(
                 partNumber = part.partNumber,

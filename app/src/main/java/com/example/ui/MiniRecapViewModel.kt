@@ -1054,16 +1054,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
     fun toggleDubbingOneClickBypass(enabled: Boolean) {
         _dubbingWizardState.update { it.copy(oneClickCopyrightBypass = enabled) }
         if (enabled) {
-            updateCopyrightShield { prev ->
-                prev.copy(
-                    enabled = true,
-                    preset = CopyrightShieldPreset.STRONG_SHIELD,
-                    microZoomScale = prev.microZoomScale.coerceAtLeast(1.06f),
-                    autoSliceEnabled = true,
-                    sliceIntervalSec = 50,
-                    alternateSpeedJitter = true,
-                )
-            }
+            applyCopyrightShieldPreset(CopyrightShieldPreset.YOUTUBE_SAFE)
         } else {
             updateCopyrightShield { it.copy(enabled = false, preset = CopyrightShieldPreset.OFF) }
         }
@@ -1096,20 +1087,27 @@ class MiniRecapViewModel @JvmOverloads constructor(
         // Apply selected aspect ratio cleanly
         updateCanvasRatio(wizard.aspectRatio)
 
-        // Apply Freeze Frame / Copyright bypass settings cleanly to real stores
+        // Apply Freeze Frame / YouTube Safe settings cleanly to real stores
         val videoDurSec = ((_selectedVideo.value?.durationMs ?: 120_000L) / 1000L).toInt().coerceAtLeast(10)
         val shouldFreeze = wizard.freezeFrameEnabled || wizard.actionMode == DubbingActionMode.FREEZE_FRAME_DUBBING
         if (wizard.oneClickCopyrightBypass || shouldFreeze) {
             val segInterval = if (shouldFreeze) {
-                (videoDurSec / wizard.freezeFrameSegmentCount.coerceAtLeast(1)).coerceIn(3, 60)
+                (videoDurSec / wizard.freezeFrameSegmentCount.coerceAtLeast(1)).coerceIn(3, 12)
             } else {
-                50
+                5
+            }
+            if (wizard.oneClickCopyrightBypass) {
+                applyCopyrightShieldPreset(CopyrightShieldPreset.YOUTUBE_SAFE)
             }
             updateCopyrightShield { prev ->
                 prev.copy(
                     enabled = true,
-                    preset = if (wizard.oneClickCopyrightBypass) CopyrightShieldPreset.STRONG_SHIELD else prev.preset.takeIf { it != CopyrightShieldPreset.OFF } ?: CopyrightShieldPreset.REELS_SAFE,
-                    microZoomScale = prev.microZoomScale.coerceAtLeast(if (wizard.oneClickCopyrightBypass) 1.06f else 1.04f),
+                    preset = if (wizard.oneClickCopyrightBypass) {
+                        CopyrightShieldPreset.YOUTUBE_SAFE
+                    } else {
+                        prev.preset.takeIf { it != CopyrightShieldPreset.OFF } ?: CopyrightShieldPreset.YOUTUBE_SAFE
+                    },
+                    microZoomScale = prev.microZoomScale.coerceAtLeast(if (wizard.oneClickCopyrightBypass) 1.07f else 1.04f),
                     autoSliceEnabled = true,
                     sliceIntervalSec = segInterval,
                     alternateSpeedJitter = wizard.oneClickCopyrightBypass || prev.alternateSpeedJitter,
@@ -6945,11 +6943,25 @@ class MiniRecapViewModel @JvmOverloads constructor(
     }
 
     fun updateCopyrightShield(transform: (CopyrightShieldConfig) -> CopyrightShieldConfig) {
+        val previous = copyrightShieldStore.state.value
         copyrightShieldStore.update(transform)
         val updated = copyrightShieldStore.state.value
+        val syncedPreset = if (updated.aiSuperResEnabled &&
+            (updated.upscaleTarget != previous.upscaleTarget || !previous.aiSuperResEnabled)
+        ) {
+            when (updated.upscaleTarget) {
+                VideoUpscaleTarget.FULL_HD_1080P -> ExportResolutionPreset.FULL_HD_1080P
+                VideoUpscaleTarget.QHD_2K -> ExportResolutionPreset.QHD_1440P
+                VideoUpscaleTarget.UHD_4K -> ExportResolutionPreset.UHD_4K
+                VideoUpscaleTarget.NATIVE -> null
+            }
+        } else {
+            null
+        }
         _timelineEditorState.update {
             it.copy(
                 copyrightShield = updated,
+                exportResolutionPreset = syncedPreset ?: it.exportResolutionPreset,
                 exportedFilePath = null,
                 exportError = null,
             )
@@ -7896,6 +7908,19 @@ class MiniRecapViewModel @JvmOverloads constructor(
 
     fun selectTimelineExportResolution(preset: ExportResolutionPreset) {
         _timelineEditorState.update { it.copy(exportResolutionPreset = preset) }
+        val shield = copyrightShieldStore.state.value
+        if (shield.aiSuperResEnabled) {
+            val mappedUpscale = when (preset) {
+                ExportResolutionPreset.HD_720P -> VideoUpscaleTarget.NATIVE
+                ExportResolutionPreset.FULL_HD_1080P -> VideoUpscaleTarget.FULL_HD_1080P
+                ExportResolutionPreset.QHD_1440P -> VideoUpscaleTarget.QHD_2K
+                ExportResolutionPreset.UHD_4K -> VideoUpscaleTarget.UHD_4K
+            }
+            if (shield.upscaleTarget != mappedUpscale) {
+                copyrightShieldStore.update { it.copy(upscaleTarget = mappedUpscale) }
+                _timelineEditorState.update { it.copy(copyrightShield = copyrightShieldStore.state.value) }
+            }
+        }
     }
 
     private fun saveCurrentSplitterSession(
@@ -8381,6 +8406,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     endMs = moment.endMs,
                     label = timeRange,
                 )
+                val syncEnv = _syncConfig.value
                 val planned = BatchSplitExportPlanner.planSeparateSplitterParts(
                     sourceTitle = state.sourceTitle,
                     sourceUri = uri,
@@ -8391,6 +8417,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     bgmConfig = bgmStore.state.value,
                     copyrightShield = copyrightShieldStore.state.value,
                     includePartBadge = false,
+                    originalAudioEnvelope = com.example.model.OriginalAudioEnvelopeConfig(
+                        duckOriginalAudio = false,
+                        backgroundBoostEnabled = false,
+                        originalPitchShift = syncEnv.originalPitchShift,
+                        antiFingerprintEqEnabled = syncEnv.antiFingerprintEqEnabled,
+                    ),
+                    exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
                 ).firstOrNull() ?: throw IllegalStateException("Unable to plan clip")
 
                 val outFile = timelineVideoExporter.exportTimelineVideo(
@@ -8824,6 +8857,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val currentState = _episodeSplitterState.value
                 val finalChosen = currentState.selectedParts.ifEmpty { chosen }
                 val clips = VideoPartSplitterEngine.buildTimelineClipsFromParts(uri, finalChosen)
+                val syncEnv = _syncConfig.value
                 val cutState = TimelineEditorState(
                     sourceTitle = currentState.sourceTitle,
                     clips = clips,
@@ -8836,8 +8870,11 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     originalAudioEnvelope = com.example.model.OriginalAudioEnvelopeConfig(
                         duckOriginalAudio = false,
                         backgroundBoostEnabled = false,
+                        originalPitchShift = syncEnv.originalPitchShift,
+                        antiFingerprintEqEnabled = syncEnv.antiFingerprintEqEnabled,
                     ),
                     copyrightShield = copyrightShieldStore.state.value,
+                    exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
                 )
 
                 val canAttemptFastCut = currentState.enableFastKeyframeCut &&
@@ -8956,6 +8993,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val uri = ensureLocalSplitterVideoUri()
                 val currentState = _episodeSplitterState.value
                 val finalChosen = currentState.selectedParts.ifEmpty { chosen }
+                val syncEnv = _syncConfig.value
                 val plannedParts = BatchSplitExportPlanner.planSeparateSplitterParts(
                     sourceTitle = currentState.sourceTitle,
                     sourceUri = uri,
@@ -8966,6 +9004,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     bgmConfig = bgmStore.state.value,
                     copyrightShield = copyrightShieldStore.state.value,
                     includePartBadge = currentState.addPartBadgeOverlay,
+                    originalAudioEnvelope = com.example.model.OriginalAudioEnvelopeConfig(
+                        duckOriginalAudio = false,
+                        backgroundBoostEnabled = false,
+                        originalPitchShift = syncEnv.originalPitchShift,
+                        antiFingerprintEqEnabled = syncEnv.antiFingerprintEqEnabled,
+                    ),
+                    exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
                 )
                 val totalParts = plannedParts.size.coerceAtLeast(1)
                 val results = mutableListOf<BatchExportedPartItem>()
@@ -9264,6 +9309,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 val part = refreshedState.parts.firstOrNull { it.partNumber == partNumber }
                     ?: refreshedState.parts.lastOrNull()
                     ?: initialPart
+                val syncEnv = _syncConfig.value
                 val planned = BatchSplitExportPlanner.planSeparateSplitterParts(
                     sourceTitle = refreshedState.sourceTitle,
                     sourceUri = uri,
@@ -9274,6 +9320,13 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     bgmConfig = bgmStore.state.value,
                     copyrightShield = copyrightShieldStore.state.value,
                     includePartBadge = refreshedState.addPartBadgeOverlay,
+                    originalAudioEnvelope = com.example.model.OriginalAudioEnvelopeConfig(
+                        duckOriginalAudio = false,
+                        backgroundBoostEnabled = false,
+                        originalPitchShift = syncEnv.originalPitchShift,
+                        antiFingerprintEqEnabled = syncEnv.antiFingerprintEqEnabled,
+                    ),
+                    exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
                 ).firstOrNull() ?: throw IllegalStateException(app.getString(R.string.err_splitter_no_part_selected))
 
                 val canFastCopy = refreshedState.enableFastKeyframeCut &&
@@ -9480,6 +9533,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
             copyrightShield = copyrightShieldStore.state.value,
             kenBurnsConfig = kenBurnsStore.state.value,
+            exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
         )
         _autoHardsubScanState.value = AutoHardsubScanState.Idle
         _uiState.value = RecapUiState.Idle
@@ -11454,6 +11508,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                                 kenBurnsConfig = kenBurnsCfg,
                                 kenBurnsBeatPeaksMs = beatPeaks,
                                 climaxRiserIntroMs = climaxPlan?.durationMs ?: 0L,
+                                exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
                             )
                             val renderedFile = timelineVideoExporter.exportTimelineVideo(
                                 state = renderState,
@@ -13873,6 +13928,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                     config = neural,
                     profile = profile,
                 ),
+                geminiTtsModel = neural.geminiTtsModel,
                 speechRate = _ttsSpeechRate.value.coerceIn(0.6f, 1.8f),
                 pitch = _ttsPitch.value.coerceIn(0.6f, 1.5f),
                 voiceVarietyCastEnabled = _voiceVarietyCastEnabled.value,
@@ -13894,6 +13950,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
             watermark = wm,
             subtitleStyle = subStyle,
             copyrightShield = shield,
+            exportResolutionPreset = _timelineEditorState.value.exportResolutionPreset,
             updatedAtMs = System.currentTimeMillis(),
         )
 
@@ -13916,6 +13973,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
         // 1. Voice & Mastering
         _selectedVoice.value = preset.voice.voiceProfile
         neuralVoiceStore.selectEngine(preset.voice.neuralEngine)
+        neuralVoiceStore.selectGeminiTtsModel(preset.voice.geminiTtsModel)
         val voiceId = preset.voice.selectedVoiceId.trim()
         if (voiceId.isNotEmpty()) {
             when (preset.voice.neuralEngine) {
@@ -13976,6 +14034,7 @@ class MiniRecapViewModel @JvmOverloads constructor(
                 bgmConfig = updatedBgm,
                 originalAudioEnvelope = _syncConfig.value.toOriginalAudioEnvelopeConfig(),
                 copyrightShield = updatedShield,
+                exportResolutionPreset = preset.exportResolutionPreset,
                 exportedFilePath = null,
                 exportError = null,
             )

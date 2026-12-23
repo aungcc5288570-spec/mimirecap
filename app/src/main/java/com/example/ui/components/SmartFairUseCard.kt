@@ -452,6 +452,7 @@ fun SmartFairUseCard(
                             val displayedCopy = when (selectedCopyTab) {
                                 FairUseCopyTab.ON_VIDEO_CARD -> report.videoCardDisclaimerText
                                 FairUseCopyTab.DESCRIPTION_CREDIT -> report.descriptionCreditBlock
+                                FairUseCopyTab.YOUTUBE_CHAPTERS -> report.youtubeUploadPackage
                                 FairUseCopyTab.DISPUTE_APPEAL -> report.disputeAppealStatement
                             }
 

@@ -193,7 +193,7 @@ fun TimelineCopyrightShieldPanel(
                             ),
                         ) {
                             Text(
-                                text = if (config.enabled) "$protectionScore% Shield" else "OFF",
+                                text = if (config.enabled) "$protectionScore% Shield" else "ပိတ်",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (protectionScore >= 60) EmeraldSuccessDark else if (config.enabled) Gold300 else Slate400,
@@ -215,7 +215,7 @@ fun TimelineCopyrightShieldPanel(
                 checked = config.enabled,
                 onCheckedChange = { enabled ->
                     if (enabled && config.preset == CopyrightShieldPreset.OFF) {
-                        onApplyPreset(CopyrightShieldPreset.LIGHT_SHIELD)
+                        onApplyPreset(CopyrightShieldPreset.YOUTUBE_SAFE)
                     } else {
                         onUpdateShield { it.copy(enabled = enabled) }
                     }
@@ -796,7 +796,7 @@ fun TimelineCopyrightShieldPanel(
         }
 
         ShieldLabeledSlider(
-            label = "Base Speed",
+            label = stringResource(R.string.shield_base_speed_label),
             valueText = String.format(Locale.US, "%.2fx", config.bypassSpeedMultiplier),
             value = config.bypassSpeedMultiplier,
             valueRange = 1.00f..1.20f,

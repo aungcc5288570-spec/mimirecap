@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.model.AutoColorPaletteMode
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
 import com.example.model.BuiltInChannelPresets
@@ -13,11 +14,15 @@ import com.example.model.ChannelStylePreset
 import com.example.model.ChannelVoicePresetConfig
 import com.example.model.CopyrightShieldConfig
 import com.example.model.CopyrightShieldPreset
+import com.example.model.ExportResolutionPreset
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceConfig
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.NeuralVoicePresets
 import com.example.model.ShieldColorTone
+import com.example.model.SubtitleLanguageMode
 import com.example.model.SubtitleStyleConfig
+import com.example.model.VideoUpscaleTarget
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,7 +76,8 @@ object ChannelPresetJsonCodec {
         append("\"audioMix\":"); appendAudioMix(p.audioMix); append(',')
         append("\"watermark\":"); appendWatermark(p.watermark); append(',')
         append("\"subtitleStyle\":"); appendSubtitleStyle(p.subtitleStyle); append(',')
-        append("\"copyrightShield\":"); appendCopyrightShield(p.copyrightShield)
+        append("\"copyrightShield\":"); appendCopyrightShield(p.copyrightShield); append(',')
+        kv("exportResolutionPreset", p.exportResolutionPreset.name)
         append('}')
     }
 
@@ -80,6 +86,7 @@ object ChannelPresetJsonCodec {
         kv("voiceProfile", v.voiceProfile.name); append(',')
         kv("neuralEngine", v.neuralEngine.name); append(',')
         kv("selectedVoiceId", v.selectedVoiceId); append(',')
+        kv("geminiTtsModel", v.geminiTtsModel.name); append(',')
         kvNum("speechRate", v.speechRate); append(',')
         kvNum("pitch", v.pitch); append(',')
         kvBool("voiceVarietyCastEnabled", v.voiceVarietyCastEnabled); append(',')
@@ -147,7 +154,17 @@ object ChannelPresetJsonCodec {
         kvNum("highlightColorArgb", s.highlightColorArgb); append(',')
         kv("phraseGrouping", s.phraseGrouping.name); append(',')
         kvNum("highlightScaleMultiplier", s.highlightScaleMultiplier); append(',')
-        kvBool("emphasizeUppercaseEnglish", s.emphasizeUppercaseEnglish)
+        kvBool("emphasizeUppercaseEnglish", s.emphasizeUppercaseEnglish); append(',')
+        kv("languageMode", s.languageMode.name); append(',')
+        kv("autoColorMode", s.autoColorMode.name); append(',')
+        kvNum("secondaryTextColorArgb", s.secondaryTextColorArgb); append(',')
+        kvNum("secondaryFontSizeScale", s.secondaryFontSizeScale); append(',')
+        kvNum("letterSpacingSp", s.letterSpacingSp); append(',')
+        kvNum("lineGapDp", s.lineGapDp); append(',')
+        kvBool("shadowEnabled", s.shadowEnabled); append(',')
+        kvBool("showBackgroundBox", s.showBackgroundBox); append(',')
+        kvBool("boldText", s.boldText); append(',')
+        kvBool("secondaryLineOnTop", s.secondaryLineOnTop)
         append('}')
     }
 
@@ -165,7 +182,16 @@ object ChannelPresetJsonCodec {
         kvBool("autoSliceEnabled", c.autoSliceEnabled); append(',')
         kvNum("sliceIntervalSec", c.sliceIntervalSec); append(',')
         kvNum("bypassSpeedMultiplier", c.bypassSpeedMultiplier); append(',')
-        kvBool("alternateSpeedJitter", c.alternateSpeedJitter)
+        kvBool("alternateSpeedJitter", c.alternateSpeedJitter); append(',')
+        kvBool("bloodFilterEnabled", c.bloodFilterEnabled); append(',')
+        kvNum("bloodFilterStrength", c.bloodFilterStrength); append(',')
+        kvBool("cinemaParallaxEnabled", c.cinemaParallaxEnabled); append(',')
+        kvNum("cinemaParallaxStrength", c.cinemaParallaxStrength); append(',')
+        kvBool("smooth60FpsEnabled", c.smooth60FpsEnabled); append(',')
+        kvBool("aiSuperResEnabled", c.aiSuperResEnabled); append(',')
+        kvNum("superResStrength", c.superResStrength); append(',')
+        kvNum("deblockDenoiseStrength", c.deblockDenoiseStrength); append(',')
+        kv("upscaleTarget", c.upscaleTarget.name)
         append('}')
     }
 
@@ -183,6 +209,10 @@ object ChannelPresetJsonCodec {
         val subMap = map["subtitleStyle"] as? Map<*, *>
         val shieldMap = map["copyrightShield"] as? Map<*, *>
 
+        val resolutionPreset = (map["exportResolutionPreset"] as? String)
+            ?.let { raw -> ExportResolutionPreset.entries.firstOrNull { it.name == raw } }
+            ?: ExportResolutionPreset.FULL_HD_1080P
+
         return ChannelStylePreset(
             id = id,
             name = name,
@@ -195,6 +225,7 @@ object ChannelPresetJsonCodec {
             watermark = mapToWatermark(wmMap),
             subtitleStyle = mapToSubtitleStyle(subMap),
             copyrightShield = mapToCopyrightShield(shieldMap),
+            exportResolutionPreset = resolutionPreset,
         )
     }
 
@@ -206,12 +237,16 @@ object ChannelPresetJsonCodec {
         val engine = (map["neuralEngine"] as? String)
             ?.let { raw -> NeuralVoiceEngineType.entries.firstOrNull { it.name == raw } }
             ?: NeuralVoiceEngineType.EDGE_TTS
+        val geminiModel = (map["geminiTtsModel"] as? String)
+            ?.let { raw -> GeminiTtsModelOption.entries.firstOrNull { it.name == raw } }
+            ?: GeminiTtsModelOption.FLASH_2_5_TTS
         val defaultVoice = NeuralVoicePresets.defaultVoiceFor(engine, profile)
         val selectedVoice = (map["selectedVoiceId"] as? String)?.trim()?.ifEmpty { null } ?: defaultVoice
         return ChannelVoicePresetConfig(
             voiceProfile = profile,
             neuralEngine = engine,
             selectedVoiceId = selectedVoice,
+            geminiTtsModel = geminiModel,
             speechRate = ((map["speechRate"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.6f, 1.8f),
             pitch = ((map["pitch"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.6f, 1.5f),
             voiceVarietyCastEnabled = (map["voiceVarietyCastEnabled"] as? Boolean) ?: false,
@@ -283,6 +318,12 @@ object ChannelPresetJsonCodec {
         val grouping = (map["phraseGrouping"] as? String)
             ?.let { raw -> CaptionPhraseGrouping.entries.firstOrNull { it.name == raw } }
             ?: CaptionPhraseGrouping.FULL_CUE
+        val languageMode = (map["languageMode"] as? String)
+            ?.let { raw -> SubtitleLanguageMode.entries.firstOrNull { it.name == raw } }
+            ?: SubtitleLanguageMode.MYANMAR_ONLY
+        val autoColorMode = (map["autoColorMode"] as? String)
+            ?.let { raw -> AutoColorPaletteMode.entries.firstOrNull { it.name == raw } }
+            ?: AutoColorPaletteMode.SINGLE_COLOR
         return SubtitleStyleConfig(
             enabled = (map["enabled"] as? Boolean) ?: true,
             font = font,
@@ -299,6 +340,16 @@ object ChannelPresetJsonCodec {
             phraseGrouping = grouping,
             highlightScaleMultiplier = ((map["highlightScaleMultiplier"] as? Number)?.toFloat() ?: 1.18f).coerceIn(1.0f, 1.5f),
             emphasizeUppercaseEnglish = (map["emphasizeUppercaseEnglish"] as? Boolean) ?: false,
+            languageMode = languageMode,
+            autoColorMode = autoColorMode,
+            secondaryTextColorArgb = (map["secondaryTextColorArgb"] as? Number)?.toLong() ?: 0xFFFDE68AL,
+            secondaryFontSizeScale = ((map["secondaryFontSizeScale"] as? Number)?.toFloat() ?: 0.78f).coerceIn(0.5f, 1.2f),
+            letterSpacingSp = ((map["letterSpacingSp"] as? Number)?.toFloat() ?: 0f).coerceIn(-1f, 6f),
+            lineGapDp = ((map["lineGapDp"] as? Number)?.toFloat() ?: 2f).coerceIn(0f, 16f),
+            shadowEnabled = (map["shadowEnabled"] as? Boolean) ?: true,
+            showBackgroundBox = (map["showBackgroundBox"] as? Boolean) ?: true,
+            boldText = (map["boldText"] as? Boolean) ?: true,
+            secondaryLineOnTop = (map["secondaryLineOnTop"] as? Boolean) ?: false,
         )
     }
 
@@ -310,6 +361,9 @@ object ChannelPresetJsonCodec {
         val tone = (map["colorTone"] as? String)
             ?.let { raw -> ShieldColorTone.entries.firstOrNull { it.name == raw } }
             ?: ShieldColorTone.ORIGINAL
+        val upscaleTarget = (map["upscaleTarget"] as? String)
+            ?.let { raw -> VideoUpscaleTarget.entries.firstOrNull { it.name == raw } }
+            ?: VideoUpscaleTarget.FULL_HD_1080P
         return CopyrightShieldEngine.sanitizeConfig(
             CopyrightShieldConfig(
                 enabled = (map["enabled"] as? Boolean) ?: false,
@@ -325,6 +379,15 @@ object ChannelPresetJsonCodec {
                 sliceIntervalSec = (map["sliceIntervalSec"] as? Number)?.toInt() ?: 5,
                 bypassSpeedMultiplier = (map["bypassSpeedMultiplier"] as? Number)?.toFloat() ?: 1.00f,
                 alternateSpeedJitter = (map["alternateSpeedJitter"] as? Boolean) ?: false,
+                bloodFilterEnabled = (map["bloodFilterEnabled"] as? Boolean) ?: false,
+                bloodFilterStrength = (map["bloodFilterStrength"] as? Number)?.toFloat() ?: 0.72f,
+                cinemaParallaxEnabled = (map["cinemaParallaxEnabled"] as? Boolean) ?: false,
+                cinemaParallaxStrength = (map["cinemaParallaxStrength"] as? Number)?.toFloat() ?: 0.70f,
+                smooth60FpsEnabled = (map["smooth60FpsEnabled"] as? Boolean) ?: false,
+                aiSuperResEnabled = (map["aiSuperResEnabled"] as? Boolean) ?: false,
+                superResStrength = (map["superResStrength"] as? Number)?.toFloat() ?: 0.72f,
+                deblockDenoiseStrength = (map["deblockDenoiseStrength"] as? Number)?.toFloat() ?: 0.45f,
+                upscaleTarget = upscaleTarget,
             )
         )
     }

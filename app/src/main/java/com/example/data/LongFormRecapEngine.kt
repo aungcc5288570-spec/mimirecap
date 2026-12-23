@@ -451,14 +451,123 @@ object LongFormRecapEngine {
         ) ?: return null
         return try {
             if (!wavFile.exists() || wavFile.length() <= 128L) return null
-            val rawBytes = wavFile.readBytes()
-            fitWavBytesToBudget(rawBytes, maxInlineBytes)
+            fitWavFileToBudget(wavFile, maxInlineBytes)
         } catch (e: Throwable) {
             Log.w(LONG_FORM_TAG, "Compact inline WAV extraction failed $startMs..$endMs", e)
             null
         } finally {
             runCatching { wavFile.delete() }
         }
+    }
+
+    /**
+     * Streams chronological speech windows directly from a mono 16-bit PCM WAV file on disk
+     * without loading the entire file into RAM (protects low-memory devices on long movies).
+     */
+    internal fun fitWavFileToBudget(
+        wavFile: File,
+        maxBytes: Int = 5_500_000,
+    ): ByteArray? {
+        if (!wavFile.exists() || wavFile.length() <= 44L || maxBytes <= 1024) return null
+        if (wavFile.length() <= maxBytes.toLong()) {
+            return wavFile.inputStream().buffered(16 * 1024).use { input ->
+                val out = java.io.ByteArrayOutputStream(wavFile.length().toInt())
+                input.copyTo(out, bufferSize = 16 * 1024)
+                out.toByteArray()
+            }
+        }
+        return runCatching {
+            java.io.RandomAccessFile(wavFile, "r").use { raf ->
+                val fileLen = raf.length()
+                val riff = ByteArray(12)
+                raf.readFully(riff)
+                if (String(riff, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                    String(riff, 8, 4, Charsets.US_ASCII) != "WAVE"
+                ) {
+                    return null
+                }
+                var sampleRate = 8_000
+                var dataOffset = -1L
+                var dataSize = 0L
+                val hdr = ByteArray(8)
+                while (raf.filePointer + 8L <= fileLen) {
+                    raf.readFully(hdr)
+                    val id = String(hdr, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = ((hdr[4].toInt() and 0xFF) or
+                        ((hdr[5].toInt() and 0xFF) shl 8) or
+                        ((hdr[6].toInt() and 0xFF) shl 16) or
+                        ((hdr[7].toInt() and 0xFF) shl 24)).toLong().coerceAtLeast(0L)
+                    if (id == "fmt " && chunkSize >= 16L && raf.filePointer + 16L <= fileLen) {
+                        val fmt = ByteArray(16)
+                        raf.readFully(fmt)
+                        val sr = ((fmt[4].toInt() and 0xFF) or
+                            ((fmt[5].toInt() and 0xFF) shl 8) or
+                            ((fmt[6].toInt() and 0xFF) shl 16) or
+                            ((fmt[7].toInt() and 0xFF) shl 24))
+                        if (sr in 4_000..96_000) sampleRate = sr
+                        val skip = chunkSize - 16L + (chunkSize and 1L)
+                        if (skip > 0L) raf.seek((raf.filePointer + skip).coerceAtMost(fileLen))
+                    } else if (id == "data") {
+                        dataOffset = raf.filePointer
+                        dataSize = min(chunkSize, (fileLen - dataOffset).coerceAtLeast(0L))
+                        break
+                    } else {
+                        val skip = chunkSize + (chunkSize and 1L)
+                        raf.seek((raf.filePointer + skip).coerceAtMost(fileLen))
+                    }
+                }
+                if (dataOffset < 0L || dataSize < 4L) return null
+                val totalSamples = (dataSize / 2L).toInt()
+                val maxSampleCount = ((maxBytes - 44) / 2).coerceAtLeast(800)
+                if (totalSamples <= maxSampleCount) {
+                    val outBytes = ByteArray(44 + totalSamples * 2)
+                    val bb = java.nio.ByteBuffer.wrap(outBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+                    bb.putInt(36 + totalSamples * 2)
+                    bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+                    bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+                    bb.putInt(16)
+                    bb.putShort(1)
+                    bb.putShort(1)
+                    bb.putInt(sampleRate)
+                    bb.putInt(sampleRate * 2)
+                    bb.putShort(2)
+                    bb.putShort(16)
+                    bb.put("data".toByteArray(Charsets.US_ASCII))
+                    bb.putInt(totalSamples * 2)
+                    raf.seek(dataOffset)
+                    raf.readFully(outBytes, 44, totalSamples * 2)
+                    return outBytes
+                }
+
+                val bucketCount = 6
+                val perBucketSamples = (maxSampleCount / bucketCount).coerceAtLeast(256)
+                val outDataBytes = perBucketSamples * bucketCount * 2
+                val out = ByteArray(44 + outDataBytes)
+                val bb = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+                bb.putInt(36 + outDataBytes)
+                bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+                bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+                bb.putInt(16)
+                bb.putShort(1)
+                bb.putShort(1)
+                bb.putInt(sampleRate)
+                bb.putInt(sampleRate * 2)
+                bb.putShort(2)
+                bb.putShort(16)
+                bb.put("data".toByteArray(Charsets.US_ASCII))
+                bb.putInt(outDataBytes)
+
+                val stride = totalSamples.toDouble() / bucketCount.toDouble()
+                for (b in 0 until bucketCount) {
+                    val srcStartSample = (b * stride).roundToInt().coerceIn(0, max(0, totalSamples - perBucketSamples))
+                    raf.seek(dataOffset + srcStartSample.toLong() * 2L)
+                    raf.readFully(out, 44 + b * perBucketSamples * 2, perBucketSamples * 2)
+                }
+                out
+            }
+        }.getOrNull()
     }
 
     /**

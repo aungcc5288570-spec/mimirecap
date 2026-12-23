@@ -8,7 +8,7 @@ enum class CopyrightShieldPreset(
     YOUTUBE_SAFE("YouTube Safe", "5s+FairUse"),
     REELS_SAFE("Reels Safe", "Zoom+Warm"),
     LIGHT_SHIELD("Light Shield", "Mirror+5%"),
-    STRONG_SHIELD("Strong Shield", "Max Bypass"),
+    STRONG_SHIELD("Strong Shield", "5s+High Transform"),
 }
 
 enum class ShieldColorTone(

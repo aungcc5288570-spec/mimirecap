@@ -239,6 +239,11 @@ object SmartFairUseEngine {
             platform = config.platform,
             recapResult = recapResult,
         )
+        val youtubePackage = buildYouTubeUploadPackage(
+            workTitle = effectiveTitle,
+            creator = effectiveCreator,
+            recapResult = recapResult,
+        )
         val disputeText = buildDisputeAppealStatement(
             workTitle = effectiveTitle,
             creator = effectiveCreator,
@@ -254,6 +259,7 @@ object SmartFairUseEngine {
             criteria = criteria,
             videoCardDisclaimerText = videoCardText,
             descriptionCreditBlock = descriptionBlock,
+            youtubeUploadPackage = youtubePackage,
             disputeAppealStatement = disputeText,
             canAutoFix = overallScore < 90,
         )
@@ -298,6 +304,91 @@ object SmartFairUseEngine {
             "This ${platform.label} upload is an original Burmese-language critique and narrative recap of \"$workTitle\"$holderRef. " +
             "It uses only brief, non-sequential visual excerpts (<= ${maxClipSec}s per segment) paired with original voice-over commentary, ducked background audio, custom transformative framing, and translated educational subtitles. " +
             "The work adds new expression and commentary without acting as a market replacement for the original media."
+    }
+
+    internal fun formatChapterTimestamp(timeMs: Long): String {
+        val totalSec = (timeMs.coerceAtLeast(0L) / 1000L)
+        val hrs = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hrs > 0L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+        } else {
+            String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
+    private fun compactChapterLabel(raw: String, fallback: String): String {
+        val cleaned = raw
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('။', '၊', '.', ',', '!', '?')
+        if (cleaned.isEmpty()) return fallback
+        return if (cleaned.length <= 36) cleaned else cleaned.take(35).trimEnd() + "…"
+    }
+
+    fun buildYouTubeChaptersBlock(recapResult: RecapResult?): String {
+        if (recapResult == null) {
+            return "00:00 အဖွင့်နှင့် အဓိကမိတ်ဆက်\n00:30 ဇာတ်လမ်းအကျဉ်းချုပ်နှင့် သုံးသပ်ချက်\n01:00 နောက်ဆုံးအလှည့်အပြောင်းနှင့် နိဂုံး"
+        }
+        val durationMs = recapResult.durationMs.coerceAtLeast(30_000L)
+        val cues = recapResult.srtCues.filter { it.text.isNotBlank() }
+        val paragraphs = recapResult.paragraphs.filter { it.isNotBlank() }
+        val targetChapters = when {
+            durationMs >= 300_000L -> 6
+            durationMs >= 150_000L -> 5
+            durationMs >= 60_000L -> 4
+            else -> 3
+        }
+
+        val lines = mutableListOf<String>()
+        if (cues.size >= targetChapters) {
+            val step = cues.size.toDouble() / targetChapters.toDouble()
+            var lastSec = -1L
+            for (i in 0 until targetChapters) {
+                val cue = cues[(i * step).toInt().coerceIn(0, cues.lastIndex)]
+                val rawSec = if (i == 0) 0L else (cue.startMs.coerceAtLeast(0L) / 1000L)
+                val sec = if (i == 0) 0L else maxOf(rawSec, lastSec + 10L)
+                lastSec = sec
+                val fallback = if (i == 0) "အဖွင့်မိတ်ဆက်" else "အပိုင်း ${i + 1}"
+                lines += "${formatChapterTimestamp(sec * 1000L)} ${compactChapterLabel(cue.text, fallback)}"
+            }
+        } else if (paragraphs.size >= 3) {
+            val count = min(paragraphs.size, targetChapters)
+            val strideMs = (durationMs / count.toLong()).coerceAtLeast(10_000L)
+            for (i in 0 until count) {
+                val ms = if (i == 0) 0L else i * strideMs
+                val fallback = if (i == 0) "အဖွင့်မိတ်ဆက်" else "အပိုင်း ${i + 1}"
+                lines += "${formatChapterTimestamp(ms)} ${compactChapterLabel(paragraphs[i], fallback)}"
+            }
+        } else {
+            val strideMs = (durationMs / 3L).coerceAtLeast(10_000L)
+            lines += "00:00 အဖွင့်မိတ်ဆက်"
+            lines += "${formatChapterTimestamp(strideMs)} ဇာတ်လမ်းအဓိကအပိုင်း"
+            lines += "${formatChapterTimestamp(strideMs * 2L)} နိဂုံးနှင့် သုံးသပ်ချက်"
+        }
+        return lines.joinToString("\n")
+    }
+
+    fun buildYouTubeUploadPackage(
+        workTitle: String,
+        creator: String,
+        recapResult: RecapResult?,
+    ): String {
+        val chapters = buildYouTubeChaptersBlock(recapResult)
+        val creditBlock = buildDescriptionCreditBlock(
+            workTitle = workTitle,
+            creator = creator,
+            platform = FairUsePlatformTarget.YOUTUBE,
+            recapResult = recapResult,
+        )
+        return buildString {
+            append("⏱️ YouTube Chapters:\n")
+            append(chapters)
+            append("\n\n")
+            append(creditBlock)
+            append("\n\n#MovieRecap #MyanmarRecap #FairUse #FilmReview #ဇာတ်လမ်းအကျဉ်းချုပ်")
+        }.trim()
     }
 
     fun buildAutoFixPlan(

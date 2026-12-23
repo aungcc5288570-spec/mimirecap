@@ -20,6 +20,7 @@ enum class FairUseCheckStatus {
 enum class FairUseCopyTab(val label: String) {
     ON_VIDEO_CARD("Video Card"),
     DESCRIPTION_CREDIT("Description"),
+    YOUTUBE_CHAPTERS("YT Chapters"),
     DISPUTE_APPEAL("Claim Dispute"),
 }
 
@@ -49,6 +50,7 @@ data class SmartFairUseReport(
     val criteria: List<FairUseAuditCriterion> = emptyList(),
     val videoCardDisclaimerText: String = "",
     val descriptionCreditBlock: String = "",
+    val youtubeUploadPackage: String = "",
     val disputeAppealStatement: String = "",
     val canAutoFix: Boolean = true,
 )

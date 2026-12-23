@@ -126,4 +126,31 @@ class SmartFairUseEngineTest {
         assertTrue(plan.syncConfig.antiFingerprintEqEnabled)
         assertTrue(plan.slicedClips.size >= 3)
     }
+
+    @Test
+    fun `youtube upload package generates valid chapters starting at 00_00 with fair use credit`() {
+        val recapWithCues = sampleRecap.copy(
+            durationMs = 200_000L,
+            srtCues = listOf(
+                com.example.model.SrtCue(1, 0L, 12_000L, "အဖွင့်ပိုင်း မြို့ထဲက လျှို့ဝှက်အမှု"),
+                com.example.model.SrtCue(2, 42_000L, 58_000L, "အဓိကဇာတ်ကောင် ရန်သူနဲ့တွေ့ဆုံ"),
+                com.example.model.SrtCue(3, 95_000L, 115_000L, "သစ္စာဖောက်မှု ပေါ်ပေါက်လာခြင်း"),
+                com.example.model.SrtCue(4, 140_000L, 165_000L, "အလှည့်အပြောင်းကြီးနှင့် တိုက်ပွဲ"),
+                com.example.model.SrtCue(5, 178_000L, 198_000L, "နောက်ဆုံးအဆုံးသတ်နှင့် သင်ခန်းစာ"),
+            ),
+        )
+        val pkg = SmartFairUseEngine.buildYouTubeUploadPackage(
+            workTitle = "Shadow Detective",
+            creator = "Neon Pictures",
+            recapResult = recapWithCues,
+        )
+        assertTrue(pkg.contains("00:00"))
+        assertTrue(pkg.contains("00:42"))
+        assertTrue(pkg.contains("17 U.S.C."))
+        assertTrue(pkg.contains("Neon Pictures"))
+        assertTrue(pkg.contains("#MovieRecap"))
+        val chapterLines = SmartFairUseEngine.buildYouTubeChaptersBlock(recapWithCues).lines()
+        assertTrue("Expected at least 3 YouTube chapters", chapterLines.size >= 3)
+        assertTrue(chapterLines.first().startsWith("00:00 "))
+    }
 }

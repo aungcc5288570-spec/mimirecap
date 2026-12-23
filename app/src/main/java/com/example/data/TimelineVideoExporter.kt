@@ -154,7 +154,11 @@ class TimelineVideoExporter(
         )
         val shieldUpscalePx = CopyrightShieldEngine.resolveTargetUpscaleLongEdgePx(shield, safetyProfile)
         val presetLongEdgePx = state.exportResolutionPreset.longEdgePx
-        val upscaleTargetPx = if (presetLongEdgePx > 0) presetLongEdgePx else shieldUpscalePx
+        val upscaleTargetPx = if (shield.aiSuperResEnabled && shieldUpscalePx > 0) {
+            maxOf(presetLongEdgePx, shieldUpscalePx)
+        } else {
+            presetLongEdgePx.takeIf { it > 0 } ?: shieldUpscalePx
+        }
         val encoderBitrateBps = CopyrightShieldEngine.resolveTargetEncoderBitrateBps(shield)
 
         val normalizedState = state.copy(

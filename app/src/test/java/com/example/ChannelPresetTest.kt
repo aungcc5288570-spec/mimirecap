@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ChannelPresetJsonCodec
 import com.example.data.SharedPreferencesChannelPresetStore
+import com.example.model.AutoColorPaletteMode
 import com.example.model.BgmMixerConfig
 import com.example.model.BgmMoodPreset
 import com.example.model.BuiltInChannelPresets
@@ -16,9 +17,13 @@ import com.example.model.ChannelStylePreset
 import com.example.model.ChannelVoicePresetConfig
 import com.example.model.CopyrightShieldConfig
 import com.example.model.CopyrightShieldPreset
+import com.example.model.ExportResolutionPreset
+import com.example.model.GeminiTtsModelOption
 import com.example.model.NeuralVoiceEngineType
 import com.example.model.ShieldColorTone
+import com.example.model.SubtitleLanguageMode
 import com.example.model.SubtitleStyleConfig
+import com.example.model.VideoUpscaleTarget
 import com.example.model.WatermarkConfig
 import com.example.model.WatermarkPosition
 import com.example.ui.MiniRecapViewModel
@@ -47,6 +52,7 @@ class ChannelPresetTest {
                 voiceProfile = BurmeseVoiceProfile.NILA,
                 neuralEngine = NeuralVoiceEngineType.EDGE_TTS,
                 selectedVoiceId = "my-MM-NilarNeural#sweet",
+                geminiTtsModel = GeminiTtsModelOption.PRO_2_5_TTS,
                 speechRate = 1.15f,
                 pitch = 0.94f,
                 voiceVarietyCastEnabled = false,
@@ -101,6 +107,16 @@ class ChannelPresetTest {
                 phraseGrouping = CaptionPhraseGrouping.PUNCH_2_WORDS,
                 highlightScaleMultiplier = 1.30f,
                 emphasizeUppercaseEnglish = true,
+                languageMode = SubtitleLanguageMode.BILINGUAL_MM_ENG,
+                autoColorMode = AutoColorPaletteMode.AUTO_RAINBOW_WORDS,
+                secondaryTextColorArgb = 0xFF38BDF8L,
+                secondaryFontSizeScale = 0.86f,
+                letterSpacingSp = 1.5f,
+                lineGapDp = 6f,
+                shadowEnabled = false,
+                showBackgroundBox = false,
+                boldText = false,
+                secondaryLineOnTop = true,
             ),
             copyrightShield = CopyrightShieldConfig(
                 enabled = true,
@@ -116,7 +132,17 @@ class ChannelPresetTest {
                 sliceIntervalSec = 6,
                 bypassSpeedMultiplier = 1.07f,
                 alternateSpeedJitter = true,
+                bloodFilterEnabled = true,
+                bloodFilterStrength = 0.65f,
+                cinemaParallaxEnabled = true,
+                cinemaParallaxStrength = 0.58f,
+                smooth60FpsEnabled = true,
+                aiSuperResEnabled = true,
+                superResStrength = 0.80f,
+                deblockDenoiseStrength = 0.52f,
+                upscaleTarget = VideoUpscaleTarget.QHD_2K,
             ),
+            exportResolutionPreset = ExportResolutionPreset.QHD_1440P,
             updatedAtMs = 1_760_000_000_000L,
         )
 
@@ -133,6 +159,7 @@ class ChannelPresetTest {
         assertEquals(original.watermark, restored.watermark)
         assertEquals(original.subtitleStyle, restored.subtitleStyle)
         assertEquals(original.copyrightShield, restored.copyrightShield)
+        assertEquals(original.exportResolutionPreset, restored.exportResolutionPreset)
         assertEquals(original.updatedAtMs, restored.updatedAtMs)
 
         // Corrupt JSON degrades safely
@@ -156,6 +183,7 @@ class ChannelPresetTest {
         viewModel.selectVoice(BurmeseVoiceProfile.NILA)
         viewModel.selectNeuralVoiceEngine(NeuralVoiceEngineType.EDGE_TTS)
         viewModel.selectEdgeNeuralVoice("my-MM-NilarNeural#sweet")
+        viewModel.selectGeminiTtsModel(GeminiTtsModelOption.PRO_2_5_TTS)
         viewModel.updateTtsSpeechRate(1.16f)
         viewModel.updateTtsPitch(0.95f)
         viewModel.toggleVoiceVarietyCast(false)
@@ -193,6 +221,8 @@ class ChannelPresetTest {
         }
 
         viewModel.applyCopyrightShieldPreset(CopyrightShieldPreset.STRONG_SHIELD)
+        viewModel.selectVideoUpscaleTarget(VideoUpscaleTarget.QHD_2K)
+        assertEquals(ExportResolutionPreset.QHD_1440P, viewModel.timelineEditorState.value.exportResolutionPreset)
 
         // 2. Save custom Channel Style Preset
         viewModel.saveCurrentChannelPreset("My Horror Channel")
@@ -201,10 +231,12 @@ class ChannelPresetTest {
         assertFalse(saved!!.isBuiltInStarter)
         assertEquals(saved.id, viewModel.activeChannelPresetId.value)
 
-        // 3. Apply built-in TikTok starter preset (changes all 5 categories away from custom)
+        // 3. Apply built-in TikTok starter preset (changes all categories away from custom)
         viewModel.applyChannelPreset("starter_tiktok_action")
         assertEquals("starter_tiktok_action", viewModel.activeChannelPresetId.value)
         assertEquals(BurmeseVoiceProfile.THIHA, viewModel.selectedVoice.value)
+        assertEquals(GeminiTtsModelOption.FLASH_2_5_TTS, viewModel.neuralVoiceConfig.value.geminiTtsModel)
+        assertEquals(ExportResolutionPreset.FULL_HD_1080P, viewModel.timelineEditorState.value.exportResolutionPreset)
         assertEquals(BgmMoodPreset.ACTION_DRIVE, viewModel.timelineEditorState.value.bgmConfig.moodPreset)
         assertEquals("@ActionReelsMM", viewModel.timelineEditorState.value.watermarkConfig.text)
         assertEquals(CaptionAnimationStyle.HORMOZI_PUNCH, viewModel.timelineEditorState.value.subtitleStyle.captionAnimation)
@@ -215,6 +247,8 @@ class ChannelPresetTest {
         assertEquals(saved.id, viewModel.activeChannelPresetId.value)
         assertEquals(BurmeseVoiceProfile.NILA, viewModel.selectedVoice.value)
         assertEquals("my-MM-NilarNeural#sweet", viewModel.neuralVoiceConfig.value.edgeVoiceName)
+        assertEquals(GeminiTtsModelOption.PRO_2_5_TTS, viewModel.neuralVoiceConfig.value.geminiTtsModel)
+        assertEquals(ExportResolutionPreset.QHD_1440P, viewModel.timelineEditorState.value.exportResolutionPreset)
         assertEquals(1.16f, viewModel.ttsSpeechRate.value, 0.01f)
         assertEquals(0.95f, viewModel.ttsPitch.value, 0.01f)
         assertFalse(viewModel.voiceVarietyCastEnabled.value)
@@ -229,6 +263,12 @@ class ChannelPresetTest {
         assertEquals(20f, viewModel.timelineEditorState.value.subtitleStyle.fontSizeSp, 0.01f)
         assertEquals(CopyrightShieldPreset.STRONG_SHIELD, viewModel.timelineEditorState.value.copyrightShield.preset)
         assertTrue(viewModel.timelineEditorState.value.copyrightShield.mirrorHorizontal)
+
+        // Bidirectional sync check: Export Resolution -> AI Super-Res upscaleTarget
+        viewModel.selectTimelineExportResolution(ExportResolutionPreset.UHD_4K)
+        assertEquals(VideoUpscaleTarget.UHD_4K, viewModel.timelineEditorState.value.copyrightShield.upscaleTarget)
+        viewModel.selectTimelineExportResolution(ExportResolutionPreset.HD_720P)
+        assertEquals(VideoUpscaleTarget.NATIVE, viewModel.timelineEditorState.value.copyrightShield.upscaleTarget)
 
         // 5. Protected starter templates cannot be deleted; custom preset can be deleted
         viewModel.deleteChannelPreset("starter_cinema_recap")

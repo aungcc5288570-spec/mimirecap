@@ -1543,9 +1543,29 @@ private fun TimelinePreviewViewport(
             // Proportional Foreground Frame matching CanvasLayoutMath + Ken Burns & Shield Motion
             val fgW = targetCanvasW * canvasLayout.dstWidthFraction
             val fgH = targetCanvasH * canvasLayout.dstHeightFraction
-            val shieldZoom = if (shield.enabled) CopyrightShieldEngine.computeEffectiveScale(shield) else 1f
+            val shieldZoom = if (shield.enabled || shield.cinemaParallaxEnabled) {
+                CopyrightShieldEngine.computeEffectiveScale(shield)
+            } else {
+                1f
+            }
             val shieldMirror = if (shield.enabled && shield.mirrorHorizontal) -1f else 1f
             val shieldTiltDeg = if (shield.enabled) shield.subtleRotationDeg else 0f
+            val parallaxTimeSec = state.playheadMs.coerceAtLeast(0L) / 1000.0
+            val parallaxZoom = if (shield.cinemaParallaxEnabled) {
+                1f + (0.025 * shield.cinemaParallaxStrength * kotlin.math.sin(parallaxTimeSec * 0.90)).toFloat()
+            } else {
+                1f
+            }
+            val parallaxPanX = if (shield.cinemaParallaxEnabled) {
+                (kotlin.math.sin(parallaxTimeSec * 1.15) * 0.014 * shield.cinemaParallaxStrength).toFloat()
+            } else {
+                0f
+            }
+            val parallaxPanY = if (shield.cinemaParallaxEnabled) {
+                (kotlin.math.cos(parallaxTimeSec * 0.85) * 0.009 * shield.cinemaParallaxStrength).toFloat()
+            } else {
+                0f
+            }
             val kbTransform = KenBurnsMotionEngine.evaluateMotionAt(
                 timeMs = state.playheadMs,
                 config = state.kenBurnsConfig,
@@ -1559,12 +1579,12 @@ private fun TimelinePreviewViewport(
                     .size(fgW, fgH)
                     .clipToBounds()
                     .graphicsLayer {
-                        val combinedScaleX = shieldZoom * kbTransform.scale * shieldMirror
-                        val combinedScaleY = shieldZoom * kbTransform.scale
+                        val combinedScaleX = shieldZoom * parallaxZoom * kbTransform.scale * shieldMirror
+                        val combinedScaleY = shieldZoom * parallaxZoom * kbTransform.scale
                         scaleX = combinedScaleX
                         scaleY = combinedScaleY
-                        translationX = -kbTransform.panXNormalized * size.width * combinedScaleX
-                        translationY = kbTransform.panYNormalized * size.height * combinedScaleY
+                        translationX = -(kbTransform.panXNormalized + parallaxPanX) * size.width * combinedScaleX
+                        translationY = (kbTransform.panYNormalized + parallaxPanY) * size.height * combinedScaleY
                         rotationZ = shieldTiltDeg
                     },
                 contentAlignment = Alignment.Center,
@@ -1802,7 +1822,7 @@ private fun TimelinePreviewViewport(
                 }
             }
 
-            // Live Shield Color LUT Tint & Cinema Vignette (applied above video, below subtitles/watermark)
+            // Live Shield Color LUT Tint, Brightness, Vignette & Blood/Gore Filter Preview
             if (shield.enabled) {
                 val toneOverlay = when (shield.colorTone) {
                     ShieldColorTone.ORIGINAL -> Color.Transparent
@@ -1815,6 +1835,18 @@ private fun TimelinePreviewViewport(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(toneOverlay),
+                    )
+                }
+                if (kotlin.math.abs(shield.brightnessShift) > 0.005f) {
+                    val shiftColor = if (shield.brightnessShift > 0f) {
+                        Color.White.copy(alpha = (shield.brightnessShift * 0.9f).coerceIn(0f, 0.22f))
+                    } else {
+                        Color.Black.copy(alpha = (-shield.brightnessShift * 0.9f).coerceIn(0f, 0.22f))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(shiftColor),
                     )
                 }
                 if (shield.vignetteStrength > 0.01f) {
@@ -1830,6 +1862,53 @@ private fun TimelinePreviewViewport(
                                 )
                             ),
                     )
+                }
+            }
+            if (shield.bloodFilterEnabled && shield.bloodFilterStrength > 0.02f) {
+                // Subtle cool neutral overlay reflecting red-channel attenuation + live badge
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF475569).copy(alpha = (shield.bloodFilterStrength * 0.14f).coerceIn(0f, 0.14f))),
+                )
+            }
+            if (shield.bloodFilterEnabled || shield.cinemaParallaxEnabled) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (shield.bloodFilterEnabled) {
+                        Surface(
+                            color = Obsidian950.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, EmeraldSuccessDark.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = "Gore-Safe",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccessDark,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (shield.cinemaParallaxEnabled) {
+                        Surface(
+                            color = Obsidian950.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, Gold400.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = "Parallax",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Gold300,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
 

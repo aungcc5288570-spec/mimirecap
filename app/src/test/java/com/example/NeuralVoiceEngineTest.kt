@@ -329,4 +329,13 @@ class NeuralVoiceEngineTest {
         assertTrue(edgeMalePresets.all { it.timbre.googleFallbackPitch in 0.64f..0.76f })
         assertTrue(edgeFemalePresets.all { it.timbre.googleFallbackPitch >= 0.95f })
     }
+
+    @Test
+    fun resolveAlternateGeminiTtsModel_swapsFlashAndPro() {
+        val flash = com.example.model.GeminiTtsModelOption.FLASH_2_5_TTS.modelId
+        val pro = com.example.model.GeminiTtsModelOption.PRO_2_5_TTS.modelId
+        assertEquals(pro, NeuralVoiceEngine.resolveAlternateGeminiTtsModel(flash))
+        assertEquals(flash, NeuralVoiceEngine.resolveAlternateGeminiTtsModel(pro))
+        assertEquals(flash, NeuralVoiceEngine.resolveAlternateGeminiTtsModel("unknown-gemini-model"))
+    }
 }
